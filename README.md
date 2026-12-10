@@ -2,128 +2,189 @@
 
 # Thor Tuner for the AYN Thor (ROOT)
 
-**One Magisk module and one app to tune everything on the AYN Thor.**
+**Full control of the AYN Thor from one Magisk module and one app.**<br>
+CPU and GPU clocks, refresh rate, fan, speakers, both screens, the AYN button, stick lights, sleep, battery, network and storage, all managed for you.
 
 ![Version](https://img.shields.io/badge/version-4.3-34D399?style=flat-square)
 ![Root](https://img.shields.io/badge/root-Magisk-FF453A?style=flat-square)
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
+![Install](https://img.shields.io/badge/install-one%20zip-0A84FF?style=flat-square)
 
 <a href="https://ko-fi.com/camdendk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
 
+[**Download**](../../releases/latest) · [What it controls](#what-it-controls) · [Features](#features) · [Install](#install) · [Credits](#credits)
+
 <img src="docs/screenshots/app-tour.gif" alt="Thor Tuner app tour: dashboard, games, screens and keys, sleep and battery, system and maintenance pages" width="900">
 
+<sub>The Thor Tuner app on the top screen</sub>
+
+<br>
+
+<img src="docs/screenshots/thor-manager.gif" alt="Thor Manager on the bottom screen during a game, showing fps, temperature, RAM, frame time, clocks and governor actions live" width="620">
+
+<sub>Thor Manager on the bottom screen while a game runs</sub>
+
 </div>
-
-An all-in-one Magisk module plus a companion app for the **AYN Thor** dual-screen handheld. It replaces a pile of separate tweak modules and helper apps with one system that manages performance, heat, the fan, the bottom screen, sleep, audio, networking, storage and background apps, all controlled from a single app.
-
-> **Root required.** Thor Tuner is a Magisk module and writes to kernel, sysfs and system settings. It is built and tested only on the AYN Thor. Do not install it on other devices.
-
-Version: module `4.3` (versionCode 26), app `dev.claude.thortuner`.
 
 ---
 
-## Screenshots
+## Overview
+
+Thor Tuner replaces the Thor's fixed performance modes, fan modes and a pile of separate tweak modules and helper apps with **one system that tunes the whole device automatically**. It watches every game frame by frame, sets clocks, refresh rate and fan to match, takes over the bottom screen, and handles sleep, battery, audio, networking and storage in the background.
+
+Everything is on by default and every feature can be switched off in the app.
+
+> [!IMPORTANT]
+> **Root (Magisk) required. AYN Thor only.** Thor Tuner writes to kernel, sysfs and system settings and is built and tested only on the AYN Thor. Do not install it on other devices.
+
+---
+
+## What it controls
+
+| Area | What Thor Tuner manages |
+|---|---|
+| **CPU and GPU clocks** | Holds every CPU cluster and the GPU at the lowest clock that keeps the game smooth, learned per game. Parks unused cores, raises the memory clock only when needed. Replaces AYN's Normal / Performance / High modes. |
+| **Refresh rate (Hz)** | Adaptive 60/120 Hz: 60 in menus and low-fps scenes, 120 when the game can hold it. Lock 60 or 120 per game. |
+| **Fan and heat** | Its own quiet fan curve (Quiet / Balanced / Cool). Heat guard at 85 C dims the screens and trims clocks gradually instead of throttling hard. |
+| **Speakers** | Louder, cleaner speaker: DSP compressor and limiter on every app, better routing and a smoother volume curve. |
+| **Bottom screen** | Thor Manager live dashboard while you play, or blanks the screen for games that don't use it (saves most of a CPU core). |
+| **AYN button** | Short press opens Thor Manager or closes the current game. |
+| **Keyboard** | Thor Keys: an on-screen keyboard on the bottom screen, so typing never covers the game. |
+| **Stick lights** | Ambient mode: each stick ring follows the colour of its half of the top screen. |
+| **Button layout** | Nintendo layout for Nintendo emulators, Xbox/PS layout for other games, your own setting everywhere else. |
+| **Sleep and standby** | Deep sleep with the lid closed (about 35 mA), lid guard, and a burn-in-safe standby screen on both displays. |
+| **Battery** | Bundled Frosty suite: GMS freezing, deep doze, log killing, kernel tweaks. Per-app background battery and data control. |
+| **Game priority and RAM** | Background apps pushed off the fast cores during games. RAM boost frees memory the GPU can use for heavy games and emulators. |
+| **Network** | Low-latency Wi-Fi during games, TCP tuning and anti-bufferbloat queueing. |
+| **Storage** | Low-latency I/O scheduler, faster reads, apps compiled while idle, monthly cache and log cleanup. |
+
+---
+
+## Features
+
+### Performance: clocks, refresh rate, fan and heat
 
 <div align="center">
-
-**Standby screen**: clock on the top screen, current app on the bottom, drifting to prevent OLED burn-in (shown at 4x speed)
-
-<img src="docs/screenshots/standby.gif" alt="Standby screen on both displays, slowly drifting" width="480">
-
-**Dashboard**
-
-<img src="docs/screenshots/dashboard.png" alt="Thor Tuner dashboard" width="900">
-
+<img src="docs/screenshots/games.png" alt="Games page: governor, refresh rate, fan and heat settings" width="820">
 </div>
 
-| Games | Screens & keys |
-|:---:|:---:|
-| <img src="docs/screenshots/games.png" alt="Games page" width="440"> | <img src="docs/screenshots/screens-and-keys.png" alt="Screens and keys page" width="440"> |
-| **Sleep & battery** | **System** |
-| <img src="docs/screenshots/sleep-and-battery.png" alt="Sleep and battery page" width="440"> | <img src="docs/screenshots/system.png" alt="System page" width="440"> |
-| **Maintenance** | |
-| <img src="docs/screenshots/maintenance.png" alt="Maintenance page" width="440"> | |
+The **Game Governor** is a background daemon that reads real frame timing from SurfaceFlinger and tunes the hardware frame by frame, instead of pinning clocks with a fixed performance mode.
 
----
-
-## What it does
-
-### Game Governor (performance, heat and fan)
-A background daemon (`ThorGov`, a dex run through `app_process`) that watches every game and tunes the hardware frame by frame instead of using fixed performance modes.
-
-- **Frame-paced CPU/GPU clocks.** Reads real frame timing from SurfaceFlinger and holds each CPU cluster and the GPU at the lowest clock that still keeps the game at its target fps. Raises clocks immediately on lag or hitches, lowers them slowly and undoes any step that causes stutter.
-- **Learns every game.** Remembers the clocks, light/heavy scene levels, CPU vs GPU bottleneck and heat behaviour per game and per refresh rate, so the next session starts tuned. Emulators are tracked per ROM (Dolphin, Eden, GameNative and DroidDeck titles each get their own profile).
-- **Core parking.** Parks mid/prime cores when a cluster is idle at its lowest clock, and wakes them on the first late frame.
-- **Memory bandwidth floor.** Raises the DDR floor only when a busy cluster can't go higher and fps is still short.
-- **Adaptive 60/120 Hz.** Auto mode runs menus and low-fps scenes at 60 Hz and switches to 120 Hz when the game can actually hold it. Can also be locked to 60 or 120 per game.
-- **Per-game settings:** refresh rate (Auto / 60 / 120), render resolution (Android game-mode downscaling, applied on next launch), and clock mode (Auto / Max / System, where System hands clocks back to the stock Odin profile).
-- **Quiet fan curve.** Custom fan control with Quiet / Balanced / Cool profiles, slewed so it doesn't pulse.
-- **Heat guard.** Near the temperature limit (default 85 C) it dims both screens and the stick LEDs, trims clock ceilings step by step and recovers gradually once cool. Heat never changes the refresh rate.
-- **Game priority.** While a game runs, other foreground apps are moved to background CPU/IO groups so background bursts don't cause hitches. SurfaceFlinger is given a proper CPU set during sessions.
-- **RAM tuning in game.** Lower swappiness, MGLRU, and an emergency background kill if memory pressure spikes.
-- **Button layout per game.** Nintendo emulators get the Nintendo (A/B swapped) layout, other games get Xbox/PS layout, everything else keeps your own setting.
+- **Frame-paced CPU/GPU clocks.** Each CPU cluster and the GPU sit at the lowest clock that still hits the game's target fps. Clocks rise immediately on lag or hitches, fall slowly, and any step that causes stutter is undone.
+- **Learns every game.** Clocks, light and heavy scene levels, CPU vs GPU bottleneck and heat behaviour are saved per game and per refresh rate, so the next session starts already tuned. Emulators are tracked per ROM (Dolphin, Eden, GameNative and DroidDeck titles each get their own profile).
+- **Adaptive 60/120 Hz.** Auto runs menus and low-fps scenes at 60 Hz and switches to 120 Hz only when the game can hold it.
+- **Per-game settings** from Thor Manager: refresh rate (Auto / 60 / 120), render resolution (applied on next launch) and clock mode (Auto / Max / System, where System hands clocks back to AYN's stock profile).
+- **Core parking and memory clock.** Spare mid and prime cores are parked while the frame rate holds and woken on the first late frame. The DDR floor is raised only when a busy cluster can't go any higher.
+- **Quiet fan.** A custom, slewed fan curve that doesn't pulse.
+- **Heat guard.** Near the limit (default 85 C) it dims both screens and the stick lights, trims clock ceilings step by step and recovers gradually once cool. Heat never changes the refresh rate.
+- **Game priority.** Other apps move to the little cores at low priority while a game runs, so background bursts don't cause hitches.
+- **Memory tuning.** Lower swappiness and MGLRU in game, plus an emergency background kill if memory pressure spikes.
 - **Do Not Disturb** stays on.
 
-### Thor Manager (bottom screen)
-A live dashboard drawn on the Thor's bottom screen while you play.
+### Screens, AYN button, keyboard and stick lights
 
-- Opens with a short press of the **AYN button**, or automatically for games that don't use the bottom screen.
-- Shows the game name, battery, power draw, time, FPS / 1% low / latency, temperature with trend, RAM, a frame-time graph, per-cluster clocks and load, and a short log of what the governor is doing.
-- Game settings tab for refresh rate, resolution and clock mode.
-- **Bottom screen auto blank.** Blacks out the bottom screen for games that don't use it. This also stops the launcher's bottom-screen activity, which otherwise burns most of a CPU core. Double tap to bring it back.
-- **AYN button closes the game.** A short press closes the current game (never the launcher or Thor Tuner) and dismisses the stock dashboard.
-- **Thor Keys.** An optional on-screen keyboard that lives on the bottom screen, so typing never covers the game.
+<div align="center">
+<img src="docs/screenshots/thor-manager.png" alt="Thor Manager during Brawl Stars: 61 of 60 fps, 45 C, 5.4 of 16 GB RAM, steady frame time, clocks lowered with cores parked" width="620">
+<br><sub>Thor Manager mid-game: steady 60 fps at 60 Hz (auto), little/mid/big CPU and GPU clocks lowered, 3 cores parked, and the governor explaining each change</sub>
+<br><br>
+<img src="docs/screenshots/screens-and-keys.png" alt="Screens and keys page: bottom screen, AYN button, keyboard and stick light settings" width="820">
+</div>
 
-### Sleep and standby
-- **Sleep saver.** With the lid closed or the screen off: radios, sensors and Battery Saver are handled, and two known wakelock sources are fixed (Qualcomm's dexopt-on-screen-off and a 60 s ConnectivityService wakelock, via the bundled `ThorConnOverlay` resource overlay). Measured around 35 mA average with the lid closed, with the game still resumed afterwards.
-- **Lid guard.** Turns the screen off if it is on while the lid is closed.
-- **Standby screen.** After 15 s with no input, both screens show a burn-in-safe clock / battery / current-game face, audio is muted, sensors go off and clocks drop to minimum. Any button or touch wakes it instantly.
+- **Thor Manager.** A live dashboard on the bottom screen while you play: game name, battery, power draw, FPS with 1% low and latency, temperature trend, RAM, frame-time graph, per-cluster clocks and load, and a log of what the governor is doing. Includes the per-game settings tab.
+- **Bottom screen auto blank.** Blacks out the bottom screen for games that don't use it, which also stops the launcher's bottom-screen activity (otherwise most of a CPU core). Double tap to bring it back.
+- **Pause launcher behind dual-screen games.** DS/3DS games that draw on the bottom screen keep it, with the launcher paused underneath.
+- **AYN button.** A short press shows or hides Thor Manager, or closes the current game (never the launcher or Thor Tuner).
+- **Thor Keys.** An on-screen keyboard on the bottom screen, so typing never covers the game.
+- **Ambient stick lights.** Each stick ring takes the colour of its half of the top screen in real time, using under 1% of one core. Follows the system LED brightness and heat dimming, and restores your chosen colour when turned off.
+- **Button layout per game.** Nintendo emulators get the Nintendo (A/B swapped) layout, other games Xbox/PS, everything else keeps your own setting.
 
-### Ambient stick LEDs
-The analog stick RGB rings follow the colour of the left and right halves of the top screen in real time (2 Hz capture, eased, under 1% of one core). Respects the system LED brightness and heat dimming, and restores your chosen colour when turned off.
+### Sleep, standby and battery
 
-### Audio
-- Louder, cleaner speaker: a DynamicsProcessing DSP (`ThorDsp`), adjusted speaker routing and a revised volume curve (audio policy and volume table overlays).
+<div align="center">
+<img src="docs/screenshots/standby.gif" alt="Standby screen on both displays, slowly drifting" width="480">
+<br><sub>Standby screen on both displays, drifting to protect the OLED (shown at 4x speed)</sub>
+<br><br>
+<img src="docs/screenshots/sleep-and-battery.png" alt="Sleep and battery page: sleep saver, lid guard and doze settings" width="820">
+</div>
 
-### Network
-- Wi-Fi low-latency mode during game sessions only (saves about 80 mA when not gaming).
-- TCP buffer tuning, MTU probing and `fq_codel` queueing on `wlan0`. All original values are backed up and restored when turned off.
+- **Sleep saver.** With the screen off or the lid closed: lowest clocks, parked cores, radios and sensors handled, and two known wakelock sources fixed (Qualcomm's dexopt on every screen off, and a 60 s ConnectivityService wakelock). Measured about **35 mA average with the lid closed**, with the game resumed afterwards.
+- **Freeze the game when closed.** Optionally pauses the game until the lid opens.
+- **Lid guard.** Goes straight back to sleep if woken with the lid closed.
+- **Standby screen.** After 15 s with no input, both screens show a clock, battery and current-app face that drifts to prevent burn-in. Audio is muted, sensors go off and clocks drop to minimum. Any button or touch wakes it instantly.
+- **Frosty battery suite** (bundled): deep doze, GMS service freezing, log killing, kernel and RAM tweaks, screen-off optimisation. All its settings are in the app.
+- **Background apps.** Per-app control of background running and background data. Core system apps such as Google Play Services are protected, because restricting them causes restart loops.
 
-### Storage, compile and cleanup
-- `mq-deadline` I/O scheduler, tuned read-ahead and f2fs iostat off.
-- ART tuning: dex2oat on the little cores with speed-profile background dexopt.
-- **Smart compile.** When apps change, the device is idle and the battery is fine, user apps are compiled to `speed`. Optional compile right after each install.
-- **Monthly cleanup.** App caches (except launchers and emulator shader caches on the whitelist), tombstones, ANR and dropbox logs, thumbnails, and Android's idle maintenance.
+### Audio, network, kernel and memory
 
-### RAM boost for heavy games
-Bundles **AynRamScript** (unchanged). While a listed heavy game or emulator is open it drops caches when free RAM is low and moves memory blocks to the zone the GPU can use, then moves them back afterwards. Matters when a game is near the RAM limit.
+<div align="center">
+<img src="docs/screenshots/system.png" alt="System page: audio, network, storage, kernel and Google services settings" width="820">
+</div>
 
-### Frosty battery suite
-Bundles the **Frosty** battery saver (GMS service freezing, doze tweaks, log killing, kernel tweaks, RAM optimisation), with its settings exposed in the Thor Tuner app.
+- **Speaker tuning.** A DynamicsProcessing DSP (EQ, compressor and limiter) on every app, speaker routing through the primary output, and louder low-volume steps via audio policy and volume table overlays.
+- **Wi-Fi low latency.** Radio power save off only while a game runs (saves about 80 mA the rest of the time).
+- **TCP tuning.** Larger windows, Fast Open and MTU probing.
+- **Anti-bufferbloat.** `fq_codel` queueing on Wi-Fi for low ping and jitter even while something downloads.
+- **Kernel tweaks and RAM optimiser** from Frosty, plus Google tracking and telemetry blocking.
+- **RAM boost for heavy games.** Bundled AynRamScript: while a listed heavy game or emulator is open it drops caches when free RAM runs low and moves memory to the zone the GPU can use, then moves it back afterwards.
 
-### Background apps
-Per-app control of background running (battery) and background data, replacing a separate doze app. Core system apps such as Google Play Services are protected from being restricted, because doing so causes restart loops.
+All original values are backed up and restored when a feature is turned off.
 
----
+### Storage, compiling and cleanup
 
-## The app
+<div align="center">
+<img src="docs/screenshots/maintenance.png" alt="Maintenance page: compiling and cleaning settings" width="820">
+</div>
 
-Thor Tuner (`dev.claude.thortuner`) is a lightweight WebView app that talks to the module through root (`su -c sh tt.sh ...`). It is installed and kept updated by the module itself.
+- **Low-latency I/O.** `mq-deadline` scheduler instead of bfq, 128 KB read-ahead for faster game and ROM loading, f2fs iostat accounting off.
+- **Compile when idle.** New or updated apps are compiled to `speed` while the Thor is idle and charging or above 30% battery. Optional compile right after each install.
+- **Compile on little cores.** dex2oat runs on the little cores only, so compiling never heats the big ones.
+- **Scheduled cleaning.** Every 30 days while the Thor sleeps: app caches (except launchers and emulator shader caches on the whitelist), crash logs, ANR traces, dropbox, thumbnails and Android's idle maintenance. A notification says what was freed.
 
-Pages:
+### The app
+
+<div align="center">
+<img src="docs/screenshots/dashboard.png" alt="Thor Tuner dashboard with live temperature, power, fan, refresh rate and memory tiles" width="820">
+</div>
+
+Thor Tuner (`dev.claude.thortuner`) is a lightweight app that talks to the module through root. The module installs it, grants it root and keeps it updated.
+
 - **Search** across every setting
-- **Dashboard:** live fps, temperature, power, fan, Hz and bottleneck tiles, 3-minute charts, clocks vs caps, running services, quick actions, and the per-game "learned" table
-- **Games:** governor, per-game Hz, hands-off and excluded games
-- **Screens & keys:** bottom screen, Thor Manager, AYN button, Thor Keys, stick LEDs
-- **Sleep & battery:** sleep saver, lid guard, standby screen
-- **System:** audio, network, storage, Frosty kernel settings, GMS
-- **Maintenance:** compile and clean now
-- **Apps:** background battery/data per app
-- **Logs**
+- **Dashboard:** live FPS, temperature, power, fan, refresh rate, bottleneck, RAM and memory clock, 3-minute charts, clocks vs caps, running services, quick actions and the per-game learned table
+- **Games · Screens & keys · Sleep & battery · System · Maintenance:** every setting, grouped by area
+- **Apps:** background battery and data per app
+- **Logs:** module, governor, Frosty and RAM boost logs
 
 ---
 
-## Command line
+## Install
+
+Everything ships in **one zip**: the module, the Thor Tuner app, the governor and DSP daemons, the resource overlay, Frosty and AynRamScript. You don't need to install anything else.
+
+1. Download `thor_tuner-4.3.zip` from the [latest release](../../releases/latest).
+2. In Magisk, open **Modules → Install from storage**, pick the zip and reboot.
+3. About 10 seconds after boot finishes, the module sets itself up:
+   - installs the **Thor Tuner app** and grants it root in Magisk automatically
+   - creates its settings folder (`/data/adb/thor_tuner`) from the bundled defaults
+   - starts the Game Governor, Thor Manager, speaker DSP, scheduler, Frosty and RAM boost
+4. Open **Thor Tuner** from the app drawer.
+
+> [!WARNING]
+> Thor Tuner takes over clocks, refresh rate, fan and the bottom screen by itself. **Remove other modules or apps that control the same things first:** performance tweakers, other doze or battery modules, and separate Frosty or ClearBox installs.
+
+**Updating:** flash the newer zip over the old one. Your settings and learned game profiles are kept, and the app updates itself when its APK changes.
+
+**Reboot needed for:** speaker tuning and compile-on-little-cores. Everything else applies live.
+
+**Uninstalling** through Magisk restores the stock performance mode, fan mode and refresh rate, resets per-game resolution overrides, undoes any sleep-saver changes still active, and runs Frosty's own full revert. Kernel, clock and network tweaks are runtime-only and go back to stock on the next reboot.
+
+---
+
+## For developers
+
+<details>
+<summary><b>Command line</b></summary>
+
+<br>
 
 Everything the app does goes through one script:
 
@@ -144,33 +205,12 @@ su -c sh /data/adb/modules/thor_tuner/tt.sh <command>
 
 Settings live in `/data/adb/thor_tuner/config.prop` (only changed keys; defaults are in the module's `config.default`). Governor data, learned profiles and per-game settings are kept in the same folder.
 
----
+</details>
 
-## Install
+<details>
+<summary><b>Repository layout</b></summary>
 
-Everything ships in **one zip**: the module, the Thor Tuner app, the governor and DSP daemons, the resource overlay, Frosty and AynRamScript. You don't need to install anything else.
-
-1. Download `thor_tuner-4.3.zip` from the [latest release](../../releases/latest).
-2. In Magisk, open **Modules → Install from storage**, pick the zip and reboot.
-3. About 10 seconds after boot finishes, the module sets itself up:
-   - installs the **Thor Tuner app** and grants it root in Magisk automatically
-   - creates its settings folder (`/data/adb/thor_tuner`) from the bundled defaults
-   - starts the Game Governor, Thor Manager, speaker DSP, scheduler, Frosty and RAM boost
-4. Open **Thor Tuner** from the app drawer. Every feature is on by default and can be switched off there.
-
-Updating works the same way: flash the newer zip over the old one. Your settings and learned game profiles are kept, and the app is updated automatically when its APK changes.
-
-To build the zip yourself from this repo, zip the **contents** of `magisk_modules/thor_tuner/` so `module.prop` sits at the root, using forward-slash paths.
-
-Audio overlays and ART properties apply after a reboot; everything else applies live.
-
-**Uninstalling** through Magisk runs `uninstall.sh`. It restores the stock performance mode, fan mode and refresh rate, resets per-game resolution overrides, undoes any sleep-saver changes still active, and runs Frosty's own full revert. Kernel, clock and network tweaks are runtime-only and go back to stock on the next reboot.
-
-> It is designed to own clocks, refresh rate, fan and the bottom screen by itself. Remove other modules or apps that control the same things (performance tweakers, other doze/battery modules, separate Frosty or ClearBox installs) before installing.
-
----
-
-## Repository layout
+<br>
 
 | Path | Contents |
 |---|---|
@@ -180,7 +220,14 @@ Audio overlays and ART properties apply after a reboot; everything else applies 
 | `tools/thordsp/` | Source for the speaker DSP daemon (`ThorDsp.java`) |
 | `tools/connoverlay/` | Source for the ConnectivityService wakelock overlay |
 
-## Building
+</details>
+
+<details>
+<summary><b>Building</b></summary>
+
+<br>
+
+To build the module zip, zip the **contents** of `magisk_modules/thor_tuner/` so `module.prop` sits at the root, using forward-slash paths.
 
 The app builds without the Android SDK, using `aapt2`, `javac`, D8 (`r8.jar`) and `jarsigner`:
 
@@ -197,6 +244,8 @@ It expects these in a `tools/` folder next to `tuner-app/`. They are **not** inc
 Signing uses `tuner-app/thor-tuner.keystore` with its password read from `tuner-app/keystore.pass`. Neither file is in the repo. If the keystore is missing, a new one is created with the password from `keystore.pass`. An APK signed with a different key can't update an installed copy, so uninstall the app first in that case.
 
 The governor and DSP daemons build with `tools/thorgov/build.sh` and `tools/thordsp/build.sh`, against small Android API stubs included in each folder.
+
+</details>
 
 ---
 
