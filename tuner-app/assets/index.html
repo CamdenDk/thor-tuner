@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Thor Tuner</title>
+<style>
+@font-face{font-family:Inter;src:url(InterVariable.woff2) format("woff2");font-weight:100 900;font-display:block}
+@font-face{font-family:"JB Mono";src:url(JetBrainsMono-Regular.woff2) format("woff2");font-weight:400;font-display:block}
+@font-face{font-family:"JB Mono";src:url(JetBrainsMono-Bold.woff2) format("woff2");font-weight:700;font-display:block}
+:root{--bg:#000;--card:#0b0b0b;--card2:#111;--line:#1f1f1f;--line2:#2a2a2a;--text:#f2f2f2;--dim:#9a9a9a;--mute:#616161;
+ --data:#ffffff;--ref:#8a8a8a;--hot:#ff453a;--warm:#ff453a;--ok:#34d399;--mono:"JB Mono","Roboto Mono",monospace}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:var(--bg);color:var(--text)}
+body{font:15px/1.45 Inter,system-ui,sans-serif;font-feature-settings:"cv11","ss01","tnum";-webkit-font-smoothing:antialiased;display:flex;flex-direction:column;overflow:hidden}
+.mono{font-family:var(--mono)}
+/* header */
+header{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--line)}
+.term{border:1px solid var(--line2);border-radius:10px;background:#050505;overflow:hidden;margin-right:auto;box-shadow:0 0 24px rgba(255,255,255,.04)}
+.term .txt{padding:5px 14px 6px;font-size:17px;font-weight:700;letter-spacing:.3px;white-space:pre;text-shadow:0 0 10px rgba(255,255,255,.35)}
+.term .p{color:var(--mute);margin-right:10px}
+.cur{display:inline-block;width:.62em;height:.13em;background:#fff;margin-left:.08em;vertical-align:-.05em;box-shadow:0 0 8px rgba(255,255,255,.7)}
+.cur.off{visibility:hidden}
+.chip{border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:12.5px;color:var(--dim);white-space:nowrap;background:var(--card)}
+.chip b{color:var(--text);font-weight:600;font-family:var(--mono);font-size:12.5px}.chip.warm b{color:var(--warm)}.chip.hot b{color:var(--hot)}
+/* layout */
+main{flex:1;display:flex;min-height:0}
+nav{width:178px;flex:none;border-right:1px solid var(--line);padding:10px 8px;overflow:auto}
+nav input{width:100%;background:#000;color:var(--text);border:1px solid #333;border-radius:9px;padding:7px 10px;font:inherit;font-size:13.5px;outline:none;margin-bottom:8px}
+nav button{display:flex;align-items:center;gap:10px;width:100%;background:none;border:0;color:var(--dim);font:500 14px Inter,system-ui;padding:8px 10px;border-radius:9px;text-align:left;outline:none;margin-bottom:1px}
+nav button .ic{width:18px;text-align:center;font-size:14px;opacity:.85}
+nav button.on{background:var(--text);color:#000;font-weight:650}
+nav button:focus{box-shadow:0 0 0 2px #fff inset}
+#content{flex:1;overflow:auto;padding:14px 16px 40px}
+h2.sec{font-size:20px;font-weight:700;letter-spacing:-.015em;margin-bottom:2px}
+p.sub{color:var(--dim);font-size:13px;margin-bottom:12px;max-width:80ch}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px;align-items:start;margin-bottom:12px}
+.span{grid-column:1/-1}
+/* settings cards: two columns, each card into the shorter one */
+.cols{display:flex;gap:12px;align-items:flex-start}
+.cols>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px 14px 10px}
+.card h3{font-size:11px;text-transform:uppercase;letter-spacing:1.5px;color:var(--mute);padding:10px 0 4px;font-weight:600}
+.row{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+.card h3+.row{border-top:0}
+.row .t{flex:1;min-width:0}.row .t div{font-weight:600;font-size:14px}.row .t small{display:block;color:var(--dim);font-size:12px;margin-top:1px;line-height:1.35}
+.row.child{padding-left:14px;border-top-style:dashed}.row.hide{display:none}
+/* lists: folded until opened */
+details{border-top:1px solid var(--line)}details:first-of-type{border-top:0}
+summary{list-style:none;display:flex;align-items:center;gap:10px;padding:10px 0;font-weight:600;font-size:14px;outline:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";margin-left:auto;color:var(--mute);font:400 18px var(--mono)}details[open] summary::after{content:"−"}
+summary small{color:var(--dim);font-weight:400;font-size:12px}
+summary:focus{box-shadow:0 0 0 2px #fff inset;border-radius:6px}
+details .btns{padding-bottom:10px}
+.tag{font:600 10px Inter,system-ui;border:1px solid #333;color:var(--dim);border-radius:5px;padding:1px 5px;margin-left:7px;vertical-align:2px;text-transform:uppercase;letter-spacing:.5px}
+.sw{appearance:none;-webkit-appearance:none;width:46px;height:26px;border-radius:13px;background:#262626;position:relative;transition:.18s;flex:none;outline:none}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#777;transition:.18s}
+.sw:checked{background:#fff}.sw:checked::after{left:23px;background:#000}
+.sw:disabled{opacity:.4}
+select,input[type=number]{background:#000;color:var(--text);border:1px solid #333;border-radius:8px;padding:7px 9px;font:inherit;outline:none}
+input[type=number]{width:76px;font-family:var(--mono)}
+.sw:focus,button:focus,select:focus,input:focus,textarea:focus{box-shadow:0 0 0 2px #fff}
+.btn{background:#fff;color:#000;border:0;border-radius:10px;padding:10px 16px;font:650 14px Inter,system-ui;outline:none}
+.btn.sec{background:#161616;color:#fff;border:1px solid var(--line2)}
+.btn:active{opacity:.7}
+.btns{display:flex;gap:10px;flex-wrap:wrap;padding:12px 0 4px}
+.meta{color:var(--dim);font-size:12.5px;padding-top:6px}
+textarea{width:100%;height:130px;background:#000;color:var(--text);border:1px solid var(--line2);border-radius:8px;padding:9px;font:12.5px/1.5 var(--mono);resize:vertical;outline:none;margin-top:6px}
+pre{background:#000;border:1px solid var(--line);border-radius:8px;padding:10px;font:11.5px/1.55 var(--mono);color:#bdbdbd;max-height:420px;overflow:auto;white-space:pre-wrap;margin-top:8px}
+.note{border:1px solid #3a3a3a;border-radius:12px;padding:11px 14px;margin-bottom:14px;font-size:13.5px;display:none}
+.note b{color:#fff}
+.stat{display:flex;gap:8px;flex-wrap:wrap;padding:8px 0}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#444;margin-right:6px}.dot.on{background:var(--ok)}
+/* live: state line, stat tiles, charts */
+.live-head{display:flex;align-items:center;gap:10px;padding:14px 0 4px;flex-wrap:wrap}
+.live-head .app{font-weight:700;font-size:17px;letter-spacing:-.01em}
+.live-head .st{color:var(--dim);font-size:13px}
+.pulse{width:9px;height:9px;border-radius:50%;background:var(--mute);flex:none}
+.pulse.on{background:var(--ok);box-shadow:0 0 0 0 rgba(52,211,153,.5);animation:pl 2s infinite}
+@keyframes pl{70%{box-shadow:0 0 0 8px rgba(125,255,161,0)}100%{box-shadow:0 0 0 0 rgba(125,255,161,0)}}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:10px;padding:10px 0 4px}
+.tile{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px 13px 11px}
+.tile .k{font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--mute);font-weight:600}
+.tile .v{font:700 26px/1.15 var(--mono);margin-top:3px;letter-spacing:-.02em}
+.tile .v small{font-size:13px;color:var(--dim);font-weight:400;margin-left:3px;letter-spacing:0}
+.tile .s{font-size:12px;color:var(--dim);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile .v.warm{color:var(--warm)}.tile .v.hot{color:var(--hot)}.tile .v.ok{color:var(--ok)}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;padding-top:10px}
+.ch{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px 12px 6px}
+.ch .hd{display:flex;align-items:baseline;gap:8px;font-size:13px;font-weight:600}
+.ch .hd .r{margin-left:auto;font:600 12.5px var(--mono);color:var(--dim)}
+.ch .hd .r b{color:var(--text)}
+.ch canvas{display:block;width:100%;height:120px;margin-top:6px;touch-action:none}
+.ch.sm canvas{height:78px}
+.charts.c4{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ch .ft{display:flex;justify-content:space-between;font-size:11px;color:var(--mute);padding-top:2px}
+.key{display:flex;gap:14px;font-size:11.5px;color:var(--dim);padding-top:8px}
+.key i{display:inline-block;width:14px;height:2px;background:var(--data);vertical-align:3px;margin-right:6px}
+.key i.ref{background:none;border-top:2px dashed var(--ref);height:0}
+table.tbl{width:100%;border-collapse:collapse;font-size:13px;margin-top:4px}
+.tbl th{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--mute);font-weight:600;text-align:right;padding:6px 8px;border-bottom:1px solid var(--line)}
+.tbl th:first-child,.tbl td:first-child{text-align:left;padding-left:0}
+.tbl td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:right;font-family:var(--mono);font-size:12.5px}
+.tbl td:first-child{font-family:Inter,system-ui;font-size:14px;font-weight:600}
+.tbl td:first-child small{display:block;font-weight:400;color:var(--mute);font-size:11.5px;font-family:var(--mono)}
+.tbl tr:last-child td{border-bottom:0}
+.bnd{display:inline-block;border:1px solid var(--line2);border-radius:999px;padding:1px 8px;font:600 11px Inter,system-ui;color:var(--dim)}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(10px);background:#fff;color:#000;padding:9px 18px;border-radius:999px;font-weight:650;opacity:0;transition:.22s;pointer-events:none}
+#toast.show{opacity:1;transform:translateX(-50%)}
+</style></head><body>
+<header>
+  <div class="term"><div class="txt mono"><span class="p">&gt;</span><span id="typed"></span><span class="cur" id="cur"></span></div></div>
+  <span class="chip" id="c_cpu">CPU <b>-</b></span><span class="chip" id="c_gpu">GPU <b>-</b></span><span class="chip" id="c_bat">Battery <b>-</b></span>
+</header>
+<main><nav id="nav"></nav><div id="content"></div></main>
+<div id="toast"></div>
+<script>
+// Row: [kind, key, label, description, extra, opt]  kind t = Thor Tuner key, f = Frosty key; extra: "reboot" | options array | "num"
+// opt {parent:key}: sub-option, hidden while its parent (same kind) is off. Card: [title, rows, buttons, last-run key]
+const CATS=[
+ {id:"dash",ic:"◉",name:"Dashboard"},
+ {id:"games",ic:"◎",name:"Games",sub:"How the governor runs games. Per-game refresh rate (Auto / 60 / 120) and clocks (Auto / Max / System) are set in Thor Manager on the bottom screen.",learned:true,cards:[
+  ["Governor",[
+   ["t","gov","Frame-paced clocks","Lowest CPU/GPU clocks that keep every frame on time, learned per game"],
+   ["t","core_park","Park unneeded cores","Pauses spare mid and prime cores while the frame rate holds"],
+   ["t","game_prio","Game priority","Other apps go to the little cores at low priority while a game runs"],
+   ["t","mem_tune","Memory tuning","Faster page reclaim; closes cached apps if a game runs short of RAM"],
+   ["t","ram_boost","RAM boost","Frees cache and GPU-usable RAM for games in the RAM boost list"]]],
+  ["Refresh rate",[
+   ["t","gov_hz","Per-game refresh rate","Follows Thor Manager or the per-app list; heat never changes it"]],
+   [["Relearn all games","run relearn"]]],
+  ["Fan and heat",[
+   ["t","gov_fan","Auto fan","Temperature curve, slow to spin down"],
+   ["t","fan_profile","Fan profile","",["quiet","balanced","cool"],{parent:"gov_fan"}],
+   ["t","temp_limit","Temperature limit (°C)","Fan at full 3° below it, clocks step down from 2° below","num"]]],
+  ["Controls",[
+   ["t","pad_layout","Button layout per game","Nintendo games use the printed layout, other games Xbox/PS5, apps keep yours"]]]],
+  lists:[["gov_hz","Per-app refresh rate","package=60 or package=120, one per line. Thor Manager's setting is usually easier."],
+   ["gov_handsoff","Hands-off games","The governor never touches their clocks, cores, refresh rate, priority or Wi-Fi. One package per line."],
+   ["ram_apps","RAM boost games","Games RAM boost watches. One package per line."],
+   ["gov_exclude","Home and shell apps","Never treated as a game. One package per line."]]},
+ {id:"screens",ic:"▭",name:"Screens & keys",sub:"Bottom screen, AYN button, keyboard, stick lights and standby.",cards:[
+  ["Bottom screen",[
+   ["t","bottom_blank","Auto blank","Black while the top app doesn't use it; double tap to bring it back"],
+   ["t","bottom_delay","Blank after (s)","","num",{parent:"bottom_blank"}],
+   ["t","bottom_dash","Thor Manager instead of black","Live fps, clocks, temps and battery under games"],
+   ["t","bottom_pause","Pause launcher behind dual-screen games","Stops Cocoon rendering under DS/3DS bottom screens"]]],
+  ["AYN button",[
+   ["t","ayn_dash","Open Thor Manager","Short press shows or hides Thor Manager on the bottom screen"],
+   ["t","home_kill","Close the game","When Thor Manager is off, a short press force-stops the game"]]],
+  ["Keyboard and lights",[
+   ["t","bottom_keys","Keyboard on the bottom screen","Thor Keys: type below, the app keeps the whole top screen"],
+   ["t","led_ambient","Ambient stick lights","Each stick ring takes the colour of its half of the top screen"]]],
+  ["Standby",[
+   ["t","standby","Standby screen","No input for a while: both screens black with time and battery, lowest clocks. Any input wakes"],
+   ["t","standby_s","After (s)","","num",{parent:"standby"}]]]],
+  lists:[["bottom_keep","Keep bottom screen on","Never blanked. Dual-screen apps are detected by themselves. One package per line."]]},
+ {id:"battery",ic:"☾",name:"Sleep & battery",sub:"Screen off, lid closed, and Frosty's doze.",cards:[
+  ["Sleep",[
+   ["t","gov_sleep","Sleep clocks","Lowest clocks and parked cores while the screen is off"],
+   ["t","sleep_saver","Sleep saver","5 s after screen off: radios, sensors off and deep idle; all back on wake"],
+   ["t","sleep_freeze","Freeze the game when closed","Paused until the lid opens. Online games may disconnect"],
+   ["t","lid_guard","Lid guard","Goes straight back to sleep if woken with the lid closed"]]],
+  ["Doze",[
+   ["f","ENABLE_DEEP_DOZE","Deep doze","Aggressive doze, app standby and wakelock limits"],
+   ["f","DEEP_DOZE_LEVEL","Level","",["minimum","moderate","maximum"],{parent:"ENABLE_DEEP_DOZE"}],
+   ["f","DEEP_DOZE_ALWAYS","Also with the screen on","","",{parent:"ENABLE_DEEP_DOZE"}],
+   ["f","ENABLE_CUSTOM_APP_DOZE","Custom app doze","Takes the listed apps off the doze exemption list","reboot"]]],
+  ["Screen off",[
+   ["f","ENABLE_SCREEN_OFF_OPT","Screen-off optimization","Cuts radios and sensors while the screen is off"],
+   ["f","SOO_KILL_WIFI","Wi-Fi off","","",{parent:"ENABLE_SCREEN_OFF_OPT"}],
+   ["f","SOO_KILL_BT","Bluetooth off","","",{parent:"ENABLE_SCREEN_OFF_OPT"}],
+   ["f","SOO_KILL_DATA","Mobile data off","","",{parent:"ENABLE_SCREEN_OFF_OPT"}],
+   ["f","SOO_KILL_LOCATION","Location off","","",{parent:"ENABLE_SCREEN_OFF_OPT"}],
+   ["f","SOO_KILL_NFC","NFC off","","",{parent:"ENABLE_SCREEN_OFF_OPT"}],
+   ["f","SOO_KILL_SENSORS","Sensors off","","",{parent:"ENABLE_SCREEN_OFF_OPT"}],
+   ["f","SOO_KILL_PANEL_LPM","Panel low-power mode","","",{parent:"ENABLE_SCREEN_OFF_OPT"}],
+   ["f","SOO_RESTORE_ON_UNLOCK","Restore on unlock","","",{parent:"ENABLE_SCREEN_OFF_OPT"}],
+   ["f","SOO_CONN_DELAY","Delay (min)","","num",{parent:"ENABLE_SCREEN_OFF_OPT"}],
+   ["f","SOO_RAM_CLEAN_MODE","RAM clean","",["off","safe","aggressive","extreme"],{parent:"ENABLE_SCREEN_OFF_OPT"}]]],
+  ["Battery saver",[
+   ["f","ENABLE_BATTERY_SAVER","Battery saver tuner","Chooses what Android's Battery Saver does"],
+   ["f","BSS_FORCE_STANDBY","Force standby","","",{parent:"ENABLE_BATTERY_SAVER"}],
+   ["f","BSS_FORCE_BG_CHECK","Force background check","","",{parent:"ENABLE_BATTERY_SAVER"}],
+   ["f","BSS_SENSORS_DISABLED","Sensors off","","",{parent:"ENABLE_BATTERY_SAVER"}],
+   ["f","BSS_SOUNDTRIGGER_DISABLED","Sound trigger off","","",{parent:"ENABLE_BATTERY_SAVER"}],
+   ["f","BSS_FULLBACKUP_DEFERRED","Defer full backup","","",{parent:"ENABLE_BATTERY_SAVER"}],
+   ["f","BSS_KEYVALUEBACKUP_DEFERRED","Defer key-value backup","","",{parent:"ENABLE_BATTERY_SAVER"}],
+   ["f","BSS_DATASAVER","Data saver","","",{parent:"ENABLE_BATTERY_SAVER"}],
+   ["f","BSS_MAX_REFRESH","Limit refresh rate","","",{parent:"ENABLE_BATTERY_SAVER"}]]]],
+  lists:[["doze_whitelist","Deep doze exclusions","Never restricted by deep doze. One package per line."],["doze_patches","Custom app doze list","Taken off the doze exemption list. One package per line."]]},
+ {id:"system",ic:"⚙",name:"System",sub:"Audio, network, storage, kernel and Google services.",cards:[
+  ["Audio",[
+   ["t","speaker","Speaker tuning","EQ, compressor and limiter on every app, louder low volume steps","reboot"]]],
+  ["Network",[
+   ["t","wifi_lowlatency","Wi-Fi low latency","Radio power-save off while a game runs"],
+   ["t","tcp_tune","TCP tuning","Larger windows, Fast Open, MTU probing"],
+   ["t","fq_codel","Anti-bufferbloat","Low ping and jitter even while something downloads"]]],
+  ["Storage",[
+   ["t","io_sched","Low-latency I/O","mq-deadline scheduler instead of bfq"],
+   ["t","io_tune","Faster storage reads","128 KB read-ahead for quicker game and ROM loading"]]],
+  ["Kernel and memory",[
+   ["f","ENABLE_KERNEL_TWEAKS","Kernel tweaks","Scheduler tuning, no debug or watchdog overhead"],
+   ["f","ENABLE_RAM_OPTIMIZER","RAM optimizer","Writeback, cache pressure and watermark tuning"],
+   ["f","RAM_OPT_LEVEL","Level","",["moderate","maximum"],{parent:"ENABLE_RAM_OPTIMIZER"}],
+   ["f","MULTITASK_ENABLED","Multitasking profile","How many apps stay cached in the background"],
+   ["f","MULTITASK_PROFILE","Profile","",["performance","balanced","powersaving"],{parent:"MULTITASK_ENABLED"}],
+   ["f","ENABLE_BLUR_DISABLE","Disable blur","No window blur: less GPU work","reboot"],
+   ["f","ENABLE_SYSTEM_PROPS","Quiet system props","Debug, log and profiler props off","reboot"],
+   ["f","ENABLE_LOG_KILLING","Stop logging","logd, tracing and crash dumps off","reboot"]]],
+  ["Google services",[
+   ["f","ENABLE_KILL_TRACKING","Block Google tracking","Tracking and reporting settings off"],
+   ["f","DISABLE_TELEMETRY","Freeze telemetry","Ads, tracking, analytics"],
+   ["f","DISABLE_BACKGROUND","Freeze background","Updates, font sync, device management"],
+   ["f","DISABLE_LOCATION","Freeze location","Geofence, places, activity recognition"],
+   ["f","DISABLE_CONNECTIVITY","Freeze connectivity","Nearby, Cast, Quick Share"],
+   ["f","DISABLE_CLOUD","Freeze cloud","Sync, backup, autofill, check-in"],
+   ["f","DISABLE_PAYMENTS","Freeze payments","Wallet, Google Pay, NFC"],
+   ["f","DISABLE_WEARABLES","Freeze wearables","Wear OS, Google Fit"],
+   ["f","DISABLE_GAMES","Freeze Play Games","Play Games services"]]]]},
+ {id:"maint",ic:"✦",name:"Maintenance",sub:"Compiling and cleaning, done while the Thor is idle.",cards:[
+  ["Compiling",[
+   ["t","dexopt_auto","Compile when idle","New or updated apps are compiled while idle and charging or above 30%"],
+   ["t","dexopt_mode","Mode","",["speed","speed-profile","everything"],{parent:"dexopt_auto"}],
+   ["t","dexopt_install","Compile right after install","Not needed while idle compiling is on"],
+   ["t","art_props","Compile on little cores","Compiling never heats the big cores","reboot"]],
+   [["Compile now","run dexopt"]],"last_dexopt"],
+  ["Cleaning",[
+   ["t","clean_auto","Scheduled cleaning","While the Thor sleeps; a notification says what was freed"],
+   ["t","clean_days","Every (days)","","num",{parent:"clean_auto"}],
+   ["t","clean_app_cache","App caches","Except the cache whitelist"],
+   ["t","clean_ext_cache","App caches on storage","Android/data, except the whitelist"],
+   ["t","clean_logs","Crash logs","Tombstones, ANR traces, dropbox"],
+   ["t","clean_thumbs","Thumbnail caches",""],
+   ["t","clean_empty_dirs","Empty folders","Some emulators expect their empty folders"],
+   ["t","clean_trim","Trim storage","Android's idle maintenance (fstrim)"]],
+   [["Clean now","run clean"],["Trim now","run trim"]],"last_clean"]],
+  lists:[["dexopt_exclude","Compile exclusions","Never auto-compiled. One package per line."],["whitelist","Cache whitelist","Caches never cleaned (launcher art, emulator shaders). One package per line."]]},
+ {id:"bg",ic:"◐",name:"Apps"},
+ {id:"log",ic:"≡",name:"Logs"}];
+let S={fr:{}},cbs={},seq=0,cur="dash",reboot=false,query="";
+const $=q=>document.querySelector(q),$$=q=>document.querySelectorAll(q);
+function tt(a,stdin){return new Promise(r=>{const id=++seq;cbs[id]=r;Root.tt(id,a,stdin||null)})}
+function done(id,o){const f=cbs[id];delete cbs[id];f&&f(o)}
+function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),1900)}
+function el(h){const d=document.createElement("div");d.innerHTML=h.trim();return d.firstChild}
+function val(kind,k){return kind==="f"?S.fr[k]:S[k]}
+function ago(ts){if(!ts)return"never";const d=Math.floor((S.now-ts)/86400);return d<1?"today":d+" day"+(d>1?"s":"")+" ago"}
+
+// animated terminal logo: types "Thor Tuner", cursor "_" keeps blinking
+(function(){const s="Thor Tuner",e=$("#typed"),c=$("#cur");let i=0;const t=setInterval(()=>{e.textContent=s.slice(0,++i);if(i>=s.length)clearInterval(t)},85);setInterval(()=>c.classList.toggle("off"),530)})();
+
+function buildNav(){
+  const n=$("#nav");if(!$("#q")){n.innerHTML=`<input id="q" type="search" placeholder="Search settings"><div id="navb"></div>`;
+    $("#q").oninput=e=>{query=e.target.value.trim().toLowerCase();cur=query?"search":"dash";buildNav();show()}}
+  const b=$("#navb");b.innerHTML="";
+  for(const c of CATS){const x=el(`<button class="${c.id===cur?"on":""}"><span class="ic">${c.ic}</span>${c.name}</button>`);x.onclick=()=>{cur=c.id;query="";$("#q").value="";buildNav();show()};b.appendChild(x)}}
+function control(kind,k,extra){
+  if(Array.isArray(extra))return`<select data-kind="${kind}" data-k="${k}">${extra.map(o=>`<option>${o}</option>`).join("")}</select>`;
+  if(extra==="num")return`<input type="number" min="1" max="365" data-kind="${kind}" data-k="${k}">`;
+  return`<input type="checkbox" class="sw" data-kind="${kind}" data-k="${k}">`}
+function settingsCard(title,rows,btns,last){
+  const card=el(`<div class="card"><h3>${title}</h3></div>`);
+  for(const [kind,k,label,desc,ex,opt] of rows){
+    const extra=Array.isArray(ex)||ex==="num"?ex:null,rb=ex==="reboot",p=opt&&opt.parent||"";
+    card.appendChild(el(`<div class="row${p?" child":""}" data-parent="${p}" data-pkind="${kind}"><div class="t"><div>${label}${rb?'<span class="tag">reboot</span>':""}</div>${desc?`<small>${desc}</small>`:""}</div>${control(kind,k,extra)}</div>`));
+  }
+  if(btns){const b=el(`<div class="btns"></div>`);for(const [l,a] of btns){const x=el(`<button class="btn sec">${l}</button>`);x.onclick=()=>tt(a).then(()=>{toast(l.endsWith(" now")?l.replace(" now","")+" started":"Done");setTimeout(refresh,1500)});b.appendChild(x)}card.appendChild(b);if(last)card.appendChild(el(`<div class="meta" data-last="${last}"></div>`))}
+  return card}
+// all of a page's text lists in one card, each folded until opened (loaded on first open)
+function listsCard(lists){
+  const card=el(`<div class="card"><h3>Lists</h3></div>`);
+  for(const [list,title,desc] of lists){
+    const d=el(`<details><summary>${title}</summary><div class="meta" style="padding:0">${desc}</div><textarea spellcheck="false"></textarea><div class="btns"><button class="btn sec">Save</button></div></details>`);
+    d.ontoggle=()=>{if(d.open&&!d._l){d._l=1;tt("list get "+list).then(o=>d.querySelector("textarea").value=o)}};
+    d.querySelector("button").onclick=()=>tt("list set "+list,d.querySelector("textarea").value).then(o=>toast(o.trim().startsWith("ok")?"Saved":o));
+    card.appendChild(d)}
+  return card}
+const norm=s=>s.toLowerCase().replace(/[^a-z0-9]/g,""); // "wifi" finds "Wi-Fi"
+function head(C,name,sub){C.appendChild(el(`<div><h2 class="sec">${name}</h2>${sub?`<p class="sub">${sub}</p>`:""}</div>`))}
+function show(){
+  const C=$("#content");C.innerHTML="";C.scrollTop=0;
+  if(cur==="dash")return dashboard(C);
+  if(cur==="log")return logs(C);
+  if(cur==="bg")return bgApps(C);
+  let c=CATS.find(x=>x.id===cur);
+  if(cur==="search"){ // every matching setting, grouped by page and card
+    const cards=[];for(const p of CATS)for(const [t,rows] of p.cards||[]){const m=rows.filter(r=>norm(r[2]+" "+r[3]+" "+t).includes(norm(query)));if(m.length)cards.push([p.name+" · "+t,m])}
+    c={name:"Search",sub:cards.length?"":"No setting matches “"+query+"”.",cards}}
+  head(C,c.name,c.sub);
+  C.appendChild(el(`<div class="note" id="rb"><b>Reboot needed</b> for changes marked "reboot".</div>`));
+  const g=el(`<div class="cols"></div>`);C.appendChild(g);
+  const col=[...Array(C.clientWidth>=600?2:1)].map(()=>g.appendChild(document.createElement("div"))),h=col.map(()=>0);
+  for(const [title,rows,btns,last] of c.cards){const i=h.indexOf(Math.min(...h));h[i]+=2+rows.filter(r=>!(r[5]&&r[5].parent)).length+rows.filter(r=>r[5]&&r[5].parent).length*.6+(btns?2:0);col[i].appendChild(settingsCard(title,rows,btns,last))}
+  if(c.learned)C.appendChild(learnedCard());
+  if(c.lists){const l=listsCard(c.lists);l.style.marginTop="12px";C.appendChild(l)}
+  $$("[data-k]").forEach(i=>i.onchange=()=>setKey(i));
+  $("#rb").style.display=reboot?"block":"none";render();
+}
+async function setKey(i){
+  const v=i.type==="checkbox"?(i.checked?1:0):i.value,f=i.dataset.kind==="f";
+  if(i.type==="number"&&!(v>=1&&v<=365)){toast("1 to 365");return}
+  i.disabled=true;toast("Applying…");
+  const o=(await tt(`${f?"fset":"set"} ${i.dataset.k} ${v}`)).trim();i.disabled=false;
+  if(o==="reboot"){reboot=true;const r=$("#rb");r&&(r.style.display="block");toast("Saved · applies after reboot")}else toast(o==="ok"?"Applied":o);
+  refresh();
+}
+function dashboard(C){
+  C.appendChild(el(`<div class="note" id="perf"></div>`));
+  const g=el(`<div class="grid"></div>`);C.appendChild(g);
+  g.appendChild(liveCard());
+  g.appendChild(el(`<div class="card"><h3>Services</h3><div class="stat" id="svc"></div><div class="meta" id="ovinfo"></div></div>`));
+  const a=el(`<div class="card"><h3>Quick actions</h3><div class="btns"></div><div class="meta" id="ovlast"></div></div>`);
+  for(const [l,c] of [["Clean now","run clean"],["Compile now","run dexopt"],["Trim now","run trim"]]){const b=el(`<button class="btn ${l==="Clean now"?"":"sec"}">${l}</button>`);b.onclick=()=>tt(c).then(()=>{toast(l.replace(" now","")+" started");setTimeout(refresh,1500)});a.querySelector(".btns").appendChild(b)}
+  g.appendChild(a);render();
+}
+async function logs(C){
+  C.appendChild(el(`<div><h2 class="sec">Logs</h2><p class="sub">Latest entries.</p></div>`));
+  const g=el(`<div class="grid"></div>`);C.appendChild(g);
+  for(const [t,c] of [["Game Governor","glog"],["Thor Tuner","log"],["Frosty","flog"]]){const card=el(`<div class="card" style="grid-column:1/-1"><h3>${t}</h3><pre>…</pre></div>`);g.appendChild(card);tt(c).then(o=>card.querySelector("pre").textContent=o.trim()||"(empty)")}
+}
+// Background: every user app, background battery (Android's "Restricted" battery = off) and background data
+async function bgApps(C){
+  C.appendChild(el(`<div><h2 class="sec">Background</h2><p class="sub">Every user app. Battery off = no running in the background (Android's Restricted battery). Data off = no mobile/Wi-Fi data while in the background. Applied instantly and kept by Android.</p></div>`));
+  const q=el(`<input type="search" placeholder="Search apps" style="width:100%;margin-bottom:12px;background:#000;color:#fff;border:1px solid #333;border-radius:8px;padding:9px;font:inherit;outline:none">`);C.appendChild(q);
+  const card=el(`<div class="card"><h3>Apps</h3><div class="meta">Loading…</div></div>`);C.appendChild(card);
+  const rows=(await tt("bg list")).trim().split(/\s*\n/).map(l=>l.split(" ")).filter(r=>r.length===4);
+  let names={};try{names=JSON.parse(Root.labels(rows.map(r=>r[0]).join(",")))}catch(e){}
+  rows.sort((a,b)=>(names[a[0]]||a[0]).localeCompare(names[b[0]]||b[0]));
+  card.innerHTML=`<h3>Apps · ${rows.length}</h3><div class="row" style="border-top:0;color:var(--mute);font-size:12px"><div class="t"></div><span style="width:46px;text-align:center">Battery</span><span style="width:46px;text-align:center">Data</span></div>`;
+  for(const [p,u,b,d] of rows){
+    const r=el(`<div class="row" data-app="${(names[p]||"")+" "+p}"><div class="t"><div>${names[p]||p}</div><small>${p}</small></div><input type="checkbox" class="sw" data-w="bat"${b==="1"?" checked":""}><input type="checkbox" class="sw" data-w="data"${d==="1"?" checked":""}></div>`);
+    r.querySelectorAll("input").forEach(i=>i.onchange=async()=>{i.disabled=true;const o=(await tt(`bg set ${p} ${i.dataset.w} ${i.checked?1:0}`)).trim();i.disabled=false;if(o!=="ok"){i.checked=!i.checked;toast(o)}else toast((names[p]||p)+": background "+(i.dataset.w==="bat"?"battery":"data")+(i.checked?" on":" off"))});
+    card.appendChild(r);
+  }
+  q.oninput=()=>{const v=q.value.toLowerCase();card.querySelectorAll("[data-app]").forEach(r=>r.style.display=r.dataset.app.toLowerCase().includes(v)?"":"none")};
+}
+// ---- live dashboard: history of governor samples (1/s, last 3 min), stat tiles, charts
+const DOM=["Little","Mid","Big","GPU"],N=180;
+const H={ts:[],fps:[],tgt:[],t:[],w:[],cur:[[],[],[],[]],cap:[[],[],[],[]]};
+function record(){const L=S.gov_live;if(!L||!L.ts||L.ts===H.last)return;H.last=L.ts;
+  const push=(a,v)=>{a.push(v);if(a.length>N)a.shift()};
+  push(H.ts,L.ts);push(H.fps,L.pkg?L.fps:null);push(H.tgt,L.pkg?L.target:null);push(H.t,L.t);push(H.w,L.w);
+  for(let k=0;k<4;k++){push(H.cur[k],(L.cur||[])[k]);push(H.cap[k],(L.caps||[])[k])}}
+function tile(id,k){return`<div class="tile"><div class="k">${k}</div><div class="v" id="${id}">-</div><div class="s" id="${id}s"></div></div>`}
+function chartBox(id,title,sm){return`<div class="ch${sm?" sm":""}"><div class="hd">${title}<span class="r" id="${id}r"></span></div><canvas id="${id}"></canvas>${sm?"":`<div class="ft"><span>3 min ago</span><span>now</span></div>`}</div>`}
+function liveCard(ov){
+  const c=el(`<div class="card span"><div class="live-head"><span class="pulse" id="lp"></span><span class="app" id="lapp">-</span><span class="st" id="lst"></span></div>
+   <div class="tiles">${tile("tf","FPS")}${tile("tt","Temperature")}${tile("tw","Power")}${tile("tn","Fan")}${ov?"":tile("th","Refresh")+tile("tb","Bottleneck")}</div>
+   ${ov?"":`<h3 style="padding-top:12px">Making room for the game</h3><div class="tiles">${tile("tr","RAM used")}${tile("tm","Memory clock")}${tile("tp","Held back")}${tile("ts","Top screen")}</div>`}
+   <div class="charts">${ov?chartBox("cT","Temperature"):chartBox("cF","Frame rate")+chartBox("cT","Temperature")}</div>
+   ${ov?"":`<h3 style="padding-top:16px">Clocks: live vs cap</h3><div class="charts c4">${DOM.map((d,k)=>chartBox("cc"+k,d,1)).join("")}</div>
+   <div class="key"><span><i></i>live clock</span><span><i class="ref"></i>cap the governor set (the kernel enforces it)</span></div>`}</div>`);
+  c.querySelectorAll("canvas").forEach(cv=>{const f=e=>{const r=cv.getBoundingClientRect();cv._hx=(e.clientX-r.left)/r.width;renderLive()};cv.onpointermove=f;cv.onpointerdown=f;cv.onpointerleave=()=>{cv._hx=null;renderLive()}});
+  return c}
+// one series (2px line) + optional reference (1px dashed, stepped), recessive grid, crosshair + readout on touch/hover
+function chart(id,data,ref,lo,hi,unit){
+  const cv=$("#"+id);if(!cv)return;const dpr=devicePixelRatio||1,W=cv.clientWidth,Hh=cv.clientHeight;if(!W)return;
+  if(cv.width!==W*dpr||cv.height!==Hh*dpr){cv.width=W*dpr;cv.height=Hh*dpr}
+  const x=cv.getContext("2d");x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,W,Hh);
+  const pl=34,pr=4,pt=6,pb=6,iw=W-pl-pr,ih=Hh-pt-pb,X=i=>pl+iw*i/(N-1),off=N-data.length,Y=v=>pt+ih*(1-(v-lo)/(hi-lo||1));
+  x.font="11px 'JB Mono',monospace";x.fillStyle="#616161";x.strokeStyle="#1c1c1c";x.lineWidth=1;
+  for(const v of [lo,(lo+hi)/2,hi]){const y=Math.round(Y(v))+.5;x.beginPath();x.moveTo(pl,y);x.lineTo(W-pr,y);x.stroke();x.fillText(Math.round(v),0,y+4)}
+  const line=(d,step)=>{x.beginPath();let pen=false,py=0;d.forEach((v,i)=>{if(v==null){pen=false;return}const px=X(i+off),y=Y(Math.max(lo,Math.min(hi,v)));if(!pen){x.moveTo(px,y);pen=true}else{if(step)x.lineTo(px,py);x.lineTo(px,y)}py=y});x.stroke()};
+  if(ref){x.strokeStyle=getComputedStyle(document.body).getPropertyValue("--ref");x.setLineDash([4,3]);x.lineWidth=1;line(ref,true);x.setLineDash([])}
+  x.strokeStyle=id==="cT"&&data.length&&data[data.length-1]!=null?heatCol(data[data.length-1],((S.gov_live||{}).lim||80)-20,((S.gov_live||{}).lim||80)-10,((S.gov_live||{}).lim||80)-2):"#ffffff";x.lineWidth=2;x.lineJoin=x.lineCap="round";line(data);
+  if(cv._hx!=null&&data.length){const i=Math.max(0,Math.min(data.length-1,Math.round((cv._hx*W-pl)/iw*(N-1))-off));const v=data[i];if(v!=null){
+    const px=X(i+off),py=Y(Math.max(lo,Math.min(hi,v)));x.strokeStyle="#555";x.lineWidth=1;x.beginPath();x.moveTo(px+.5,pt);x.lineTo(px+.5,Hh-pb);x.stroke();
+    x.fillStyle="#ffffff";x.beginPath();x.arc(px,py,4,0,7);x.fill();x.strokeStyle="#0b0b0b";x.lineWidth=2;x.stroke();
+    const ago=data.length-1-i,t=`${v}${unit}${ref&&ref[i]!=null?` · ${id==="cF"?"target":id==="cT"?"limit":"cap"} ${ref[i]}`:""} · ${ago?ago+" s ago":"now"}`;
+    x.font="600 11.5px 'JB Mono',monospace";const tw=x.measureText(t).width+12,tx=Math.min(W-pr-tw,Math.max(pl,px-tw/2));
+    x.fillStyle="#f2f2f2";x.beginPath();x.roundRect?x.roundRect(tx,pt,tw,19,6):x.rect(tx,pt,tw,19);x.fill();x.fillStyle="#000";x.fillText(t,tx+6,pt+13.5)}}}
+// temperature colour: green at g, fading to orange at o, to red at r (same as Thor Manager)
+function heatCol(t,g,o,r){const G=[52,211,153],O=[255,159,10],R=[255,69,58];if(t<=g)return"rgb(52,211,153)";if(t>=r)return"rgb(255,69,58)";
+  const[a,b,f]=t<o?[G,O,(t-g)/(o-g)]:[O,R,(t-o)/(r-o)];return`rgb(${a.map((v,i)=>Math.round(v+f*(b[i]-v))).join(",")})`}
+function setT(id,v,s,cls){const e=$("#"+id);if(!e)return;e.innerHTML=v;e.className="v"+(cls?" "+cls:"");const z=$("#"+id+"s");if(z)z.textContent=s||""}
+function renderLive(){
+  const L=S.gov_live||{};if(!$("#lapp"))return;const run=S.govd&&L.pkg;
+  $("#lp").className="pulse"+(run?" on":"");
+  $("#lapp").textContent=!S.govd?"Governor not running":L.pkg?(appNames[L.pkg]||L.pkg):L.screen===0?"Screen off":"No game running";
+  if(L.pkg&&!appNames[L.pkg])labelsFor([L.pkg]);
+  $("#lst").textContent=S.govd?(L.state||"").replace(/ \([^)]*\)/,""):"";
+  setT("tf",run?`${L.fps}<small>/ ${L.target}</small>`:"-",run?(L.jank?`${L.jank} late frame${L.jank>1?"s":""} this second`:"every frame on time"):"",run?(L.fps<L.target*0.9?"hot":"ok"):"");
+  const lim=L.lim||80;setT("tt",L.t!=null?`${L.t>=lim-2?"⚠ ":""}${L.t}<small>°C</small>`:"-",L.t>=lim-2?(L.t>=lim?"too hot: clocks cut":"too hot: cooling down"):`limit ${lim}°C · fan full at ${L.pkg?lim-6:lim-3}°C`,"");if(L.t!=null&&$("#tt"))$("#tt").style.color=heatCol(L.t,lim-20,lim-10,lim-2);
+  setT("tw",L.w!=null?`${L.chg?"+":"−"}${L.w}<small>W</small>`:"-",S.bat!=null?`${L.chg?"charging":"on battery"} · ${S.bat}% · ${S.bat_t}°C`:"");
+  const gb=v=>(v/1024).toFixed(1);
+  setT("tr",L.ram!=null?`${gb(L.ramt-L.ram)}<small>/${Math.ceil(L.ramt/2048)*2} GB</small>`:"-",L.ram!=null?`${gb(L.ram)} GB left`+(run&&L.grss?` · game ${gb(L.grss)} GB`:"")+(L.psi>=1?` · stall ${L.psi}%`:""):"");
+  if(L.ram!=null&&$("#tr"))$("#tr").style.color=heatCol(100*(L.ramt-L.ram)/L.ramt,50,70,88);
+  setT("tm",L.ddr?`${L.ddr}<small>MHz</small>`:"-",L.ddrf>547?`floor ${L.ddrf} MHz (frames were late)`:"scales with load",L.ddrf>547?"warm":"");
+  setT("tp",run?`${L.held||0}<small>apps</small>`:"-",run?"on little cores, low CPU and disk priority":"only while a game runs");
+  setT("ts",L.dim!=null?`${L.dim}<small>%</small>`:"-",L.dim<100?"dimmed to cool down (from 76°C)":"full brightness",L.dim<100?"warm":"");
+  setT("tn",L.duty>=0?`${L.rpm}<small>rpm</small>`:"Odin",L.duty>=0?`${L.duty}% duty · ${S.fan_profile||""}`:"Odin fan mode");
+  const hzw={set:"Thor Manager",forced:"Thor Tuner list",base:"default",default:"default"}[L.hzm]||L.hzm||"";
+  setT("th",`${L.hz||"-"}<small>Hz</small>`,L.pkg?hzw:"");
+  setT("tb",L.pkg?(L.bound||"mixed").replace("-bound",""):"-",L.pkg?"learned per game":"");
+  chart("cF",H.fps,H.tgt,0,Math.max(60,...H.tgt.filter(v=>v),...H.fps.filter(v=>v))," fps");
+  const tl=H.t.filter(v=>v!=null);chart("cT",H.t,H.t.map(()=>lim),Math.min(30,...tl)-2,Math.max(lim+3,...tl),"°C");
+  const rr=(id,h)=>{const e=$("#"+id+"r");if(e)e.innerHTML=h};
+  rr("cF",run?`<b>${L.fps}</b> / ${L.target} fps`:"");rr("cT",L.t!=null?`<b>${L.t}</b>°C`:"");
+  for(let k=0;k<4;k++){const tp=(L.tops||[])[k]||1,u=(L.util||[])[k],pk=(L.park||[])[k];
+    chart("cc"+k,H.cur[k],H.cap[k],0,tp," MHz");
+    rr("cc"+k,L.cur?`<b>${L.cur[k]}</b> / cap ${L.caps[k]} MHz${u!=null&&L.pkg?` · load ${u}%`:""}${pk?` · ${pk} off`:""}`:"")}}
+// what the governor learned per game: caps it holds fps at (per refresh rate), CPU/GPU bound
+const appNames={};function labelsFor(p){try{Object.assign(appNames,JSON.parse(Root.labels(p.join(","))))}catch(e){}}
+// emulator game key: pkg#file name -> readable title (drops the title id, version and extension)
+function gameName(k){return k.split("#")[1].replace(/\.(nsp|xci|nca|iso|cso|3ds|cia|nds|zip|7z|chd|rvz)$/i,"").replace(/[_ ]?[0-9A-Fa-f]{16}.*$/,"").replace(/[_.]+/g," ").trim()}
+function learnedCard(){
+  const c=el(`<div class="card" style="margin-top:0"><h3>Learned per game</h3><div class="meta" style="padding:0 0 6px">Lowest clocks each game held its frame rate at, found by the governor itself and kept between sessions. Bottleneck = what limited it most.</div><div class="meta">Loading…</div></div>`);
+  tt("learned").then(o=>{const g={};for(const l of o.trim().split(/\s*\n/)){const m=l.replace(/\\/g,"").match(/^([^@=]+?)(?:@(\d+)|\.(bound|oku))=(.*)$/);if(!m)continue;
+      const pkg=m[1].split("#")[0],key=m[1];(g[key]=g[key]||{pkg,key});if(m[2])(g[key].hz=g[key].hz||{})[m[2]]=m[4].split(",").slice(0,8).map(Number);else g[key][m[3]]=m[4]}
+    const rows=Object.values(g).filter(r=>r.hz);c.lastChild.remove();
+    if(!rows.length){c.appendChild(el(`<div class="meta">Nothing learned yet: play a game for a few minutes.</div>`));return}
+    labelsFor([...new Set(rows.map(r=>r.pkg))]);
+    const mhz=(v,k)=>k===3?Math.round(v/1e6):Math.round(v/1e3),bn=b=>{b=+b;return b>30?"GPU":b<-30?"CPU":"mixed"};
+    let h=`<table class="tbl"><tr><th>Game</th><th>Hz</th>${DOM.map(d=>`<th>${d}</th>`).join("")}<th>Bottleneck</th></tr>`;
+    for(const r of rows.sort((a,b)=>(appNames[a.pkg]||a.pkg).localeCompare(appNames[b.pkg]||b.pkg)))for(const hz of Object.keys(r.hz).sort((a,b)=>b-a)){const v=r.hz[hz];
+      h+=`<tr><td>${r.key.includes("#")?gameName(r.key):appNames[r.pkg]||r.pkg}<small>${r.key.includes("#")?"in "+(appNames[r.pkg]||r.pkg):r.pkg}</small></td><td>${hz}</td>${[0,1,2,3].map(k=>`<td>${mhz(v[k],k)}${v[4+k]>0?` <span style="color:var(--mute)">-${v[4+k]}c</span>`:""}</td>`).join("")}<td>${r.bound!=null?`<span class="bnd">${bn(r.bound)}</span>`:""}</td></tr>`}
+    c.appendChild(el(h+"</table>"))});
+  return c}
+function render(){
+  $$("[data-k]").forEach(i=>{if(document.activeElement===i||i.disabled)return;const v=val(i.dataset.kind,i.dataset.k);if(v===undefined)return;if(i.type==="checkbox")i.checked=v==="1";else i.value=v});
+  $$(".row[data-parent]").forEach(r=>{const p=r.dataset.parent;if(p)r.classList.toggle("hide",val(r.dataset.pkind,p)!=="1")});
+  const lim0=(S.gov_live||{}).lim||80,chip=(id,l,t,g,o,r,x)=>{const e=$(id);if(t===undefined)return;e.className="chip";e.innerHTML=`${l} <b style="color:${heatCol(t,g,o,r)}">${t}°C</b>${x||""}`};
+  chip("#c_cpu","CPU",S.cpu_t,lim0-20,lim0-10,lim0-2);chip("#c_gpu","GPU",S.gpu_t,lim0-20,lim0-10,lim0-2);chip("#c_bat","Battery",S.bat_t,36,41,45,` · ${S.bat}%`);
+  const p=$("#perf");if(p){if(S.perf_mode==="2"&&S.gov!=="1"){p.style.display="block";p.innerHTML="<b>Odin performance mode is Max.</b> It holds every CPU core at full clock even when idle. Turn on Game Governor to manage clocks instead."}else p.style.display="none"}
+  renderLive();
+  const sv=$("#svc");if(sv){const d=(on,l)=>`<span class="chip"><span class="dot ${on?"on":""}"></span>${l}</span>`;sv.innerHTML=d(S.dsp,"Speaker DSP")+d(S.sched,"Scheduler")+d(S.watch,"Install watcher")+d(S.frosty,"Frosty")+d(S.govd,"Governor")+(S.busy?`<span class="chip"><b>working…</b></span>`:"");
+    $("#ovinfo").textContent=`Wi-Fi queue: ${S.qdisc} · I/O: ${S.io} · ${S.data_free_gb} GB free`;
+    $("#ovlast").textContent=`Last clean ${ago(S.last_clean)} · last compile ${ago(S.last_dexopt)}${S.pending?" · new apps queued":""}`}
+  $$("[data-last]").forEach(m=>{const k=m.dataset.last;let t="Last run: "+ago(S[k]);
+    if(k==="last_clean"&&S.clean_auto==="1"&&S[k]){const d=Math.max(0,Math.ceil((S[k]+S.clean_days*86400-S.now)/86400));t+=` · next in ${d} day${d===1?"":"s"}`}
+    if(k==="last_dexopt"){if(S.dexopt_todo!==undefined)t+=` · ${S.dexopt_todo} waiting`;if(S.pending)t+=" · new apps queued for idle"}
+    m.textContent=t});
+}
+async function refresh(full){try{const n=JSON.parse(await tt("status"+(full?" full":"")));if(!full&&S.dexopt_todo!==undefined)n.dexopt_todo=S.dexopt_todo;S=n;record();render()}catch(e){toast(e instanceof SyntaxError?"Root/module not available":"Page error: "+e.message)}}
+buildNav();show();refresh(true);(function loop(){if(!document.hidden)refresh();setTimeout(loop,cur==="dash"?1000:4000)})();
+</script></body></html>

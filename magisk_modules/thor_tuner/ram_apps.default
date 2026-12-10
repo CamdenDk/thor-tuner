@@ -1,0 +1,11 @@
+# Heavy games: while one is open, file cache is dropped before memory runs out and 3 GB of RAM is moved to where the GPU can use it
+com.droiddeck.launcher
+app.gamenative
+dev.igawa6.edenduo
+org.dolphinemu.dolphinemu
+com.armsx2
+org.azahar_emu.azahar
+com.digitalextremes.warframemobile
+com.activision.callofduty.shooter
+com.epicgames.fortnite
+com.movtery.zalithlauncher.v2

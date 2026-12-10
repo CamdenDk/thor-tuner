@@ -1,0 +1,25 @@
+#!/system/bin/sh
+# Module removed: give Wayfinder back its own speaker EQ/boost, remove its settings (uninstall the Thor Tuner app by hand).
+D=/data/adb/thor_tuner; M=${0%/*}; W=/data/data/app.wayfinder/shared_prefs/thor_audio.xml
+[ -f $D/wayfinder_audio.bak ] && [ -f $W ] && cat $D/wayfinder_audio.bak > $W
+sh $M/frosty/uninstall.sh   # Frosty's own full revert (unfreeze GMS, doze, kernel values...)
+# Governor: Odin performance mode, fan mode and refresh rate as they were before it took over (settings need a booted system)
+g() { sed -n "s/^$1=//p" $D/gov.state 2>/dev/null; }
+sl=$(g slept); for t in $sl; do case $t in fz*) echo 0 > /sys/fs/cgroup/uid_${t#fz}/cgroup.freeze;; esac; done   # removed mid-sleep: thaw the frozen game
+bp=$(g base_perf); bf=$(g base_fan); bh=$(g base_hz)
+rs=$(sed -nE 's/\.(res|fps)=[0-9]*$//p' $D/gov_user.prop 2>/dev/null | sort -u)   # Thor Manager game settings live in device_config/game modes
+( until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done; sleep 5
+  [ -n "$bp" ] && { settings put system performance_mode $bp; setprop persist.vendor.debug.mode $bp; }
+  [ -n "$bf" ] && settings put system fan_mode $bf
+  case "$sl" in *sensors*) service call sensor_privacy 9 i32 0;; esac   # removed mid-sleep: undo the sleep saver
+  case "$sl" in *airplane*) cmd connectivity airplane-mode disable;; esac
+  case "$sl" in *wifi*) cmd wifi set-wifi-enabled enabled;; esac; case "$sl" in *bt*) cmd bluetooth_manager enable;; esac
+  case "$sl" in *saver*) cmd power set-mode 0;; esac
+  for t in $sl; do case $t in rb*=*) t=${t#rb}; cmd appops set ${t%%=*} RUN_ANY_IN_BACKGROUND ${t#*=};; esac; done
+  for p in $rs; do cmd game reset $p; device_config delete game_overlay $p; done
+  [ -n "$bh" ] && { settings put system peak_refresh_rate $bh.0; settings put system min_refresh_rate $bh.0; }
+) </dev/null >/dev/null 2>&1 &
+# Backups of Wayfinder per-app perf/fan/Hz and ClusterTune are kept: copy them out before they go
+mkdir -p /data/local/tmp/thor_tuner_backup && cp -r $D/backup/. /data/local/tmp/thor_tuner_backup/ 2>/dev/null
+rm -rf /data/local/tmp/dropcache_* /data/local/tmp/dropcache.lock   # RAM boost: runs from there, reboot undid its RAM moves
+rm -rf $D

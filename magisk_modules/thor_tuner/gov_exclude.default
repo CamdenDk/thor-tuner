@@ -1,0 +1,8 @@
+# Home / shell apps: never treated as the running game, and the bottom screen showing one of these counts as unused
+com.android.systemui
+rip.moth.cocoonshell
+com.android.launcher3
+com.quiverlauncher.app
+app.wayfinder
+com.odin.gameassistant
+com.odin.dualscreen.assistant

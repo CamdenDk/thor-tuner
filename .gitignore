@@ -1,0 +1,19 @@
+# Whitelist: only the thor_tuner module and its source
+/*
+!/.gitignore
+!/.gitattributes
+!/magisk_modules/
+/magisk_modules/*
+!/magisk_modules/thor_tuner/
+!/tuner-app/
+/tuner-app/out/
+*.keystore
+!/tools/
+/tools/*
+!/tools/thorgov/
+!/tools/thordsp/
+!/tools/connoverlay/
+classes/
+stubcls/
+logs/
+*.pass

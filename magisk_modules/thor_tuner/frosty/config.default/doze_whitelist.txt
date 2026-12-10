@@ -1,0 +1,74 @@
+# Frosty - Doze Whitelist
+# Apps listed here are excluded from Deep Doze restrictions (standby bucket, wakelock killing, sensor/motion disabling).
+# Default apps are detected live at apply time and don't need to be listed here 
+
+# Core System & UI
+android
+com.android.systemui
+com.android.settings
+com.android.settings.intelligence
+com.android.shell
+com.android.permissioncontroller
+com.android.packageinstaller
+
+# Notification-critical 
+# Fixes push notifications arriving after unlock instead of instantly
+com.google.android.gms
+com.google.android.gsf
+
+# Hardware & Connectivity
+com.android.bluetooth
+com.android.nfc
+com.android.networkstack
+com.android.networkstack.tethering
+com.android.captiveportallogin
+
+# Providers, Media & Storage
+com.android.providers.settings
+com.android.providers.contacts
+com.android.providers.telephony
+com.android.providers.calendar
+com.android.providers.downloads
+com.android.providers.media
+com.google.android.providers.media.module
+com.android.keychain
+
+# Telephony framework & OEM phone companions
+com.android.phone
+com.android.server.telecom
+com.samsung.android.incallui
+com.samsung.android.dialer.telephonyui
+com.miui.voip
+com.coloros.phonemanager
+
+# Contacts
+com.android.contacts
+com.google.android.contacts
+com.samsung.android.app.contacts
+com.miui.contacts
+com.oppo.contacts
+com.huawei.contacts
+
+# Clocks & Alarms
+com.android.deskclock
+com.google.android.deskclock
+com.sec.android.app.clockpackage
+com.miui.clock
+com.oneplus.deskclock
+com.coloros.alarmclock
+com.oppo.alarmclock
+com.android.alarmclock
+com.transsion.deskclock
+com.huawei.deskclock
+com.asus.deskclock
+com.sonyericsson.organizer
+com.lge.clock
+com.motorola.timeweatherwidget
+com.zui.deskclock
+
+# Emergency, Security & Biometrics
+com.android.emergency
+com.google.android.safetyhub
+com.android.biometrics.face
+
+# User added apps
