@@ -5,7 +5,7 @@
 **Full control of the AYN Thor from one Magisk module and one app.**<br>
 CPU and GPU clocks, refresh rate, fan, speakers, both screens, the AYN button, stick lights, sleep, battery, network and storage, all managed for you.
 
-![Version](https://img.shields.io/badge/version-4.3-34D399?style=flat-square)
+![Version](https://img.shields.io/badge/version-4.4-34D399?style=flat-square)
 ![Root](https://img.shields.io/badge/root-Magisk-FF453A?style=flat-square)
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
 ![Install](https://img.shields.io/badge/install-one%20zip-0A84FF?style=flat-square)
@@ -47,7 +47,7 @@ Everything is on by default and every feature can be switched off in the app.
 | **Refresh rate (Hz)** | Adaptive 60/120 Hz: 60 in menus and low-fps scenes, 120 when the game can hold it. Lock 60 or 120 per game. |
 | **Fan and heat** | Its own quiet fan curve (Quiet / Balanced / Cool). Heat guard at 85 C dims the screens and trims clocks gradually instead of throttling hard. |
 | **Speakers** | Louder, cleaner speaker: DSP compressor and limiter on every app, better routing and a smoother volume curve. |
-| **Bottom screen** | Thor Manager live dashboard while you play, or blanks the screen for games that don't use it (saves most of a CPU core). |
+| **Bottom screen** | Thor Manager live dashboard while you play, with brightness and volume sliders, or blanks the screen for games that don't use it (saves most of a CPU core). |
 | **AYN button** | Short press opens Thor Manager or closes the current game. |
 | **Keyboard** | Thor Keys: an on-screen keyboard on the bottom screen, so typing never covers the game. |
 | **Stick lights** | Ambient mode: each stick ring follows the colour of its half of the top screen. |
@@ -90,7 +90,7 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 <img src="docs/screenshots/screens-and-keys.png" alt="Screens and keys page: bottom screen, AYN button, keyboard and stick light settings" width="820">
 </div>
 
-- **Thor Manager.** A live dashboard on the bottom screen while you play: game name, battery, power draw, FPS with 1% low and latency, temperature trend, RAM, frame-time graph, per-cluster clocks and load, and a log of what the governor is doing. Includes the per-game settings tab.
+- **Thor Manager.** A live dashboard on the bottom screen while you play: game name, battery, power draw, FPS with 1% low and latency, temperature trend, RAM, frame-time graph, per-cluster clocks and load, and a log of what the governor is doing. Includes the per-game settings tab, plus **brightness and volume sliders** (top screen brightness and media volume) that work with or without a game.
 - **Bottom screen auto blank.** Blacks out the bottom screen for games that don't use it, which also stops the launcher's bottom-screen activity (otherwise most of a CPU core). Double tap to bring it back.
 - **Pause launcher behind dual-screen games.** DS/3DS games that draw on the bottom screen keep it, with the launcher paused underneath.
 - **AYN button.** A short press shows or hides Thor Manager, or closes the current game (never the launcher or Thor Tuner).
@@ -149,6 +149,7 @@ All original values are backed up and restored when a feature is turned off.
 Thor Tuner (`dev.claude.thortuner`) is a lightweight app that talks to the module through root. The module installs it, grants it root and keeps it updated.
 
 - **Search** across every setting
+- **Recommended settings:** one button (Dashboard → Quick actions, tap twice) applies the developer's own tested setup for every Thor Tuner and Frosty setting. Per-game settings are never touched, and only settings that differ are changed.
 - **Dashboard:** live FPS, temperature, power, fan, refresh rate, bottleneck, RAM and memory clock, 3-minute charts, clocks vs caps, running services, quick actions and the per-game learned table
 - **Games · Screens & keys · Sleep & battery · System · Maintenance:** every setting, grouped by area
 - **Apps:** background battery and data per app
@@ -160,13 +161,13 @@ Thor Tuner (`dev.claude.thortuner`) is a lightweight app that talks to the modul
 
 Everything ships in **one zip**: the module, the Thor Tuner app, the governor and DSP daemons, the resource overlay, Frosty and AynRamScript. You don't need to install anything else.
 
-1. Download `thor_tuner-4.3.zip` from the [latest release](../../releases/latest).
+1. Download `thor_tuner-4.4.zip` from the [latest release](../../releases/latest).
 2. In Magisk, open **Modules → Install from storage**, pick the zip and reboot.
 3. About 10 seconds after boot finishes, the module sets itself up:
    - installs the **Thor Tuner app** and grants it root in Magisk automatically
    - creates its settings folder (`/data/adb/thor_tuner`) from the bundled defaults
    - starts the Game Governor, Thor Manager, speaker DSP, scheduler, Frosty and RAM boost
-4. Open **Thor Tuner** from the app drawer.
+4. Open **Thor Tuner** from the app drawer. Optional: tap **Recommended settings** in Quick actions (twice) to match the developer's setup.
 
 > [!WARNING]
 > Thor Tuner takes over clocks, refresh rate, fan and the bottom screen by itself. **Remove other modules or apps that control the same things first:** performance tweakers, other doze or battery modules, and separate Frosty or ClearBox installs.
@@ -201,6 +202,7 @@ su -c sh /data/adb/modules/thor_tuner/tt.sh <command>
 | `bg list` / `bg set <pkg> bat\|data 0\|1` | Background battery/data per app |
 | `fset <KEY> <value>` | Change a Frosty setting |
 | `learned` | Per-game learned profiles |
+| `recommended` | Apply the bundled recommended settings (`recommended.prop`, `recommended_frosty.prop`) |
 | `log` / `glog` / `flog` / `rlog` | Module / governor / Frosty / RAM boost logs |
 
 Settings live in `/data/adb/thor_tuner/config.prop` (only changed keys; defaults are in the module's `config.default`). Governor data, learned profiles and per-game settings are kept in the same folder.

@@ -333,6 +333,19 @@ case "$1" in
   _watch) install_watch ;;
   _installed) on_installed ;;
   _job) load; job_$2 manual ;;
+  recommended)  # apply the bundled recommended settings (recommended.prop + recommended_frosty.prop); only keys that differ are set
+    load; rec_r=ok; rec_n=0
+    while IFS='=' read -r rec_k rec_v; do case "$rec_k" in ''|\#*) continue;; esac
+      eval "rec_c=\"\$$rec_k\""; [ "$rec_c" = "$rec_v" ] && continue
+      cmd_set "$rec_k" "$rec_v" </dev/null >$D/rec.out 2>&1; rec_n=$((rec_n+1))   # to a file: daemons started by apply_* keep a pipe open
+      grep -qx reboot $D/rec.out && rec_r=reboot
+    done < $M/recommended.prop
+    while IFS='=' read -r rec_k rec_v; do case "$rec_k" in ''|\#*) continue;; esac
+      [ "$(fget "$rec_k")" = "$rec_v" ] && continue
+      cmd_fset "$rec_k" "$rec_v" </dev/null >$D/rec.out 2>&1; rec_n=$((rec_n+1))
+      grep -qx reboot $D/rec.out && rec_r=reboot
+    done < $M/recommended_frosty.prop
+    rm -f $D/rec.out; log "recommended: $rec_n changed"; echo $rec_r ;;
   status) json_status $2 ;;
   set) cmd_set "$2" "$3" ;;
   fset) cmd_fset "$2" "$3" ;;

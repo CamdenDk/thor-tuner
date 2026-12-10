@@ -486,6 +486,21 @@ public class ThorGov {
     static volatile int reqHz; static volatile String[] reqCfg; static boolean perfMax; static volatile String reqRestart; // Thor Manager taps, done off the UI thread
     static final String[] RES = {"1080", "720", "540", "324"}, RES_F = {"", "0.65", "0.5", "0.3"}; // Android takes 0.3-0.9 in 0.05 steps only
     static final int AUTO = 1; // reqHz/userHz value for Auto
+    // Thor Manager sliders (game settings tab): top screen brightness (system screen_brightness 0-255, manual mode) and media
+    // volume (STREAM_MUSIC). Set from the touch thread, applied in tick() so binder/shell calls never block the UI.
+    static volatile int reqBri = -1, reqVol = -1;
+    static Object audioMgr() throws Exception { return ctx.getClass().getMethod("getSystemService", String.class).invoke(ctx, "audio"); }
+    static int volGet(boolean max) {
+        if (ctx == null) return -1;
+        try { Object am = audioMgr(); return (Integer) am.getClass().getMethod(max ? "getStreamMaxVolume" : "getStreamVolume", int.class).invoke(am, 3); }
+        catch (Throwable t) { return -1; }
+    }
+    static void volSet(int v) {
+        try { Object am = audioMgr(); am.getClass().getMethod("setStreamVolume", int.class, int.class, int.class).invoke(am, 3, v, 0); }
+        catch (Throwable t) { sh("cmd media_session volume --stream 3 --set " + v); }
+    }
+    static int briGet() { return (int) num(getSys("screen_brightness"), -1); }
+    static void briSet(int v) { if (!"0".equals(getSys("screen_brightness_mode"))) putSys("screen_brightness_mode", "0"); putSys("screen_brightness", String.valueOf(v)); }
     static void userHz(int hz) {
         if (sPkg == null) return;
         if (hz == AUTO) { user.setProperty(sKey + ".hz", "auto"); save(user, D + "/gov_user.prop"); hzMode = "auto"; autoReset(System.currentTimeMillis());
@@ -1965,6 +1980,7 @@ public class ThorGov {
         float open, s = 1; long dataAt, touchAt = System.currentTimeMillis(); boolean gone, dim, waking; int pressed = -1, n, tab; // tab 1 = game settings
         final float[][] hits = new float[32][]; int hn; // touch targets laid out by the last onDraw: l, t, r, b, id
         float ty; // current draw offset (translate) so touch targets match what is drawn
+        int drag = -1, briShown = -1, volShown = -1, volMaxV = 15; float slL, slW; long dragAt; // sliders: 130 brightness, 131 volume
         void reg(float l, float t, float r, float b, int id) { if (hn < hits.length) hits[hn++] = new float[]{l, t + ty, r, b + ty, id}; }
         final long[] cur = new long[4], capK = new long[4]; String batt = "", watt = "", ram = "", ddr = ""; long btemp; double ramUse;
         final float[] barA = new float[4], capA = new float[4], numA = new float[4]; long animUntil, openAt; // bars and numbers ease to new values over 300 ms (60 fps only then)
@@ -1981,6 +1997,11 @@ public class ThorGov {
                 int a = e.getActionMasked(), b = hit(e.getX(), e.getY());
                 if (a == 0) { touchAt = System.currentTimeMillis(); waking = dim; if (waking) { kick(); return true; } } // run() sees the fresh touch and restores the backlight // a tap on a dim screen only wakes it
                 if (waking) return true;
+                try { // sliders: follow the finger from touch-down to release
+                    if (a == 0 && (b == 130 || b == 131)) drag = b;
+                    if (drag >= 0 && (a == 0 || a == 2 || a == 1)) { slide(drag, e.getX()); if (a == 1) drag = -1; kick(); return true; }
+                    if (a == 3) drag = -1;
+                } catch (Throwable t) { drag = -1; log("slider touch: " + t); }
                 if (a == 0) { pressed = b; kick(); }
                 else if (a == 1) { if (b >= 0 && b == pressed) press(b); pressed = -1; kick(); }
                 else if (a == 3) { pressed = -1; kick(); }
@@ -1988,7 +2009,27 @@ public class ThorGov {
             });
         }
         void kick() { ui.removeCallbacks(this); ui.post(this); }
-        // 0 Close, 1 Hide, 2 tab, 3 Restart, 100-102 Auto/60/120 Hz, 110-113 resolution, 120-122 clocks
+        void slide(int id, float ex) {
+            if (slW <= 0) return; float f = Math.max(0, Math.min(1, (ex - slL) / slW)); dragAt = System.currentTimeMillis();
+            if (id == 130) { int v = Math.max(1, Math.round(f * 255)); if (v != briShown) { briShown = v; reqBri = v; } } // 1: never fully black
+            else { int v = Math.round(f * volMaxV); if (v != volShown) { volShown = v; reqVol = v; } }
+        }
+        void sliders(android.graphics.Canvas c, float x, float w, float top) { // two full-width rows: label + value, track, knob
+            slL = x; slW = w;
+            String[] lab = {"Brightness", "Volume"}; String[] note = {"Top screen", "Media"};
+            for (int i = 0; i < 2; i++) {
+                float cy = top + i * 110 * s, y = cy + 72 * s;
+                int v = i == 0 ? briShown : volShown, mx = i == 0 ? 255 : volMaxV; float f = v < 0 || mx <= 0 ? 0 : Math.min(1, v / (float) mx);
+                tx(c, lab[i], x, cy + 26 * s, 23, WHITE, R6);
+                float vw = txR(c, v < 0 ? "-" : Math.round(f * 100) + "%", x + w, cy + 26 * s, 21, WHITE, MONOB);
+                txR(c, note[i], x + w - vw - 14 * s, cy + 26 * s, 16, OK, R4);
+                rr(c, x, y - 5 * s, x + w, y + 5 * s, 5, 0xFF1A1A1A, 0);
+                if (f > 0) rr(c, x, y - 5 * s, x + Math.max(10 * s, f * w), y + 5 * s, 5, drag == 130 + i ? 0xFFBDBDBD : WHITE, 0);
+                p.setColor(WHITE); c.drawCircle(x + f * w, y, (drag == 130 + i ? 20 : 16) * s, p);
+                reg(x - 20 * s, cy + 36 * s, x + w + 20 * s, cy + 106 * s, 130 + i);
+            }
+        }
+        // 0 Close, 1 Hide, 2 tab, 3 Restart, 100-102 Auto/60/120 Hz, 110-113 resolution, 120-122 clocks, 130/131 brightness/volume sliders (drag)
         int hit(float x, float y) { for (int i = 0; i < hn; i++) { float[] h = hits[i]; if (x >= h[0] && x <= h[2] && y >= h[1] && y <= h[3]) return (int) h[4]; } return -1; }
         void press(int b) {
             if (b < 2) { dashButton(b == 0); return; }
@@ -2022,6 +2063,9 @@ public class ThorGov {
                 capK[i] = d.gpu ? d.f[Math.max(0, Math.min(d.top, d.f.length - 1 - (int) Math.max(num(read(KGSL + "max_pwrlevel"), 0), num(read(KGSL + "thermal_pwrlevel"), 0))))] / 1000000 : num(read(CPUF + d.name.substring(3) + "/scaling_max_freq"), 0) / 1000;
                 if (k0 != capK[i] || Math.abs(c0 - cur[i]) * (d.gpu ? 1e6 : 1e3) > d.f[d.top] * 0.06) moved = true; } // small wobble: just redraw, no animation
             tHist[tN++ % tHist.length] = Math.max(cpuT, gpuT); // the hottest, as the TEMPERATURE tile shows
+            if (tab == 1 && drag < 0 && System.currentTimeMillis() - dragAt > 1500) { // show the real values (volume keys, Android, heat dim)
+                try { int b = briGet(); if (b >= 0) briShown = b; int vm = volGet(true); if (vm > 0) volMaxV = vm; int v = volGet(false); if (v >= 0) volShown = v; } catch (Throwable t) {}
+            }
             if (n++ % 2 == 0) {
                 String b = "/sys/class/power_supply/battery/";
                 batt = num(read(b + "capacity"), 0) + "%";
@@ -2064,6 +2108,7 @@ public class ThorGov {
         void gameTab(android.graphics.Canvas c, float L, float R, String pkg, boolean game) {
             card(c, L, 126 * s, R, 922 * s, "GAME SETTINGS");
             float x = L + 18 * s, w = R - L - 36 * s;
+            sliders(c, x, w, 690 * s); // brightness + volume work with or without a game
             if (!game) { tx(c, "Open a game to change its settings", x, 204 * s, 28, MUTE, R6); return; }
             String api = learn.getProperty(pkg + ".api");
             tx(c, fit(appName(pkg), 30, R6, w * 0.55f), x, 196 * s, 30, WHITE, R6);
@@ -2255,6 +2300,8 @@ public class ThorGov {
         if (ticks++ % 4 == 0) { loadCfg(); loadLists(); memTune(); }
         String[] rc = reqCfg; if (rc != null) { reqCfg = null; userSet(rc[0], rc[1], rc[2]); }
         String rs = reqRestart; if (rs != null) { reqRestart = null; restartGame(rs); }
+        int rb = reqBri; if (rb >= 0) { reqBri = -1; try { briSet(rb); } catch (Throwable t) { log("brightness slider: " + t); } }
+        int rv = reqVol; if (rv >= 0) { reqVol = -1; try { volSet(rv); } catch (Throwable t) { log("volume slider: " + t); } }
         if (sPkg != null && !sPkg.equals(apiFor) && ms - sStart > 15000 && ticks % 4 == 2) {
             String a = detectApi(sPkg); apiFor = sPkg;
             if (a != null && !a.equals(learn.getProperty(sPkg + ".api"))) { learn.setProperty(sPkg + ".api", a); save(learn, D + "/gov_learn.prop"); log(sPkg + " renders with " + a); }
