@@ -499,6 +499,24 @@ public class ThorGov {
         try { Object am = audioMgr(); am.getClass().getMethod("setStreamVolume", int.class, int.class, int.class).invoke(am, 3, v, 0); }
         catch (Throwable t) { sh("cmd media_session volume --stream 3 --set " + v); }
     }
+    // Thor Keys guard: with bottom_keys on, Thor Keys must stay the keyboard. Android resets the keyboard when the app updates, and
+    // other apps (Cocoon) can claim it; tt.sh only set it at boot, so the keyboard silently became the top-screen one.
+    static final String KEYS_IME = "dev.claude.thortuner/.KeysIme"; static int keysFixes; static long keysFixAt;
+    static String getSec(String k) {
+        try { String v = setting("GET_secure", k, null); return v == null ? "" : v; }
+        catch (Throwable e) { setCall = null; return sh("settings get secure " + k).trim(); }
+    }
+    static void keysGuard() {
+        try {
+            String cur = getSec("default_input_method").trim(); if (cur.isEmpty() || "null".equals(cur) || cur.equals(KEYS_IME)) return;
+            long ms = System.currentTimeMillis(); if (ms - keysFixAt > 600000) keysFixes = 0;
+            if (keysFixes >= 5) return; // something keeps taking it back: stop fighting for 10 min
+            if (!sh("pm path dev.claude.thortuner").contains("package:")) return;
+            write(D + "/ime_prev", cur); // turning Thor Keys off in the app restores this one
+            sh("ime enable " + KEYS_IME + "; ime set " + KEYS_IME); keysFixes++; keysFixAt = ms;
+            log("keyboard: Thor Keys set again (was " + cur + ")");
+        } catch (Throwable t) { log("keyboard guard: " + t); }
+    }
     static int briGet() { return (int) num(getSys("screen_brightness"), -1); }
     static void briSet(int v) { if (!"0".equals(getSys("screen_brightness_mode"))) putSys("screen_brightness_mode", "0"); putSys("screen_brightness", String.valueOf(v)); }
     static void userHz(int hz) {
@@ -2302,6 +2320,7 @@ public class ThorGov {
         String rs = reqRestart; if (rs != null) { reqRestart = null; restartGame(rs); }
         int rb = reqBri; if (rb >= 0) { reqBri = -1; try { briSet(rb); } catch (Throwable t) { log("brightness slider: " + t); } }
         int rv = reqVol; if (rv >= 0) { reqVol = -1; try { volSet(rv); } catch (Throwable t) { log("volume slider: " + t); } }
+        if (ticks % 20 == 7 && ci("bottom_keys", 1) == 1) keysGuard(); // ~5 s in a game, ~20 s idle
         if (sPkg != null && !sPkg.equals(apiFor) && ms - sStart > 15000 && ticks % 4 == 2) {
             String a = detectApi(sPkg); apiFor = sPkg;
             if (a != null && !a.equals(learn.getProperty(sPkg + ".api"))) { learn.setProperty(sPkg + ".api", a); save(learn, D + "/gov_learn.prop"); log(sPkg + " renders with " + a); }

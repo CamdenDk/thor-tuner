@@ -5,7 +5,7 @@
 **Full control of the AYN Thor from one Magisk module and one app.**<br>
 CPU and GPU clocks, refresh rate, fan, speakers, both screens, the AYN button, stick lights, sleep, battery, network and storage, all managed for you.
 
-![Version](https://img.shields.io/badge/version-4.4-34D399?style=flat-square)
+![Version](https://img.shields.io/badge/version-4.4.1-34D399?style=flat-square)
 ![Root](https://img.shields.io/badge/root-Magisk-FF453A?style=flat-square)
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
 ![Install](https://img.shields.io/badge/install-one%20zip-0A84FF?style=flat-square)
@@ -161,7 +161,7 @@ Thor Tuner (`dev.claude.thortuner`) is a lightweight app that talks to the modul
 
 Everything ships in **one zip**: the module, the Thor Tuner app, the governor and DSP daemons, the resource overlay, Frosty and AynRamScript. You don't need to install anything else.
 
-1. Download `thor_tuner-4.4.zip` from the [latest release](../../releases/latest).
+1. Download `thor_tuner-4.4.1.zip` from the [latest release](../../releases/latest).
 2. In Magisk, open **Modules → Install from storage**, pick the zip and reboot.
 3. About 10 seconds after boot finishes, the module sets itself up:
    - installs the **Thor Tuner app** and grants it root in Magisk automatically
