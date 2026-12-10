@@ -1,12 +1,12 @@
 <div align="center">
 
-# Thor Tuner for the AYN Thor (ROOT)
+# Thor Tuner for the AYN Thor
 
-**Full control of the AYN Thor from one Magisk module and one app.**<br>
+**Full control of the AYN Thor from one app - a Magisk module, or no root at all (alpha).**<br>
 CPU and GPU clocks, refresh rate, fan, speakers, both screens, the AYN button, stick lights, sleep, battery, network and storage, all managed for you.
 
-![Version](https://img.shields.io/badge/version-4.4.1-34D399?style=flat-square)
-![Root](https://img.shields.io/badge/root-Magisk-FF453A?style=flat-square)
+![Version](https://img.shields.io/badge/version-4.4.5-34D399?style=flat-square)
+![Root](https://img.shields.io/badge/root-Magisk%20or%20none%20(alpha)-FF453A?style=flat-square)
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
 ![Install](https://img.shields.io/badge/install-one%20zip-0A84FF?style=flat-square)
 
@@ -35,7 +35,7 @@ Thor Tuner replaces the Thor's fixed performance modes, fan modes and a pile of 
 Everything is on by default and every feature can be switched off in the app.
 
 > [!IMPORTANT]
-> **Root (Magisk) required. AYN Thor only.** Thor Tuner writes to kernel, sysfs and system settings and is built and tested only on the AYN Thor. Do not install it on other devices.
+> **AYN Thor only.** Thor Tuner writes to kernel, sysfs and system settings and is built and tested only on the AYN Thor. Do not install it on other devices. It runs **with Magisk** (stable), or **with no root at all** using the Thor's built-in root service (alpha, see [Install](#install)).
 
 ---
 
@@ -196,18 +196,34 @@ Thor Tuner (`dev.claude.thortuner`) is a lightweight app that talks to the modul
 
 ## Install
 
-### Without Magisk (stock, unrooted Thor)
+### Without Magisk - no root (alpha)
 
-Thor Tuner can run on a **completely stock AYN Thor** - no Magisk, no bootloader unlock, no PC. It
-uses AYN's own root service (the one behind Thor settings -> Advanced -> **Run script as Root**), the
-same way [AynRamScript](https://github.com/asa07-salihg/AynRamScript) does.
+> [!WARNING]
+> This path is **alpha and may not work on your unit yet** - it's built and checked but not hardware-verified.
+> If it misbehaves, use the Magisk install below. Grab the APK from the
+> [**4.4.6-alpha pre-release**](../../releases/tag/v4.4.6-alpha).
 
-1. Install **ThorTuner.apk** from the [latest release](../../releases/latest) (enable "install unknown apps").
-2. Open **Thor Tuner**. On first launch it installs itself and starts everything, and it comes back after
-   every reboot.
+Thor Tuner can run on a **completely stock AYN Thor** - no Magisk, no bootloader unlock, no PC. It uses
+AYN's own root service, **`pservice`** - the one behind Thor settings → Advanced → **Run script as Root**,
+which runs as root the whole time the device is on. This is the same mechanism
+[AynRamScript](https://github.com/asa07-salihg/AynRamScript) uses. Thor Tuner uses it two ways:
 
-See [`nomagisk/README.md`](nomagisk/README.md) for how it works, the manual fallback, and the two small
-differences from the Magisk build.
+- **Root while running:** the app sends its commands to `pservice` instead of using `su`, so its buttons
+  work with no root manager installed.
+- **Root at boot:** `pservice` runs `/data/boot_start.sh` as root at every boot; the installer adds one line
+  there to start Thor Tuner, so everything comes back after a reboot.
+
+**Install:**
+
+1. Download **ThorTuner.apk** from the [4.4.6-alpha pre-release](../../releases/tag/v4.4.6-alpha) and install it
+   (enable "install unknown apps").
+2. Open **Thor Tuner**. On first launch it unpacks the module to `/data/thor_tuner` through `pservice`, starts
+   everything, and survives reboots, no manual steps.
+
+If the app can't reach `pservice` on your firmware, use the fallback kit in
+[`nomagisk/`](nomagisk/) (copy the module folder to `/sdcard/thor_tuner`, then Run script as Root →
+`thor_tuner_root.sh`). Full details and the two small differences from the Magisk build are in
+[`nomagisk/README.md`](nomagisk/README.md).
 
 ### With Magisk
 
@@ -225,8 +241,6 @@ Everything ships in **one zip**: the module, the Thor Tuner app, the governor an
 > Thor Tuner takes over clocks, refresh rate, fan and the bottom screen by itself. **Remove other modules or apps that control the same things first:** performance tweakers, other doze or battery modules, and separate Frosty or ClearBox installs.
 
 **Updating:** flash the newer zip over the old one. Your settings and learned game profiles are kept, and the app updates itself when its APK changes.
-
-**No Magisk?** The AYN "Run script as root" option in Thor settings can't replace it: that runs a script once, when you tap it, from the Odin Settings app. Thor Tuner needs a root service started at every boot (the Game Governor, Thor Manager, sleep saver), root for its app, and boot-time system overlays (speaker tuning, the sleep fixes), and only Magisk provides those.
 
 **Reboot needed for:** speaker tuning and compile-on-little-cores. Everything else applies live.
 
