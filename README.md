@@ -48,7 +48,7 @@ Everything is on by default and every feature can be switched off in the app.
 | **Fan and heat** | Its own quiet fan curve (Quiet / Balanced / Cool). Heat guard at 85 C dims the screens and trims clocks gradually instead of throttling hard. |
 | **Speakers** | Louder, cleaner speaker: DSP compressor and limiter on every app, better routing and a smoother volume curve. |
 | **Bottom screen** | Thor Manager live dashboard while you play, with brightness and volume sliders, or blanks the screen for games that don't use it (saves most of a CPU core). |
-| **AYN button** | Short press opens Thor Manager or closes the current game. |
+| **AYN button** | Short press opens Thor Manager (closing the game on AYN/Home is opt-in). |
 | **Keyboard** | Thor Keys: an on-screen keyboard on the bottom screen, so typing never covers the game. |
 | **Stick lights** | Ambient mode: each stick ring follows the colour of its half of the top screen. |
 | **Button layout** | Nintendo layout for Nintendo emulators, Xbox/PS layout for other games, your own setting everywhere else. |
@@ -109,7 +109,7 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 
 - **Frame-paced CPU/GPU clocks.** Each CPU cluster and the GPU sit at the lowest clock that still hits the game's target fps. Clocks rise immediately on lag or hitches, fall slowly, and any step that causes stutter is undone.
 - **Learns every game.** Clocks, light and heavy scene levels, CPU vs GPU bottleneck and heat behaviour are saved per game and per refresh rate, so the next session starts already tuned. Emulators are tracked per ROM (Dolphin, Eden, GameNative, GameHub and DroidDeck titles each get their own profile).
-- **Adaptive 60/120 Hz.** Auto runs menus and low-fps scenes at 60 Hz and switches to 120 Hz only when the game can hold it.
+- **Adaptive 60/120 Hz.** Auto runs menus and low-fps scenes at 60 Hz and switches to 120 Hz only when the game can hold it. A game that draws no more than 60 fps at 120 Hz is remembered and gets just one 120 Hz check per session (at launch, or when it resumes after it stopped drawing, e.g. after changing emulator settings) instead of repeated tries, so the screens don't blink from needless switching while you play.
 - **Per-game settings** from Thor Manager: refresh rate (Auto / 60 / 120), render resolution (applied on next launch) and clock mode (Auto / Max / System, where System hands clocks back to AYN's stock profile).
 - **Core parking and memory clock.** Spare mid and prime cores are parked while the frame rate holds and woken on the first late frame. The DDR floor is raised only when a busy cluster can't go any higher.
 - **Quiet fan.** A custom, slewed fan curve that doesn't pulse.
@@ -130,7 +130,7 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 - **Thor Manager.** A live dashboard on the bottom screen while you play: game name, battery, power draw, FPS with 1% low and latency, temperature trend, RAM, frame-time graph, per-cluster clocks and load, and a log of what the governor is doing. Includes the per-game settings tab, plus **brightness and volume sliders** (top screen brightness and media volume) that work with or without a game.
 - **Bottom screen auto blank.** Blacks out the bottom screen for games that don't use it, which also stops the launcher's bottom-screen activity (otherwise most of a CPU core). Double tap to bring it back.
 - **Pause launcher behind dual-screen games.** DS/3DS games that draw on the bottom screen keep it, with the launcher paused underneath.
-- **AYN button.** A short press shows or hides Thor Manager, or closes the current game (never the launcher or Thor Tuner).
+- **AYN button.** A short press shows or hides Thor Manager. Optional **Close the game** (off by default): an AYN press with Thor Manager off, or Home, force-stops the game you leave (never the launcher or Thor Tuner).
 - **Thor Keys.** An on-screen keyboard on the bottom screen, so typing never covers the game.
 - **Ambient stick lights.** Each stick ring takes the colour of its half of the top screen in real time, using under 1% of one core. Follows the system LED brightness and heat dimming, and restores your chosen colour when turned off.
 - **Button layout per game.** Nintendo emulators get the Nintendo (A/B swapped) layout, other games Xbox/PS, everything else keeps your own setting.
@@ -198,7 +198,7 @@ Thor Tuner (`dev.claude.thortuner`) is a lightweight app that talks to the modul
 
 Everything ships in **one zip**: the module, the Thor Tuner app, the governor and DSP daemons, the resource overlay, Frosty and AynRamScript. You don't need to install anything else.
 
-1. Download `thor_tuner-4.4.1.zip` from the [latest release](../../releases/latest).
+1. Download `thor_tuner-4.4.5.zip` from the [latest release](../../releases/latest).
 2. In Magisk, open **Modules → Install from storage**, pick the zip and reboot.
 3. About 10 seconds after boot finishes, the module sets itself up:
    - installs the **Thor Tuner app** and grants it root in Magisk automatically
@@ -210,6 +210,8 @@ Everything ships in **one zip**: the module, the Thor Tuner app, the governor an
 > Thor Tuner takes over clocks, refresh rate, fan and the bottom screen by itself. **Remove other modules or apps that control the same things first:** performance tweakers, other doze or battery modules, and separate Frosty or ClearBox installs.
 
 **Updating:** flash the newer zip over the old one. Your settings and learned game profiles are kept, and the app updates itself when its APK changes.
+
+**No Magisk?** The AYN "Run script as root" option in Thor settings can't replace it: that runs a script once, when you tap it, from the Odin Settings app. Thor Tuner needs a root service started at every boot (the Game Governor, Thor Manager, sleep saver), root for its app, and boot-time system overlays (speaker tuning, the sleep fixes), and only Magisk provides those.
 
 **Reboot needed for:** speaker tuning and compile-on-little-cores. Everything else applies live.
 

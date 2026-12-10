@@ -541,7 +541,7 @@ public class ThorGov {
     static void briSet(int v) { if (!"0".equals(getSys("screen_brightness_mode"))) putSys("screen_brightness_mode", "0"); putSys("screen_brightness", String.valueOf(v)); }
     static void userHz(int hz) {
         if (sPkg == null) return;
-        if (hz == AUTO) { user.setProperty(sKey + ".hz", "auto"); save(user, D + "/gov_user.prop"); hzMode = "auto"; autoReset(System.currentTimeMillis());
+        if (hz == AUTO) { user.setProperty(sKey + ".hz", "auto"); save(user, D + "/gov_user.prop"); hzMode = "auto"; autoReset(System.currentTimeMillis()); learn.remove(sKey + ".t60"); save(learn, D + "/gov_learn.prop"); // picked Auto again: may try 120 once more
             changedAt = System.currentTimeMillis(); log(sKey + " set to Auto Hz in Thor Manager"); osd(appName(sPkg) + ": Auto Hz (saved for this game)"); return; }
         user.setProperty(sKey + ".hz", String.valueOf(hz)); save(user, D + "/gov_user.prop"); hzMode = "set";
         changedAt = System.currentTimeMillis(); log(sKey + " set to " + hz + " Hz in Thor Manager"); osd(appName(sPkg) + ": " + hz + " Hz (saved for this game)");
@@ -550,14 +550,16 @@ public class ThorGov {
     // Auto Hz (user 2026-12-07): 60 Hz while the game shows <= 60 fps (lower clocks), 120 only while it draws more.
     // At 60 Hz a game pinned at 60 can't show it wants more, so it is tried at 120 for ~4 s: 5 s after a loading dip
     // (menu -> match), else after autoWait, doubling on each failed try (15 s up to 60 s for games seen above 60, else 5 min)
-    static long autoAt, autoWait; static boolean autoDip, autoProbe;
-    static void autoReset(long ms) { autoAt = ms; autoWait = 15000; autoDip = true; autoProbe = false; }
+    static long autoAt, autoWait; static boolean autoDip, autoProbe, autoTried;
+    static void autoReset(long ms) { autoAt = ms; autoWait = 15000; autoDip = true; autoProbe = false; autoTried = false; }
     static int autoHz(long ms) { // the rate to switch to, 0 = stay
         int n = fpsHist.size(); if (ms - autoAt < 2500) return 0;
         if (curHz >= 120) {
             if (autoProbe) {
                 if (n < 16) return 0; autoProbe = false; // last 2 s: all frames drawn at 120
-                if (avgFps(8) >= 80) { learn.setProperty(sKey + ".t120", "1"); autoWait = 15000; return 0; }
+                if (avgFps(8) >= 80) { learn.setProperty(sKey + ".t120", "1"); learn.remove(sKey + ".t60"); autoWait = 15000; return 0; }
+                if (!"1".equals(learn.getProperty(sKey + ".t120"))) { // capped at 60: every later try would only blink the screens (Azahar's bottom, ben492)
+                    learn.setProperty(sKey + ".t60", "1"); save(learn, D + "/gov_learn.prop"); log(sKey + " stays at 60 Hz this session (draws no more at 120)"); }
                 autoWait = Math.min(autoWait * 2, "1".equals(learn.getProperty(sKey + ".t120")) ? 60000 : 300000); return 60;
             }
             int mx = 0, k = 0; for (Iterator<Integer> it = fpsHist.descendingIterator(); it.hasNext() && k < 32; k++) mx = Math.max(mx, it.next());
@@ -567,8 +569,10 @@ public class ThorGov {
             if (a < 72 && mx < 85) { autoWait = Math.min(autoWait * 2, 300000); return 60; } // can't get near 120 even with clocks: 60 is smoother
             return 0;
         }
+        // drew no more at 120 before: one try per session (launch, or back after it stopped drawing, e.g. emulator settings), never mid-play
+        if (autoTried && "1".equals(learn.getProperty(sKey + ".t60"))) return 0;
         if (n >= 4 && avgFps(4) < 45) autoDip = true; // loading / scene change: the next scene may run faster
-        if (n >= 20 && avgFps(20) >= 57 && ms - autoAt >= (autoDip ? 5000 : autoWait)) { autoDip = false; autoProbe = true; return 120; }
+        if (n >= 20 && avgFps(20) >= 57 && ms - autoAt >= (autoDip ? 5000 : autoWait)) { autoDip = false; autoProbe = autoTried = true; return 120; }
         return 0;
     }
     static void autoSwitch(int hz, long ms) {
@@ -2012,14 +2016,16 @@ public class ThorGov {
     static void dimGuard() {
         if (dash != null || num(read(BL), -1) != BL_LOW) { blStuck = 0; return; }
         if (++blStuck < 3) return;
-        blStuck = 0; String b = state.getProperty("bl1"); write(BL, b != null ? num(b, 4095) : 4095);
+        blStuck = 0; write(BL, bl1Saved());
         state.remove("bl1"); save(state, D + "/gov.state"); log("bottom screen was left dim with Thor Manager closed: brightness restored");
     }
     static void backlight(boolean low) {
         long cur = num(read(BL), -1); if (cur < 0) return;
-        if (low) { if (cur != BL_LOW) { state.setProperty("bl1", String.valueOf(cur)); save(state, D + "/gov.state"); } write(BL, BL_LOW); }
-        else { String b = state.getProperty("bl1"); if (b == null) return; if (cur == BL_LOW) write(BL, num(b, 4095)); state.remove("bl1"); save(state, D + "/gov.state"); }
+        // only a real brightness is saved: a panel read as 0 (off) once saved bl1=0 and every restore turned the bottom black
+        if (low) { if (cur > BL_LOW) { state.setProperty("bl1", String.valueOf(cur)); save(state, D + "/gov.state"); } write(BL, BL_LOW); }
+        else { if (cur == BL_LOW) write(BL, bl1Saved()); if (state.remove("bl1") != null) save(state, D + "/gov.state"); }
     }
+    static long bl1Saved() { long b = num(state.getProperty("bl1"), 4095); return b > BL_LOW ? b : 4095; }
     // Thor Tuner's look: OLED black, #0a0a0a cards with #1c1c1c lines, Roboto, mono terminal header with a blinking bar
     static class Dash extends View implements Runnable {
         // OLED: pure black, white elements, grey outlines; green = good (cool, on time, steady), red = bad (hot, late, short)
@@ -2620,13 +2626,15 @@ public class ThorGov {
                 { // auto: pinned 60 after a dip -> try 120; 60 content there -> back to 60, longer wait; 110 fps -> stays 120
                   String k0 = sKey; int c1 = curHz; sKey = "x.test"; fpsHist.clear(); autoReset(0); curHz = 60;
                   for (int i = 0; i < 20; i++) fpsHist.add(60); if (autoHz(6000) != 120 || !autoProbe) throw new RuntimeException("auto: no 120 try");
-                  curHz = 120; fpsHist.clear(); for (int i = 0; i < 16; i++) fpsHist.add(60); autoAt = 6000; if (autoHz(10000) != 60 || autoWait != 30000) throw new RuntimeException("auto: 60 content kept 120");
-                  curHz = 60; autoAt = 10000; for (int i = 0; i < 20; i++) fpsHist.add(60); if (autoHz(30000) != 0 || autoHz(41000) != 120) throw new RuntimeException("auto: backoff");
+                  curHz = 120; fpsHist.clear(); for (int i = 0; i < 16; i++) fpsHist.add(60); autoAt = 6000; if (autoHz(10000) != 60 || autoWait != 30000 || !"1".equals(learn.getProperty("x.test.t60"))) throw new RuntimeException("auto: 60 content kept 120 / not learned");
+                  curHz = 60; autoAt = 10000; autoDip = true; for (int i = 0; i < 20; i++) fpsHist.add(60); if (autoHz(41000) != 0) throw new RuntimeException("auto: 60-only game tried 120 again in a session");
+                  autoReset(10000); fpsHist.clear(); for (int i = 0; i < 20; i++) fpsHist.add(60); if (autoHz(16000) != 120) throw new RuntimeException("auto: 60-only game not re-tested next session");
+                  learn.remove("x.test.t60"); autoReset(0); autoAt = 10000; autoWait = 30000; autoDip = false; autoProbe = false; if (autoHz(30000) != 0 || autoHz(41000) != 120) throw new RuntimeException("auto: backoff");
                   curHz = 120; fpsHist.clear(); for (int i = 0; i < 16; i++) fpsHist.add(110); autoAt = 41000; if (autoHz(45000) != 0 || autoProbe || !"1".equals(learn.getProperty("x.test.t120"))) throw new RuntimeException("auto: 120 content dropped");
                   learn.remove("x.test.t120"); fpsHist.clear(); for (int i = 0; i < 32; i++) fpsHist.add(30); lastRaisedAt = 0; if (autoHz(60000) != 60) throw new RuntimeException("auto: 30 fps at 120");
                   fpsHist.clear(); for (int i = 0; i < 32; i++) fpsHist.add(68); autoWait = 15000; if (autoHz(70000) != 60 || autoWait != 30000) throw new RuntimeException("auto: struggling at 120");
                   fpsHist.clear(); for (int i = 0; i < 32; i++) fpsHist.add(95); if (autoHz(80000) != 0) throw new RuntimeException("auto: 95 fps dropped");
-                  fpsHist.clear(); sKey = k0; curHz = c1; }
+                  fpsHist.clear(); sKey = k0; curHz = c1; learn.remove("x.test.t60"); learn.remove("x.test.t120"); save(learn, D + "/gov_learn.prop"); } // the probe saved them to disk
                 if (!"auto".equals(ug("y.unset", "hz"))) throw new RuntimeException("hz: unset game not shown as Auto");
                 user = u0; baseHz = b0; System.out.println("colour/hz/hands/auto ok");
                 if (!nintendo("dev.igawa6.edenduo") || !nintendo("org.dolphinemu.dolphinemu") || !nintendo("me.magnum.melonds.nightly") || nintendo("com.activision.callofduty.shooter") || nintendo("org.ppsspp.ppssppduo") || nintendo("app.gamenative") || nintendo("com.epicgames.fortnite")) throw new RuntimeException("pad");
