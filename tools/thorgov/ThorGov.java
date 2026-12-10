@@ -131,6 +131,25 @@ public class ThorGov {
     // (home/xuser -> xuser-<id>/.container "executablePath"); its frames come from gamescope's own layer "gndrm-scanout#N".
     static final String GN = "app.gamenative", GN_HOME = "/data/data/app.gamenative/files/imagefs/home/xuser", GN_LAYER = "gndrm-scanout#";
     static final String DD = "com.droiddeck.launcher", DD_LAYER = "droiddeck_wayland_game#"; // DroidDeck games draw in this package-less layer
+    // GameHub (Wine): PC games draw in gamescope's package-less "GameScope direct#N"; the game = last argument of its launcher.exe
+    static final String GH = "com.xiaoji.egggame", GH_LAYER = "GameScope direct#", GH_LAUNCHER = "com.xiaoji.egggame/files/usr/embedded/launcher.exe";
+    static String ghId; static long ghAt;
+    static String ghGame() {
+        long ms = System.currentTimeMillis(); if (ms - ghAt < 5000) return ghId; ghAt = ms; ghId = null;
+        File[] ps = new File("/proc").listFiles(); if (ps == null) return null;
+        for (File p : ps) {
+            char ch = p.getName().charAt(0); if (ch < '0' || ch > '9') continue;
+            try (BufferedReader r = new BufferedReader(new FileReader(new File(p, "cmdline")))) { String a = ghExe(String.valueOf(r.readLine())); if (a != null) return ghId = a; } catch (Throwable e) { } // /proc sizes read 0: no readAllBytes
+        }
+        return null;
+    }
+    static String ghExe(String cmdline) { // NUL-separated argv of GameHub's launcher.exe -> game exe name, else null
+        if (!cmdline.contains(GH_LAUNCHER)) return null;
+        int e = cmdline.length(); while (e > 0 && cmdline.charAt(e - 1) == '\0') e--; // it pads its rewritten argv with NULs
+        String x = exeName(cmdline.substring(cmdline.lastIndexOf('\0', e - 1) + 1, e));
+        return x.isEmpty() ? null : x;
+    }
+    static String exeName(String path) { String x = path.replace('\\', '/'); return x.substring(x.lastIndexOf('/') + 1).replaceAll("(?i)\\.exe$", ""); }
     static String gnId; static long gnAt;
     static String gnGame() {
         long ms = System.currentTimeMillis(); if (ms - gnAt < 5000) return gnId; gnAt = ms; gnId = null;
@@ -144,8 +163,7 @@ public class ThorGov {
     }
     static String gnExe(String container) {
         Matcher m = Pattern.compile("\"executablePath\":\"([^\"]*)\"").matcher(container);
-        String x = m.find() ? m.group(1).replace("\\/", "/").replace("\\\\", "/") : "";
-        return x.substring(x.lastIndexOf('/') + 1).replaceAll("(?i)\\.exe$", "");
+        return exeName(m.find() ? m.group(1).replace("\\/", "/") : "");
     }
     static boolean wineRunning() {
         File[] ps = new File("/proc").listFiles(); if (ps == null) return false;
@@ -156,8 +174,8 @@ public class ThorGov {
         return false;
     }
     static String gameId(Object t, Class<?> c, String pkg) {
-        String id = GN.equals(pkg) ? gnGame() : null;
-        if (!GN.equals(pkg)) try { Object td = c.getField("taskDescription").get(t); Object l = td == null ? null : td.getClass().getMethod("getLabel").invoke(td); if (l != null && !l.toString().trim().isEmpty() && !l.toString().equals(appName(pkg))) id = l.toString(); } catch (Throwable e) { }
+        String id = GN.equals(pkg) ? gnGame() : GH.equals(pkg) ? ghGame() : null;
+        if (id == null && !GN.equals(pkg)) try { Object td = c.getField("taskDescription").get(t); Object l = td == null ? null : td.getClass().getMethod("getLabel").invoke(td); if (l != null && !l.toString().trim().isEmpty() && !l.toString().equals(appName(pkg))) id = l.toString(); } catch (Throwable e) { }
         if (id == null) try { Object in = c.getField("baseIntent").get(t); Object d = in == null ? null : in.getClass().getMethod("getDataString").invoke(in); if (d != null) { String u = d.toString(); id = u.substring(u.lastIndexOf('/') + 1); try { id = java.net.URLDecoder.decode(id, "UTF-8"); id = id.substring(id.lastIndexOf('/') + 1).substring(id.lastIndexOf(':') + 1); } catch (Throwable e) { } } } catch (Throwable e) { }
         if (id == null) try { Object in = c.getField("baseIntent").get(t); // Dolphin: the ROM path rides in an extra
             Object x = in == null ? null : in.getClass().getMethod("getStringExtra", String.class).invoke(in, "AutoStartFile");
@@ -253,13 +271,15 @@ public class ThorGov {
         List<String> out = new ArrayList<>();
         for (String l : dump(sf, "--list").split("\n")) {
             l = l.trim();
+            String sp = special(l); if (sp != null) { if (pkgs.contains(sp)) out.add(l); continue; } // package-less game layers (some have spaces)
             if (l.startsWith("Background for") || l.startsWith("Bounds for") || l.contains(" ")) continue; // containers have spaces/prefixes
             Matcher m = LAYER.matcher(l);
-            if (m.matches() && pkgs.contains(m.group(1)) || l.startsWith(GN_LAYER) && pkgs.contains(GN) || l.startsWith(DD_LAYER) && pkgs.contains(DD)) out.add(l);
+            if (m.matches() && pkgs.contains(m.group(1))) out.add(l);
         }
         return out;
     }
-    static String pkgOf(String layer) { if (layer.startsWith(GN_LAYER)) return GN; if (layer.startsWith(DD_LAYER)) return DD; Matcher m = LAYER.matcher(layer); return m.matches() ? m.group(1) : null; }
+    static String special(String l) { return l.startsWith(GN_LAYER) ? GN : l.startsWith(DD_LAYER) ? DD : l.startsWith(GH_LAYER) ? GH : null; }
+    static String pkgOf(String layer) { String sp = special(layer); if (sp != null) return sp; Matcher m = LAYER.matcher(layer); return m.matches() ? m.group(1) : null; }
     static long vsync = 8333333;
     // actual present times (ns, CLOCK_MONOTONIC like System.nanoTime) of the layer's last ~127 frames; null = layer gone
     static long[] presents(String layer) { return parseLatency(dump(sf, "--latency", layer)); }
@@ -2502,6 +2522,9 @@ public class ThorGov {
         if (!LAYER.matcher("SurfaceView[com.supercell.brawlstars/com.supercell.brawlstars.GameApp](BLAST)#224").matches()) throw new AssertionError("layer sv");
         if (!GN.equals(pkgOf("gndrm-scanout#1897"))) throw new AssertionError("gn layer");
         if (!DD.equals(pkgOf("droiddeck_wayland_game#2110"))) throw new AssertionError("dd layer");
+        if (!GH.equals(pkgOf("GameScope direct#1055"))) throw new AssertionError("gh layer");
+        if (!"hollow_knight".equals(ghExe("linker64\0/data/user/0/" + GH_LAUNCHER + "\0z:\\x.bin\0--runtime\0C:\\windows\\system32\\steam.exe\0X:\\steamapps\\common\\Hollow Knight\\hollow_knight.exe\0\0\0\0"))) throw new AssertionError("gh exe");
+        if (ghExe("wine\0C:\\windows\\system32\\services.exe\0") != null) throw new AssertionError("gh not launcher");
         if (!"Cult Of The Lamb".equals(gnExe("{\"execArgs\":\"-windowed\",\"executablePath\":\"Cult Of The Lamb.exe\"}"))) throw new AssertionError("gn exe");
         if (!"Game".equals(gnExe("{\"executablePath\":\"Bin\\/Win64\\\\Game.EXE\"}"))) throw new AssertionError("gn exe dir");
         if (!"org.ppsspp.ppssppduo".equals(pkgOf("org.ppsspp.ppssppduo/org.ppsspp.ppsspp.PpssppActivity#55"))) throw new AssertionError("layer win");
