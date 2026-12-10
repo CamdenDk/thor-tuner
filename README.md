@@ -12,7 +12,7 @@ CPU and GPU clocks, refresh rate, fan, speakers, both screens, the AYN button, s
 
 <a href="https://ko-fi.com/camdendk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
 
-[**Download**](../../releases/latest) · [What it controls](#what-it-controls) · [Features](#features) · [Install](#install) · [Credits](#credits)
+[**Download**](../../releases/latest) · [What it controls](#what-it-controls) · [Benchmarks](#benchmarks) · [Features](#features) · [Install](#install) · [Credits](#credits)
 
 <img src="docs/screenshots/app-tour.gif" alt="Thor Tuner app tour: dashboard, games, screens and keys, sleep and battery, system and maintenance pages" width="900">
 
@@ -57,6 +57,43 @@ Everything is on by default and every feature can be switched off in the app.
 | **Game priority and RAM** | Background apps pushed off the fast cores during games. RAM boost frees memory the GPU can use for heavy games and emulators. |
 | **Network** | Low-latency Wi-Fi during games, TCP tuning and anti-bufferbloat queueing. |
 | **Storage** | Low-latency I/O scheduler, faster reads, apps compiled while idle, monthly cache and log cleanup. |
+
+---
+
+## Benchmarks
+
+Measured on one AYN Thor (Max, 16 GB) during development in December 2026. Results depend on the game, the scene and the room temperature, so treat them as examples rather than guarantees.
+
+<div align="center">
+<img src="docs/benchmarks/warframe.png" alt="Warframe login scene: stock max clocks 72 to 73 C with 3 to 4 hitches per minute; Thor Tuner Auto 60 to 61 C with 4 to 6; Thor Tuner Max 64 to 66 C with 2 to 3" width="760">
+</div>
+
+**Auto** runs about **12 °C cooler** than AYN's max-clock mode with a similar hitch rate. **Max** mode matches the smoothness of max clocks while still running about **7 °C cooler**.
+
+<div align="center">
+<img src="docs/benchmarks/sleep.png" alt="Lid closed with a game open: about 300 mA without the sleep saver, 35 mA with it" width="760">
+</div>
+
+With the lid closed the Thor actually goes to sleep: about **8x less drain**, and the game is still open when you lift the lid.
+
+<div align="center">
+<img src="docs/benchmarks/background.png" alt="Hitches per minute with heavy background load: 67 and 31 with game priority off, 12 and 11 with it on; no-load baseline 12" width="760">
+</div>
+
+Game priority keeps the game at its no-load smoothness even when background apps get busy (updates, launcher activity).
+
+| Measurement | Without | With Thor Tuner |
+|---|---|---|
+| Free memory the GPU can use, Dolphin open (RAM boost) | 136 MB | 2.94 GB |
+| Launcher rendering behind a single-screen game (bottom screen auto blank) | ~85% of a CPU core | stopped |
+| Wi-Fi low-latency mode (on only during games) | always on: +80 mA | 0 mA outside games |
+| Thor Tuner's own CPU use | - | 0.7% of one core idle, ~3% in game, ~5% with Thor Manager lit |
+
+**Example sessions:**
+- *Super Mario Odyssey* (Eden, 120 Hz with frame generation): steady 121-122 fps at 62-65 °C, 5.8-7.1 W.
+- *Brawl Stars*: steady 60 fps at 45 °C with 2 mid and 1 big CPU core parked (see the Thor Manager clip above).
+
+<sub>Hitch = a frame that takes over 1.5x the target frame time. Charts are drawn from the recorded values by `docs/benchmarks/make.py`.</sub>
 
 ---
 
