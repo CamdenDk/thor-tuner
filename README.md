@@ -10,7 +10,7 @@
 
 <a href="https://ko-fi.com/camdendk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
 
-<img src="docs/screenshots/dashboard.png" alt="Thor Tuner dashboard" width="900">
+<img src="docs/screenshots/app-tour.gif" alt="Thor Tuner app tour: dashboard, games, screens and keys, sleep and battery, system and maintenance pages" width="900">
 
 </div>
 
@@ -24,13 +24,25 @@ Version: module `4.3` (versionCode 26), app `dev.claude.thortuner`.
 
 ## Screenshots
 
+<div align="center">
+
+**Standby screen**: clock on the top screen, current app on the bottom, drifting to prevent OLED burn-in (shown at 4x speed)
+
+<img src="docs/screenshots/standby.gif" alt="Standby screen on both displays, slowly drifting" width="480">
+
+**Dashboard**
+
+<img src="docs/screenshots/dashboard.png" alt="Thor Tuner dashboard" width="900">
+
+</div>
+
 | Games | Screens & keys |
 |:---:|:---:|
 | <img src="docs/screenshots/games.png" alt="Games page" width="440"> | <img src="docs/screenshots/screens-and-keys.png" alt="Screens and keys page" width="440"> |
 | **Sleep & battery** | **System** |
 | <img src="docs/screenshots/sleep-and-battery.png" alt="Sleep and battery page" width="440"> | <img src="docs/screenshots/system.png" alt="System page" width="440"> |
-| **Maintenance** | **Standby screen (top and bottom)** |
-| <img src="docs/screenshots/maintenance.png" alt="Maintenance page" width="440"> | <img src="docs/screenshots/standby.png" alt="Standby screen on both displays" width="250"> |
+| **Maintenance** | |
+| <img src="docs/screenshots/maintenance.png" alt="Maintenance page" width="440"> | |
 
 ---
 
