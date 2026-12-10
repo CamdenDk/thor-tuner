@@ -196,6 +196,21 @@ Thor Tuner (`dev.claude.thortuner`) is a lightweight app that talks to the modul
 
 ## Install
 
+### Without Magisk (stock, unrooted Thor)
+
+Thor Tuner can run on a **completely stock AYN Thor** - no Magisk, no bootloader unlock, no PC. It
+uses AYN's own root service (the one behind Thor settings -> Advanced -> **Run script as Root**), the
+same way [AynRamScript](https://github.com/asa07-salihg/AynRamScript) does.
+
+1. Install **ThorTuner.apk** from the [latest release](../../releases/latest) (enable "install unknown apps").
+2. Open **Thor Tuner**. On first launch it installs itself and starts everything, and it comes back after
+   every reboot.
+
+See [`nomagisk/README.md`](nomagisk/README.md) for how it works, the manual fallback, and the two small
+differences from the Magisk build.
+
+### With Magisk
+
 Everything ships in **one zip**: the module, the Thor Tuner app, the governor and DSP daemons, the resource overlay, Frosty and AynRamScript. You don't need to install anything else.
 
 1. Download `thor_tuner-4.4.5.zip` from the [latest release](../../releases/latest).

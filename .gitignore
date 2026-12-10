@@ -9,6 +9,8 @@
 !/magisk_modules/thor_tuner/
 !/tuner-app/
 /tuner-app/out/
+/tuner-app/assets/payload.tar
+!/nomagisk/
 *.keystore
 !/tools/
 /tools/*

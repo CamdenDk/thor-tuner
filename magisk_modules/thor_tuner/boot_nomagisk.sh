@@ -1,0 +1,11 @@
+#!/system/bin/sh
+# No-Magisk boot hook. AYN's pservice runs "sh /data/boot_start.sh &" as root at every boot and every pservice
+# restart; /data/boot_start.sh calls this file. It waits for Android to be up, then runs tt.sh boot (as root).
+# (Magisk installs use service.sh instead; this file is only used by the /data/thor_tuner install.)
+M=/data/thor_tuner
+until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done
+sleep 8
+mkdir -p /data/adb/thor_tuner
+echo "$(date) boot_nomagisk start" > /data/adb/thor_tuner/boot.out
+sh $M/tt.sh boot >> /data/adb/thor_tuner/boot.out 2>&1
+echo "exit $?" >> /data/adb/thor_tuner/boot.out

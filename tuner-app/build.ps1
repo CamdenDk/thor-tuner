@@ -9,6 +9,14 @@ $out   = "$app\out"
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory "$out\classes", "$out\dex" | Out-Null
 
+# 0. Bundle the module into the APK so the app can self-install without Magisk (no-Magisk path): payload.tar is
+#    extracted to /data/thor_tuner on first launch. Exclude the app's own APK (already installed) and logs.
+$mod = Join-Path (Split-Path $app) "magisk_modules\thor_tuner"
+$payload = "$app\assets\payload.tar"
+if (Test-Path $payload) { Remove-Item $payload -Force }
+& tar.exe --format=ustar -cf $payload -C $mod --exclude="ThorTuner.apk" --exclude="./logs" --exclude="*.log" .
+if ($LASTEXITCODE) { throw "payload.tar failed" }
+
 # 1. Resources + manifest (linked against the Thor's own framework-res.apk)
 & $aapt2 compile --dir "$app\res" -o "$out\res.zip"
 & $aapt2 link -o "$out\unsigned.apk" -I "$tools\framework-res.apk" --manifest "$app\AndroidManifest.xml" -A "$app\assets" "$out\res.zip"

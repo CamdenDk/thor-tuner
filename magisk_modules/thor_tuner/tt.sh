@@ -1,8 +1,10 @@
 #!/system/bin/sh
 # Thor Tuner control script. Everything (boot, the app, the scheduler) goes through here.
 #   tt.sh boot | status [full] | set <key> <value> | run clean|dexopt|trim | list get|set <whitelist|dexopt_exclude> | log
-M=/data/adb/modules/thor_tuner
+# Module dir = where this script lives (Magisk /data/adb/modules/thor_tuner, or /data/thor_tuner without Magisk).
+M=${0%/*}; [ "$M" = "$0" ] && M=/data/adb/modules/thor_tuner; M=$(cd "$M" 2>/dev/null && pwd) || M=/data/adb/modules/thor_tuner
 D=/data/adb/thor_tuner
+HAVE_SU=0; command -v su >/dev/null 2>&1 && HAVE_SU=1   # Magisk present? else pservice already runs us as root (no su needed)
 CFG=$D/config.prop
 LOG=$D/tuner.log
 APP=dev.claude.thortuner
@@ -24,7 +26,8 @@ load() {
 state_set() { touch $D/state; sed -i "/^$1=/d" $D/state; echo "$1=$2" >> $D/state; }
 now() { date +%s; }
 # notification in the shade (posted as the shell user: a root-uid post is dropped). $1 tag, $2 text
-notify() { su 2000 -c "cmd notification post -S bigtext -t 'Thor Tuner' tt_$1 '$2'" >/dev/null 2>&1; }
+# shortcut: without Magisk a root-uid notification post is dropped, so no-Magisk users miss shade notifications; upgrade if pservice ever exposes a uid-drop.
+notify() { if [ "$HAVE_SU" = 1 ]; then su 2000 -c "cmd notification post -S bigtext -t 'Thor Tuner' tt_$1 '$2'" >/dev/null 2>&1; else cmd notification post -S bigtext -t 'Thor Tuner' "tt_$1" "$2" >/dev/null 2>&1; fi; }
 asleep() { ! dumpsys power | grep -q 'mWakefulness=Awake'; }
 # idle = screen off, or no touch/button/controller input for 15 min
 idle() { asleep || [ "$(dumpsys power | sed -n 's/.*lastUserActivityTime=[0-9]* (\([0-9]*\) ms ago).*/\1/p' | head -1)" -ge 900000 ] 2>/dev/null; }
@@ -51,7 +54,9 @@ dsp_running() { pgrep -f '^app_process / ThorDsp' >/dev/null; }
 dsp_loop() {
   cp $M/thordsp.dex /data/local/tmp/thordsp.dex; chmod 644 /data/local/tmp/thordsp.dex
   while load; [ "$speaker" = 1 ]; do
-    su 1000 -c 'CLASSPATH=/data/local/tmp/thordsp.dex app_process / ThorDsp' >/data/local/tmp/thordsp.log 2>&1
+    # shortcut: with Magisk ThorDsp runs as system (uid 1000); without it, as root (pservice) - audio APIs accept root here. Upgrade if a route rejects root.
+    if [ "$HAVE_SU" = 1 ]; then su 1000 -c 'CLASSPATH=/data/local/tmp/thordsp.dex app_process / ThorDsp' >/data/local/tmp/thordsp.log 2>&1
+    else CLASSPATH=/data/local/tmp/thordsp.dex app_process / ThorDsp >/data/local/tmp/thordsp.log 2>&1; fi
     sleep 5
   done
 }
@@ -283,8 +288,9 @@ install_app() {  # keep the bundled control app installed + granted root
     cp $M/ThorTuner.apk /data/local/tmp/tt.apk && pm install -r /data/local/tmp/tt.apk >/dev/null 2>&1 && echo $h > $D/apk.md5
     rm -f /data/local/tmp/tt.apk; log "app installed"
   fi
-  uid=$(stat -c %u /data/data/$APP 2>/dev/null)
-  [ -n "$uid" ] && magisk --sqlite "REPLACE INTO policies (uid,policy,until,logging,notification) VALUES($uid,2,0,0,0)" >/dev/null
+  if command -v magisk >/dev/null 2>&1; then uid=$(stat -c %u /data/data/$APP 2>/dev/null)
+    [ -n "$uid" ] && magisk --sqlite "REPLACE INTO policies (uid,policy,until,logging,notification) VALUES($uid,2,0,0,0)" >/dev/null
+  fi
 }
 
 # ---------- app interface ----------
@@ -316,6 +322,10 @@ case "$1" in
   boot)
     load; [ -f $D/state ] || { state_set last_clean $(now); state_set last_dexopt $(now); }   # first jobs one interval after install
     rm -f $D/pending
+    if ! command -v magisk >/dev/null 2>&1; then                 # no Magisk: run the post-fs-data overlays ourselves
+      sh $M/post-fs-data.sh >/dev/null 2>&1
+      [ "$speaker" = 1 ] && setprop ctl.restart audioserver     # overlay bound late; make audioserver re-read it
+    fi
     apply_all >/dev/null 2>&1; install_app; apply_bottom_keys >/dev/null 2>&1
     rm -f $D/inst.busy; rmdir $D/lock 2>/dev/null
     setsid sh $M/tt.sh _sched </dev/null >/dev/null 2>&1 &

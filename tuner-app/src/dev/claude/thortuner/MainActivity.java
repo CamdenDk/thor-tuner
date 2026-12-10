@@ -7,17 +7,31 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.reflect.Method;
+import java.util.concurrent.CountDownLatch;
 
-// Thor Tuner control panel: the UI is assets/index.html; it drives the module's tt.sh through root (su).
+// Thor Tuner control panel: the UI is assets/index.html; it drives the module's tt.sh through root.
+// Two ways to get root, chosen at startup:
+//   - Magisk present: "su -c" (as before), module at /data/adb/modules/thor_tuner.
+//   - No Magisk: AYN's own root service pservice/PServerBinder (the one behind Thor settings "Run script as
+//     Root"), which answers any app. On first launch the app installs the module to /data/thor_tuner through it.
 public class MainActivity extends Activity {
-    static final String TT = "sh /data/adb/modules/thor_tuner/tt.sh ";
     WebView web;
+    // resolved once by initRoot(): "sh <moduleDir>/tt.sh " . The page's bridge waits on this latch before running.
+    volatile String ttCmd;
+    final CountDownLatch ready = new CountDownLatch(1);
+    volatile boolean usePserver;     // true = send commands to PServerBinder; false = su -c
+    volatile Object pserver;         // cached IBinder
+    File filesDir;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        try { filesDir = (File) getClass().getMethod("getFilesDir").invoke(this); } catch (Exception e) { }
         web = new WebView(this);
         web.setBackgroundColor(0xFF000000);
         WebSettings s = web.getSettings();
@@ -30,7 +44,45 @@ public class MainActivity extends Activity {
         });
         web.addJavascriptInterface(new Bridge(), "Root");
         setContentView(web);
+        new Thread(this::initRoot, "init-root").start();
         web.loadUrl("file:///android_asset/index.html");
+    }
+
+    // Pick the root channel, find (or install) the module, then release the bridge.
+    void initRoot() {
+        try {
+            exemptHiddenApi();                                  // let a normal app reflect ServiceManager/Parcel (Android 13)
+            usePserver = !probeSu() && bindPserver();           // Magisk -> su; else pservice
+            String mod = rootExec("for m in /data/adb/modules/thor_tuner /data/thor_tuner; do [ -f $m/tt.sh ] && { echo $m; break; }; done", null).trim();
+            if (mod.isEmpty() && usePserver) mod = selfInstall();   // no Magisk and not installed yet: install via pservice
+            if (mod.isEmpty()) mod = "/data/adb/modules/thor_tuner"; // Magisk flash not finished; let tt.sh errors show
+            ttCmd = "sh " + mod + "/tt.sh ";
+        } catch (Throwable t) {
+            ttCmd = "sh /data/adb/modules/thor_tuner/tt.sh ";   // never hang the page; show whatever root says
+        } finally {
+            ready.countDown();
+        }
+    }
+
+    // Unpack the module (bundled in the APK as payload.tar) to /data/thor_tuner and run its no-Magisk installer.
+    String selfInstall() {
+        try {
+            File tar = new File(filesDir, "payload.tar");
+            Object am = getClass().getMethod("getAssets").invoke(this);
+            InputStream in = (InputStream) am.getClass().getMethod("open", String.class).invoke(am, "payload.tar");
+            try (FileOutputStream o = new FileOutputStream(tar)) {
+                byte[] buf = new byte[65536];
+                for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
+            }
+            in.close();
+            // tar lives in the app's files dir, which root can read; extract and install as root via pservice.
+            rootExec("mkdir -p /data/thor_tuner && tar -xf " + tar.getAbsolutePath()
+                    + " -C /data/thor_tuner && sh /data/thor_tuner/install_nomagisk.sh", null);
+            tar.delete();
+            return "/data/thor_tuner";
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     // the page polls tt.sh status (a root shell) every 1-4 s: stop its timers whenever the app isn't on screen
@@ -42,7 +94,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void tt(final int id, final String args, final String stdin) {
             new Thread(() -> {
-                String out = run(TT + args, stdin);
+                try { ready.await(); } catch (InterruptedException e) { return; }
+                String out = rootExec(ttCmd + args, stdin);
                 web.post(() -> web.evaluateJavascript("done(" + id + "," + quote(out) + ")", null));
             }).start();
         }
@@ -50,7 +103,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String labels(String pkgs) {
             StringBuilder b = new StringBuilder("{");
-            Object pm = null; java.lang.reflect.Method info = null, label = null; // reflection: built against stubs, no SDK
+            Object pm = null; Method info = null, label = null; // reflection: built against stubs, no SDK
             try {
                 pm = MainActivity.this.getClass().getMethod("getPackageManager").invoke(MainActivity.this);
                 info = pm.getClass().getMethod("getApplicationInfo", String.class, int.class);
@@ -66,7 +119,14 @@ public class MainActivity extends Activity {
         }
     }
 
-    static String run(String cmd, String stdin) {
+    // ---- root channel ----
+
+    String rootExec(String cmd, String stdin) {
+        return usePserver ? pserverExec(cmd, stdin) : suExec(cmd, stdin);
+    }
+
+    // Magisk path: su -c, feeding stdin on the process's input stream.
+    static String suExec(String cmd, String stdin) {
         try {
             Process p = new ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start();
             OutputStream o = p.getOutputStream();
@@ -81,6 +141,70 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             return "ERROR " + e;
         }
+    }
+
+    boolean probeSu() {
+        try {
+            Process p = new ProcessBuilder("sh", "-c", "command -v su").redirectErrorStream(true).start();
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
+            InputStream in = p.getInputStream(); byte[] buf = new byte[256];
+            for (int n; (n = in.read(buf)) > 0; ) b.write(buf, 0, n);
+            p.waitFor();
+            return b.toString("UTF-8").trim().length() > 0;
+        } catch (Exception e) { return false; }
+    }
+
+    // No-Magisk path: AYN's pservice. transact(0, {cmd, "0"}) runs the command as root via popen and returns its
+    // output bytes - the same call Thor settings' "Run script as Root" uses. pservice has no stdin channel, so a
+    // command that needs stdin reads it from a file in our own dir (root can read it) via a redirect.
+    boolean bindPserver() {
+        try {
+            Class<?> sm = Class.forName("android.os.ServiceManager");
+            Object b = sm.getMethod("getService", String.class).invoke(null, "PServerBinder");
+            if (b == null) return false;
+            boolean alive = (Boolean) b.getClass().getMethod("isBinderAlive").invoke(b);
+            if (alive) { pserver = b; return true; }
+        } catch (Throwable t) { }
+        return false;
+    }
+
+    String pserverExec(String cmd, String stdin) {
+        try {
+            if (stdin != null) {
+                File f = new File(filesDir, ".stdin");
+                try (FileOutputStream o = new FileOutputStream(f)) { o.write(stdin.getBytes("UTF-8")); }
+                cmd = cmd + " < " + f.getAbsolutePath();
+            }
+            Object b = pserver;
+            if (b == null || !(Boolean) b.getClass().getMethod("isBinderAlive").invoke(b)) { if (!bindPserver()) return "ERROR pservice unavailable"; b = pserver; }
+            Class<?> pc = Class.forName("android.os.Parcel");
+            Method obtain = pc.getMethod("obtain");
+            Object data = obtain.invoke(null), reply = obtain.invoke(null);
+            try {
+                pc.getMethod("writeStringArray", String[].class).invoke(data, (Object) new String[]{cmd, "0"});
+                b.getClass().getMethod("transact", int.class, pc, pc, int.class).invoke(b, 0, data, reply, 0);
+                byte[] out = (byte[]) pc.getMethod("createByteArray").invoke(reply);
+                return out == null ? "" : new String(out, "UTF-8");
+            } finally {
+                pc.getMethod("recycle").invoke(data); pc.getMethod("recycle").invoke(reply);
+            }
+        } catch (Throwable t) {
+            return "ERROR " + t;
+        }
+    }
+
+    // Android 9+ blocks a normal app from reflecting @hide APIs (ServiceManager, Parcel.writeStringArray). This is
+    // the standard bootstrap: look the hidden methods up through Method objects of Class itself, so the hidden-API
+    // check sees the platform (not us) as the caller, then whitelist everything with setHiddenApiExemptions.
+    static void exemptHiddenApi() {
+        try {
+            Method getDeclaredMethod = Class.class.getDeclaredMethod("getDeclaredMethod", String.class, Class[].class);
+            Class<?> vmRuntime = (Class<?>) Class.class.getDeclaredMethod("forName", String.class).invoke(null, "dalvik.system.VMRuntime");
+            Method getRuntime = (Method) getDeclaredMethod.invoke(vmRuntime, "getRuntime", null);
+            Method setExemptions = (Method) getDeclaredMethod.invoke(vmRuntime, "setHiddenApiExemptions", new Class[]{String[].class});
+            Object runtime = getRuntime.invoke(null);
+            setExemptions.invoke(runtime, new Object[]{new String[]{"L"}});
+        } catch (Throwable t) { }
     }
 
     static String quote(String s) {
