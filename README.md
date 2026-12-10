@@ -136,9 +136,19 @@ Settings live in `/data/adb/thor_tuner/config.prop` (only changed keys; defaults
 
 ## Install
 
-1. Zip the **contents** of `magisk_modules/thor_tuner/` so `module.prop` sits at the root of the zip. Use forward-slash paths.
-2. Flash the zip in Magisk and reboot.
-3. The Thor Tuner app installs itself on first boot.
+Everything ships in **one zip**: the module, the Thor Tuner app, the governor and DSP daemons, the resource overlay, Frosty and AynRamScript. You don't need to install anything else.
+
+1. Download `thor_tuner-4.3.zip` from the [latest release](../../releases/latest).
+2. In Magisk, open **Modules → Install from storage**, pick the zip and reboot.
+3. About 10 seconds after boot finishes, the module sets itself up:
+   - installs the **Thor Tuner app** and grants it root in Magisk automatically
+   - creates its settings folder (`/data/adb/thor_tuner`) from the bundled defaults
+   - starts the Game Governor, Thor Manager, speaker DSP, scheduler, Frosty and RAM boost
+4. Open **Thor Tuner** from the app drawer. Every feature is on by default and can be switched off there.
+
+Updating works the same way: flash the newer zip over the old one. Your settings and learned game profiles are kept, and the app is updated automatically when its APK changes.
+
+To build the zip yourself from this repo, zip the **contents** of `magisk_modules/thor_tuner/` so `module.prop` sits at the root, using forward-slash paths.
 
 Audio overlays and ART properties apply after a reboot; everything else applies live.
 
@@ -186,9 +196,22 @@ If Thor Tuner makes your Thor better, you can support development here:
 
 ## Credits
 
-- **Frosty** battery saver by Drsexo (github.com/Drsexo/Frosty), bundled in `frosty/`.
-- **AynRamScript** by asa07-salihg (github.com/asa07-salihg/AynRamScript, MIT), bundled unchanged in `ramboost/` (see `ramboost/LICENSE`).
-- **Inter** and **JetBrains Mono** fonts, SIL Open Font License (see the `*-OFL.txt` files).
+Thor Tuner bundles these projects. Their files are included with their original licence and credits:
+
+- **[Frosty](https://github.com/Drsexo/Frosty)** by Drsexo: the full battery-saver suite (GMS freezing, deep doze, log killing, kernel and RAM tweaks), embedded in `frosty/` and controlled from the Thor Tuner app.
+- **[AynRamScript](https://github.com/asa07-salihg/AynRamScript)** by asa07-salihg and AYNRAMSCRIPT contributors: the RAM boost for heavy games, bundled unchanged (v8.7) in `ramboost/` under the MIT licence (`ramboost/LICENSE`).
+- **[Inter](https://github.com/rsms/inter)** by The Inter Project Authors and **[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)** by The JetBrains Mono Project Authors: the fonts used by the app, Thor Manager and the standby screen, under the SIL Open Font License 1.1 (`fonts/*-OFL.txt`).
+- **[Magisk](https://github.com/topjohnwu/Magisk)** by topjohnwu: root, plus the standard module installer script in `META-INF/`.
+
+Thor Tuner also replaces several tools, and parts of it were inspired by how they work. Their code is **not** included; the features were written from scratch for the Thor:
+
+- **ClearBox** by FlyCome: scheduled cache and log cleaning
+- **EnforceDoze**: per-app background battery and data restrictions
+- **ClusterTune**: CPU/GPU clock tuning
+- **DexForge**: background app compiling
+- Network tweak modules: TCP and queueing tuning
+
+Build tools: Android `aapt2`, D8/R8, and the OpenJDK `javac` / `jarsigner`.
 
 ## Disclaimer
 
