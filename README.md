@@ -198,7 +198,7 @@ If Thor Tuner makes your Thor better, you can support development here:
 
 Thor Tuner bundles these projects. Their files are included with their original licence and credits:
 
-- **[Frosty](https://github.com/Drsexo/Frosty)** by Drsexo: the full battery-saver suite (GMS freezing, deep doze, log killing, kernel and RAM tweaks), embedded in `frosty/` and controlled from the Thor Tuner app.
+- **[Frosty](https://github.com/Drsexo/Frosty)** by Drsexo: the full battery-saver suite (GMS freezing, deep doze, log killing, kernel and RAM tweaks), embedded in `frosty/` and controlled from the Thor Tuner app. Licensed under **GPL-3.0** (`frosty/LICENSE`); the changes made for embedding are listed in `frosty/NOTICE`.
 - **[AynRamScript](https://github.com/asa07-salihg/AynRamScript)** by asa07-salihg and AYNRAMSCRIPT contributors: the RAM boost for heavy games, bundled unchanged (v8.7) in `ramboost/` under the MIT licence (`ramboost/LICENSE`).
 - **[Inter](https://github.com/rsms/inter)** by The Inter Project Authors and **[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)** by The JetBrains Mono Project Authors: the fonts used by the app, Thor Manager and the standby screen, under the SIL Open Font License 1.1 (`fonts/*-OFL.txt`).
 - **[Magisk](https://github.com/topjohnwu/Magisk)** by topjohnwu: root, plus the standard module installer script in `META-INF/`.

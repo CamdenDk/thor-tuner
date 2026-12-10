@@ -1,0 +1,16 @@
+This folder contains Frosty 4.6 by Drsexo (https://github.com/Drsexo/Frosty),
+licensed under the GNU General Public License v3.0 (see LICENSE in this folder).
+
+Modified for Thor Tuner (2026-12):
+- Embedded inside the thor_tuner module instead of installed as its own module:
+  META-INF/, customize.sh and banner.jpg removed; Thor Tuner's post-fs-data.sh
+  links config/, backup/, tmp/ and logs/ to /data/adb/thor_tuner/frosty.
+- webroot/ (WebUI) removed: Frosty's settings are edited from the Thor Tuner app.
+- config/ renamed to config.default/ (copied to the state folder on first boot);
+  user_prefs defaults changed to enable kernel tweaks, system props, RAM
+  optimizer (maximum), multitask (performance), blur disable, log killing,
+  tracking kill and deep doze.
+- system.prop: persist.debug.wfd.enable=0 commented out (it crashed the
+  System UI Cast tile on the AYN Thor).
+
+All other files are unchanged.
