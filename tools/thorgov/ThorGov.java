@@ -958,6 +958,11 @@ public class ThorGov {
             // every saturated domain (CPU cluster and/or GPU) goes up together: raising only one leaves the other limiting fps
             boolean big = fps < target * 0.8;
             raised.clear(); for (Dom d : doms) if (d.util >= 0.85 && canRaise(d)) raised.add(d);
+            // lag with a working cluster below a parked one: the heavy thread can only speed up on the faster cluster, so wake it at its top
+            // (lowering finds its clock later). RotMG under FEX: thread spread over mid (56-77%), prime parked, 42-49 fps; prime on = 60 fps
+            List<Dom> woke = new ArrayList<>();
+            for (Dom b : doms) if (!b.gpu && b.util >= 0.5) {
+                for (Dom d : doms) if (!d.gpu && d.cpus[0] > b.cpus[0] && d.parkEff() > 0 && !woke.contains(d)) { woke.add(d); if (!raised.contains(d)) raised.add(d); } }
             Dom up = raised.isEmpty() ? null : raised.get(0);
             if (up == null && bn != null && bn.util >= 0.5 && canRaise(bn)) up = bn; // no clear busiest: the game's learned bottleneck
             if (up == null && hottest.util >= 0.6 && canRaise(hottest)) up = hottest;
@@ -988,7 +993,8 @@ public class ThorGov {
             int extra = jankRaise ? Math.min(2, jankStreak - 1) : 0;
             for (Dom d : raised) {
                 d.undoCap = d.cap; d.undoPark = d.park;
-                if (d.park > 0) d.park = big ? 0 : d.park - 1;
+                if (woke.contains(d)) { d.park = 0; d.cap = Math.min(d.top, d.tceil); }
+                else if (d.park > 0) d.park = big ? 0 : d.park - 1;
                 else { // one step (two on a big drop); up to what its measurable load (< 97%) says it needs
                     int e = d.effCap(), to = e + (big ? 2 : 1) + extra;
                     if (d.util < 0.97) to = Math.max(to, Math.min(e + (big ? 3 : 2), needIdx(d)));
@@ -1101,6 +1107,11 @@ public class ThorGov {
         mid.cap = mid.top; g.cap = g.top; mid.floorLvl = g.floorLvl = Integer.MIN_VALUE; mid.util = g.util = 0.45; holdUntil = 0; raised.clear(); settle = good = defTicks = 0;
         simTicks(12, 120); if (mid.cap >= mid.top || g.cap >= g.top) throw new AssertionError("both lowered: " + mid.cap + " " + g.cap);
         simTicks(10, 90); if (mid.cap != mid.top || g.cap != g.top || soloUntil <= testMs || g.floorLvl != Integer.MIN_VALUE) throw new AssertionError("both undone: " + mid.cap + " " + g.cap);
+        // lag, mid at its top 70% busy, prime parked: the prime wakes at its top (RotMG)
+        Dom pr = doms.get(2); for (Dom d : doms) { d.cap = d.floorLvl = 2; d.util = 0.5; } cfg.put("core_park", "1");
+        mid.cap = mid.top; mid.util = 0.7; pr.cap = 0; pr.park = 1; pr.util = 0; soloUntil = holdUntil = raiseHold = lastRaisedAt = 0; raised.clear(); lastLowered = null; settle = good = defTicks = 0;
+        simTicks(3, 80); if (pr.park != 0 || pr.cap != pr.top) throw new AssertionError("prime woken: park " + pr.park + " cap " + pr.cap);
+        cfg.put("core_park", "0"); pr.park = 0; raised.clear();
         // light load: a 20% loaded GPU drops more than 2 steps in one go; a lag right after undoes it without a floor
         for (Dom d : doms) { d.cap = d.floorLvl = 2; d.util = 0.5; }
         g.cap = g.top; g.floorLvl = Integer.MIN_VALUE; g.util = 0.2; soloUntil = holdUntil = 0; lastLowered = null; settle = good = defTicks = 0;
