@@ -109,6 +109,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;margin-top:4px}
 <header>
   <div class="term"><div class="txt mono"><span class="p">&gt;</span><span id="typed"></span><span class="cur" id="cur"></span></div></div>
   <span class="chip" id="c_cpu">CPU <b>-</b></span><span class="chip" id="c_gpu">GPU <b>-</b></span><span class="chip" id="c_bat">Battery <b>-</b></span>
+  <button class="btn" id="recb" style="padding:6px 14px;font-size:13px">Recommended settings</button>
 </header>
 <main><nav id="nav"></nav><div id="content"></div></main>
 <div id="toast"></div>
@@ -310,14 +311,6 @@ function dashboard(C){
   g.appendChild(el(`<div class="card"><h3>Services</h3><div class="stat" id="svc"></div><div class="meta" id="ovinfo"></div></div>`));
   const a=el(`<div class="card"><h3>Quick actions</h3><div class="btns"></div><div class="meta" id="ovlast"></div></div>`);
   for(const [l,c] of [["Clean now","run clean"],["Compile now","run dexopt"],["Trim now","run trim"]]){const b=el(`<button class="btn ${l==="Clean now"?"":"sec"}">${l}</button>`);b.onclick=()=>tt(c).then(()=>{toast(l.replace(" now","")+" started");setTimeout(refresh,1500)});a.querySelector(".btns").appendChild(b)}
-  // Recommended settings: the author's own setup (recommended.prop); two taps so a stray tap never changes anything
-  const rb=el(`<button class="btn sec">Recommended settings</button>`);let arm=0;
-  rb.onclick=()=>{if(!arm){arm=setTimeout(()=>{arm=0;rb.textContent="Recommended settings"},4000);rb.textContent="Tap again to apply";return}
-    clearTimeout(arm);arm=0;rb.textContent="Applying...";rb.disabled=true;
-    tt("recommended").then(o=>{o=(o||"").trim();rb.disabled=false;rb.textContent="Recommended settings";
-      if(o==="reboot"){reboot=true;const r=$("#rb");r&&(r.style.display="block");toast("Recommended applied · some need a reboot")}else toast(o==="ok"?"Recommended settings applied":o);setTimeout(refresh,800)})};
-  a.querySelector(".btns").appendChild(rb);
-  a.appendChild(el(`<div class="meta">Recommended settings copies the developer's own setup. Per-game settings are not changed.</div>`));
   g.appendChild(a);render();
 }
 async function logs(C){
@@ -439,5 +432,11 @@ function render(){
     m.textContent=t});
 }
 async function refresh(full){try{const n=JSON.parse(await tt("status"+(full?" full":"")));if(!full&&S.dexopt_todo!==undefined)n.dexopt_todo=S.dexopt_todo;S=n;record();render()}catch(e){toast(e instanceof SyntaxError?"Root/module not available":"Page error: "+e.message)}}
+// Recommended settings (header, every page): the author's own setup (recommended.prop); two taps so a stray tap never changes anything
+{const rb=$("#recb"),lbl="Recommended settings";let arm=0;
+  rb.onclick=()=>{if(!arm){arm=setTimeout(()=>{arm=0;rb.textContent=lbl},4000);rb.textContent="Tap again to apply";toast("Copies the developer's setup · per-game settings unchanged");return}
+    clearTimeout(arm);arm=0;rb.textContent="Applying...";rb.disabled=true;
+    tt("recommended").then(o=>{o=(o||"").trim();rb.disabled=false;rb.textContent=lbl;
+      if(o==="reboot"){reboot=true;const r=$("#rb");r&&(r.style.display="block");toast("Recommended applied · some need a reboot")}else toast(o==="ok"?"Recommended settings applied":o);setTimeout(refresh,800)})}}
 buildNav();show();refresh(true);(function loop(){if(!document.hidden)refresh();setTimeout(loop,cur==="dash"?1000:4000)})();
 </script></body></html>

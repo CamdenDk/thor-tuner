@@ -186,7 +186,7 @@ All original values are backed up and restored when a feature is turned off.
 Thor Tuner (`dev.claude.thortuner`) is a lightweight app that talks to the module through root. The module installs it, grants it root and keeps it updated.
 
 - **Search** across every setting
-- **Recommended settings:** one button (Dashboard → Quick actions, tap twice) applies the developer's own tested setup for every Thor Tuner and Frosty setting. Per-game settings are never touched, and only settings that differ are changed.
+- **Recommended settings:** one button (top-right of every page, tap twice) applies the developer's own tested setup for every Thor Tuner and Frosty setting. Per-game settings are never touched, and only settings that differ are changed.
 - **Dashboard:** live FPS, temperature, power, fan, refresh rate, bottleneck, RAM and memory clock, 3-minute charts, clocks vs caps, running services, quick actions and the per-game learned table
 - **Games · Screens & keys · Sleep & battery · System · Maintenance:** every setting, grouped by area
 - **Apps:** background battery and data per app
@@ -204,7 +204,7 @@ Everything ships in **one zip**: the module, the Thor Tuner app, the governor an
    - installs the **Thor Tuner app** and grants it root in Magisk automatically
    - creates its settings folder (`/data/adb/thor_tuner`) from the bundled defaults
    - starts the Game Governor, Thor Manager, speaker DSP, scheduler, Frosty and RAM boost
-4. Open **Thor Tuner** from the app drawer. Optional: tap **Recommended settings** in Quick actions (twice) to match the developer's setup.
+4. Open **Thor Tuner** from the app drawer. Optional: tap **Recommended settings** at the top right (twice) to match the developer's setup.
 
 > [!WARNING]
 > Thor Tuner takes over clocks, refresh rate, fan and the bottom screen by itself. **Remove other modules or apps that control the same things first:** performance tweakers, other doze or battery modules, and separate Frosty or ClearBox installs.
