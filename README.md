@@ -1,10 +1,36 @@
+<div align="center">
+
 # Thor Tuner for the AYN Thor (ROOT)
+
+**One Magisk module and one app to tune everything on the AYN Thor.**
+
+![Version](https://img.shields.io/badge/version-4.3-34D399?style=flat-square)
+![Root](https://img.shields.io/badge/root-Magisk-FF453A?style=flat-square)
+![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
+
+<a href="https://ko-fi.com/camdendk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
+
+<img src="docs/screenshots/dashboard.png" alt="Thor Tuner dashboard" width="900">
+
+</div>
 
 An all-in-one Magisk module plus a companion app for the **AYN Thor** dual-screen handheld. It replaces a pile of separate tweak modules and helper apps with one system that manages performance, heat, the fan, the bottom screen, sleep, audio, networking, storage and background apps, all controlled from a single app.
 
 > **Root required.** Thor Tuner is a Magisk module and writes to kernel, sysfs and system settings. It is built and tested only on the AYN Thor. Do not install it on other devices.
 
 Version: module `4.3` (versionCode 26), app `dev.claude.thortuner`.
+
+---
+
+## Screenshots
+
+| Games | Screens & keys |
+|:---:|:---:|
+| <img src="docs/screenshots/games.png" alt="Games page" width="440"> | <img src="docs/screenshots/screens-and-keys.png" alt="Screens and keys page" width="440"> |
+| **Sleep & battery** | **System** |
+| <img src="docs/screenshots/sleep-and-battery.png" alt="Sleep and battery page" width="440"> | <img src="docs/screenshots/system.png" alt="System page" width="440"> |
+| **Maintenance** | **Standby screen (top and bottom)** |
+| <img src="docs/screenshots/maintenance.png" alt="Maintenance page" width="440"> | <img src="docs/screenshots/standby.png" alt="Standby screen on both displays" width="250"> |
 
 ---
 
@@ -151,6 +177,12 @@ Signing uses `tuner-app/thor-tuner.keystore` with its password read from `tuner-
 The governor and DSP daemons build with `tools/thorgov/build.sh` and `tools/thordsp/build.sh`, against small Android API stubs included in each folder.
 
 ---
+
+## Support
+
+If Thor Tuner makes your Thor better, you can support development here:
+
+<a href="https://ko-fi.com/camdendk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
 
 ## Credits
 
