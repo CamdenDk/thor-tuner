@@ -310,9 +310,14 @@ Thor Tuner also replaces several tools, and parts of it were inspired by how the
 - **ClusterTune**: CPU/GPU clock tuning
 - **DexForge**: background app compiling
 - Network tweak modules: TCP and queueing tuning
+- **Wayfinder** (`app.wayfinder`): the original all-in-one Thor companion app. Thor Tuner replaces its per-app performance, fan and refresh-rate profiles (Game Governor), bottom-screen blanking (Thor Manager), keyboard (Thor Keys) and speaker EQ (speaker DSP). The speaker correction curve in `tools/thordsp/ThorDsp.java` uses the same 19 EQ points as Wayfinder's speaker tuning; the DSP code itself is new. While Wayfinder is installed, Thor Tuner only turns its speaker EQ off (so the two don't stack) and gives it back on uninstall.
+- **[ThorTune](https://github.com/androosio/thortune)** by androosio and the **JamesDSP** preset "Joey's Retro Handhelds": the same speaker EQ curve, used as a reference when tuning the speaker DSP.
+- **SleepManager** and the **Automate** (LlamaLab) flow "AYN Thor Standby Battery Saver": lid-closed battery saving, replaced by the sleep saver
 
 Build tools: Android `aapt2`, D8/R8, and the OpenJDK `javac` / `jarsigner`.
 
 ## Disclaimer
+
+Thor Tuner is an independent community project. It is not affiliated with, endorsed by or supported by AYN. AYN, Thor and Odin are trademarks of their owners and are used here only to say which device this is for. All other app and project names belong to their authors. If you made one of the projects above and want the credit changed or removed, open an issue.
 
 Use at your own risk. This changes clocks, thermal behaviour, fan control and system settings on a rooted device. It includes a heat guard and restores stock values on uninstall, but you are responsible for your device.
