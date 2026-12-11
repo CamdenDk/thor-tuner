@@ -566,8 +566,13 @@ public class ThorGov {
     // hardware, free. Pattern = one static, not-touchable overlay bitmap on the top screen (scanlines, CRT mask, LCD grid, vignette).
     // shortcut: patterns follow screen pixels, not the game's (a 4 px pitch = 270 lines, near 240p); shaders that read the game's pixels
     // would need a screen capture per frame (latency, most of a core), so source-aware CRT/LCD shaders stay in the emulators.
-    static final String[] FN = {"off", "vivid", "crt", "scan", "lcd", "gb", "film", "warm", "bw", "sepia"};
-    static final String[] FL = {"Off", "Vivid", "CRT", "Scanlines", "LCD grid", "Game Boy", "Film", "Warm", "B&W", "Sepia"};
+    // 20 looks (user 2026-12-11 asked for the libretro shader set): colour via the SurfaceFlinger matrix, patterns via static overlays at
+    // screen pixels. GBA/NDS/PSP colour use Pokefan531's colour shader matrices (libretro glsl-shaders handheld/shaders/color, public
+    // domain); aperture, shadow mask, soft CRT, dot, Pocket, Light and VHS are our own takes on the libretro looks of the same names.
+    static final String[] FN = {"off", "vivid", "crt", "aperture", "shadow", "softcrt", "scan", "vhs", "lcd", "dot",
+        "gb", "pocket", "gblight", "gba", "nds", "psp", "film", "warm", "bw", "sepia"};
+    static final String[] FL = {"Off", "Vivid", "CRT", "Aperture", "Shadow mask", "Soft CRT", "Scanlines", "VHS", "LCD grid", "Dot matrix",
+        "Game Boy", "GB Pocket", "GB Light", "GBA colour", "DS colour", "PSP colour", "Film", "Warm", "B&W", "Sepia"};
     static volatile String fltOn = "off"; static volatile String[] reqFlt; static View fltView, fltBot; static WindowManager fltWm, fltBotWm; static boolean fltBotVis;
     static final float LR = .2126f, LG = .7152f, LB = .0722f; // Rec.709 luma
     // 3x4 affine colour matrices, row-major {r: r g b off, g: ..., b: ...}; m(a, b) = a after b
@@ -586,8 +591,18 @@ public class ThorGov {
             case "crt": return m(gain(1.12f), m(con(1.06f), sat(1.2f))); // gain makes up for the darkened lines
             case "scan": return m(gain(1.08f), sat(1.1f));
             case "lcd": return m(gain(1.06f), m(diag(1, 1, .96f, 0), sat(.9f)));
-            case "gb": { float[] d = {15 / 255f, 56 / 255f, 15 / 255f}, l = {155 / 255f, 188 / 255f, 15 / 255f}; float[] o = new float[12]; // DMG green: dark + luma x (light - dark)
-                for (int r = 0; r < 3; r++) { float k = l[r] - d[r]; o[r * 4] = k * LR; o[r * 4 + 1] = k * LG; o[r * 4 + 2] = k * LB; o[r * 4 + 3] = d[r]; } return m(con(1.1f), o); }
+            case "gb": return m(con(1.1f), pal(0x0F380F, 0x9BBC0F)); // DMG green
+            case "pocket": return m(con(1.08f), pal(0x2A2E26, 0xC5CBB5)); // Pocket: grey-olive, more neutral than the DMG
+            case "gblight": return m(con(1.05f), pal(0x00382B, 0x29D9A6)); // Light: teal-green backlight
+            // handheld LCD colour (Pokefan531, public domain): rows = output r, g, b; x lum
+            case "gba": return gain(.94f, new float[]{.82f, .24f, -.06f, 0, .125f, .665f, .21f, 0, .195f, .075f, .73f, 0});
+            case "nds": return gain(.89f, new float[]{.87f, .255f, -.125f, 0, .10f, .645f, .255f, 0, .10f, .17f, .73f, 0});
+            case "psp": return new float[]{.98f, .20f, -.18f, 0, .04f, .795f, .165f, 0, .01f, .01f, .98f, 0};
+            case "aperture": return m(gain(1.14f), m(con(1.05f), sat(1.15f))); // gain makes up for the grille
+            case "shadow": return m(gain(1.16f), m(con(1.04f), sat(1.15f)));
+            case "softcrt": return m(gain(1.06f), m(con(1.04f), sat(1.1f)));
+            case "vhs": return m(diag(1.03f, 1, .92f, .035f), m(con(.92f), sat(.8f))); // lifted blacks, washed colour, warm
+            case "dot": return m(gain(1.12f), sat(.95f));
             case "film": return m(diag(1.04f, 1, .9f, 0), m(diag(.92f, .92f, .92f, .03f), sat(.88f)));
             case "warm": return diag(1, .85f, .62f, 0);
             case "bw": return m(con(1.1f), sat(0));
@@ -595,6 +610,12 @@ public class ThorGov {
         }
         return null;
     }
+    static float[] pal(int dark, int light) { // two-colour palette: dark + luma x (light - dark)
+        float[] o = new float[12];
+        for (int r = 0; r < 3; r++) { float d = (dark >> (16 - 8 * r) & 255) / 255f, k = (light >> (16 - 8 * r) & 255) / 255f - d; o[r * 4] = k * LR; o[r * 4 + 1] = k * LG; o[r * 4 + 2] = k * LB; o[r * 4 + 3] = d; }
+        return o;
+    }
+    static float[] gain(float g, float[] a) { return m(gain(g), a); }
     static void fltColour(float[] a) { // SurfaceFlinger takes a column-major mat4 (out = M x (r,g,b,1)); n = 0 = identity
         try {
             Class<?> pc = Class.forName("android.os.Parcel"); Object d = pc.getMethod("obtain").invoke(null), r = pc.getMethod("obtain").invoke(null);
@@ -615,11 +636,17 @@ public class ThorGov {
             case "lcd": a = x % 4 == 3 || y % 4 == 3 ? .32f : 0; break; // pixel grid
             case "gb": a = x % 4 == 3 || y % 4 == 3 ? .25f : 0; break; // dot matrix
             case "film": v = .5f; break;
+            case "aperture": a = x % 3 == 2 ? .45f : 0; if (y % 4 == 3) a = 1 - (1 - a) * .82f; v = .2f; break; // vertical grille + faint lines
+            case "shadow": { int xs = x + ((y / 3) % 2) * 2; a = xs % 3 == 2 || y % 3 == 2 ? .4f : 0; v = .25f; break; } // staggered dot triads
+            case "softcrt": a = y % 4 == 3 ? .3f : y % 4 == 2 ? .1f : 0; v = .25f; break; // soft graded scanlines
+            case "vhs": a = y % 2 == 1 ? .12f : 0; v = .3f; break;
+            case "dot": a = x % 4 == 3 || y % 4 == 3 ? .5f : x % 4 == 0 && y % 4 == 0 ? .12f : 0; break; // round-ish dots, wide gaps
+            case "pocket": case "gblight": a = x % 4 == 3 || y % 4 == 3 ? .22f : 0; break;
         }
         if (v > 0) { float nx = (x - w / 2f) / (w / 2f), ny = (y - h / 2f) / (h / 2f), d = (float) Math.sqrt((nx * nx + ny * ny) / 2), t = Math.max(0, Math.min(1, (d - .45f) / .55f)); a = 1 - (1 - a) * (1 - v * t * t); }
         return Math.round(a * 255);
     }
-    static boolean fltHasPattern(String f) { return "crt".equals(f) || "scan".equals(f) || "lcd".equals(f) || "gb".equals(f) || "film".equals(f); }
+    static boolean fltHasPattern(String f) { for (int y = 0; y < 6; y++) for (int x = 0; x < 6; x++) if (fltPx(f, x, y, 9999, 9999) > 0) return true; return "film".equals(f); } // film: vignette only
     static void fltSet(String f) { // tick thread
         if (f == null || fltMat(f) == null && !fltHasPattern(f)) f = "off";
         float[] mx = fltMat(f);
@@ -1593,6 +1620,12 @@ public class ThorGov {
 
     // ---------------- fan
     static long fanWritten = -1; static boolean fanOwned; static double fanDuty = -1, tSmooth = -1, upTemp; static long fanAt;
+    // Thor Manager fan slider (user 2026-12-11): gov_user.prop <pkg>.fan (in a game) or fan (no game) = auto | 0-100 %.
+    // Manual still goes full speed near the heat limit (limit-3): the slider can't cook the Thor.
+    static volatile int reqFan = -3; // -3 none, -1 Automatic, 0-100 manual
+    static int fanMan() { String v = sPkg != null ? user.getProperty(sPkg + ".fan") : null; if (v == null) v = user.getProperty("fan", "auto"); return (int) Math.max(-1, Math.min(100, num(v, -1))); }
+    static int fanDutyOf(int pct) { return pct <= 0 ? 0 : (int) Math.round(FAN_MIN + (FAN_MAX - FAN_MIN) * (pct - 1) / 99.0); } // 1 % = slowest spin, 0 = off
+    static int fanPctOf(long duty) { return duty <= 0 ? 0 : (int) Math.max(1, Math.min(100, Math.round(1 + (duty - FAN_MIN) * 99.0 / (FAN_MAX - FAN_MIN)))); }
     static int fanWant(double t, boolean screen, int limit) {
         String p = cfg.getOrDefault("fan_profile", "quiet");
         int lo = p.equals("cool") ? 45 : p.equals("balanced") ? 50 : 55, hi = p.equals("cool") ? 72 : p.equals("balanced") ? 78 : 82;
@@ -1602,8 +1635,9 @@ public class ThorGov {
         return (int) (FAN_MIN + (t - lo) / (hi - lo) * (FAN_MAX - FAN_MIN));
     }
     static void fan(long ms, boolean screen, int limit) {
-        if (!on("gov_fan")) { if (fanOwned || fanSmart) releaseFan(); return; }
-        if (sysClocks()) { // DroidDeck/Eden: Odin's Smart fan (mode 4); base_fan kept for the retake
+        int man = fanMan();
+        if (!on("gov_fan") && man < 0) { if (fanOwned || fanSmart) releaseFan(); return; }
+        if (sysClocks() && man < 0) { // DroidDeck/Eden: Odin's Smart fan (mode 4); base_fan kept for the retake
             if (!fanSmart) { putSys("fan_mode", "4"); fanOwned = false; fanSmart = true; fanDuty = fanWritten = -1; log(sPkg + " fan: Odin Smart"); }
             return;
         }
@@ -1615,15 +1649,15 @@ public class ThorGov {
         if (limit != fanLim) { fanLim = limit; fanDuty = -1; } // a changed limit voids the ramp-down reference (upTemp): restart the curve
         double dt = fanAt == 0 ? 1 : (ms - fanAt) / 1000.0; fanAt = ms;
         tSmooth = tSmooth < 0 ? temp : tSmooth + 0.35 * (temp - tSmooth);
-        int want = fanWant(tSmooth, screen, limit);
-        if (temp >= limit - (sPkg != null ? 6 : 3)) want = FAN_MAX; // in a game: full from 74 C so the clocks needn't come down at 78
+        int want = man >= 0 ? fanDutyOf(man) : fanWant(tSmooth, screen, limit);
+        if (temp >= limit - (man >= 0 ? 3 : sPkg != null ? 6 : 3)) want = FAN_MAX; // auto in a game: full from 74 C so the clocks needn't come down at 78
         // lid shut (sleep saver ran): the PWM keeps its last duty through suspend, measured ~50 mA at 4000 = most of the
         // suspended drain; a suspended SoC makes no heat, so off unless still near the limit
         boolean sleepOff = slept && !screen && temp < limit - 10;
         if (sleepOff) want = 0;
         double d;
         if (sleepOff) { d = 0; upTemp = tSmooth; }
-        else if (fanDuty < 0 || want >= fanDuty) { d = want; upTemp = tSmooth; }
+        else if (fanDuty < 0 || want >= fanDuty || man >= 0) { d = want; upTemp = tSmooth; } // manual: straight to the slider
         else if (tSmooth < upTemp - 2) d = Math.max(want, fanDuty - 1500 * dt); // slow ramp down: no audible pumping
         else d = fanDuty;
         // fanDuty follows the ramp every tick (a 250 ms tick moves it only 375, below the write step: it must accumulate);
@@ -2291,7 +2325,7 @@ public class ThorGov {
                 if (a == 0) { touchAt = System.currentTimeMillis(); waking = dim; if (waking) { kick(); return true; } } // run() sees the fresh touch and restores the backlight // a tap on a dim screen only wakes it
                 if (waking) return true;
                 try { // sliders: follow the finger from touch-down to release
-                    if (a == 0 && b >= 130 && b <= 132) drag = b;
+                    if (a == 0 && b >= 130 && b <= 133) drag = b;
                     if (drag >= 0 && (a == 0 || a == 2 || a == 1)) { slide(drag, e.getX(), a == 0); if (a == 1) drag = -1; kick(); return true; }
                     if (a == 3) drag = -1;
                 } catch (Throwable t) { drag = -1; log("slider touch: " + t); }
@@ -2305,21 +2339,24 @@ public class ThorGov {
         float dragX0, dragF0;
         void slide(int id, float ex, boolean down) { // relative: a finger anywhere on the card moves the value by how far it slides; a tap alone changes nothing
             if (slW <= 0) return; dragAt = System.currentTimeMillis();
-            if (down) { int v = id == 130 ? briShown : id == 131 ? volShown : satShown, mx = id == 130 ? 255 : id == 131 ? volMaxV : 200; dragX0 = ex; dragF0 = v < 0 || mx <= 0 ? 0 : Math.min(1, v / (float) mx); return; }
+            if (down) { int fm = fanMan(), v = id == 130 ? briShown : id == 131 ? volShown : id == 133 ? (fm >= 0 ? fm : fanPctOf(Math.max(0, fanWritten))) : satShown, mx = id == 130 ? 255 : id == 131 ? volMaxV : id == 133 ? 100 : 200;
+                dragX0 = ex; dragF0 = v < 0 || mx <= 0 ? 0 : Math.min(1, v / (float) mx); if (id == 133) fanShown = v; return; }
             float f = Math.max(0, Math.min(1, dragF0 + (ex - dragX0) / slW));
             if (id == 130) { int v = Math.max(1, Math.round(f * 255)); if (v != briShown) { briShown = v; reqBri = v; } } // 1: never fully black
             else if (id == 131) { int v = Math.round(f * volMaxV); if (v != volShown) { volShown = v; reqVol = v; } }
+            else if (id == 133) { int v = Math.round(f * 20) * 5; if (v != fanShown || fanMan() < 0) { fanShown = v; reqFan = v; } } // 0-100 % in 5 % steps
             else { int v = Math.round(f * 40) * 5; if (v != satShown) { satShown = v; reqSat = v; } } // 0-200 % in 5 % steps
         }
-        // 0 Close, 1 Hide, 2 tab, 3 Restart, 100-102 Auto/60/120 Hz, 110-113 resolution, 120-122 clocks, 130-132 brightness/volume/saturation cards (drag), 140-149 screen filters, 150-152 game settings pages, 160-163 HDR boost
+        // 0 Close, 1 Hide, 2 tab, 3 Restart, 100-102 Auto/60/120 Hz, 110-113 resolution, 120-122 clocks, 130-133 brightness/volume/saturation/fan cards (drag), 134 fan Automatic, 200-219 screen filters, 150-153 game settings pages, 160-163 Adaptive HDR
         int hit(float x, float y) { for (int i = 0; i < hn; i++) { float[] h = hits[i]; if (x >= h[0] && x <= h[2] && y >= h[1] && y <= h[3]) return (int) h[4]; } return -1; }
         void press(int b) {
             if (b < 2) { dashButton(b == 0); return; }
             if (b == 2) { tab ^= 1; return; }
-            if (b >= 150 && b <= 152) { sub = b - 150; return; }
+            if (b >= 150 && b <= 153) { sub = b - 150; return; }
+            if (b == 134) { reqFan = -1; return; } // fan back to Automatic (works without a game too)
             String pkg = sPkg != null ? sPkg : vis[0]; if (pkg == null || isHome(pkg)) return;
             if (b == 3) reqRestart = pkg;
-            else if (b >= 140 && b < 140 + FN.length) reqFlt = new String[]{pkg, FN[b - 140]};
+            else if (b >= 200 && b < 200 + FN.length) reqFlt = new String[]{pkg, FN[b - 200]};
             else if (b >= 160 && b < 164) reqHdr = new String[]{pkg, HDRN[b - 160]};
             else if (b >= 100) { int r = (b - 100) / 10, o = (b - 100) % 10;
                 if (r == 0) { if (sPkg != null) reqHz = o == 0 ? AUTO : Integer.parseInt(SV[0][o]); else reqCfg = new String[]{pkg, "hz", SV[0][o]}; }
@@ -2392,21 +2429,33 @@ public class ThorGov {
         // GAME SETTINGS (redesign 2026-12-11): three pages behind a segmented control, every target at least ~100 px (6 mm on the 420 ppi
         // bottom screen; the old 44-58 px rows were hard to hit). Performance + Filter need a game; Screen & sound works without one.
         int sub = -1; // 0 performance, 1 filter, 2 screen & sound; -1 = pick on first draw
-        static final String[] SUBS = {"Performance", "Picture", "Screen & sound"};
+        static final String[] SUBS = {"Performance", "Picture", "Filters", "Sound & fan"};
         static final String[][] SUBL = {{"60 or 120 by game", "60 fps cap", "120 fps cap"}, {"Native", "Faster", "Much faster", "Fastest"}, {"Lowest smooth", "Full power", "Odin decides"}};
         static final String[] FD = {"No filter", "Stronger colour and a touch more contrast", "Scanlines, slot mask and vignette, colour boosted to make up for the lines",
             "Sharp scanlines only", "Handheld pixel grid, slightly softer colour", "Original Game Boy green with a dot-matrix grid", "Warm, soft contrast, darker edges",
             "Less blue for night play", "Black and white", "Old-photo brown"};
+        static String fd(String f) { switch (f) {
+            case "aperture": return "Trinitron-style vertical aperture grille with faint scanlines";
+            case "shadow": return "Shadow mask: staggered phosphor dots like a consumer CRT";
+            case "softcrt": return "Light, soft scanlines and a gentle vignette";
+            case "vhs": return "Washed-out tape look: lifted blacks, soft warm colour, faint lines";
+            case "dot": return "Round handheld dots with wide gaps";
+            case "pocket": return "Game Boy Pocket: grey-olive screen with a dot grid";
+            case "gblight": return "Game Boy Light: teal backlit screen with a dot grid";
+            case "gba": return "Game Boy Advance LCD colour (Pokefan531)";
+            case "nds": return "Original DS LCD colour (Pokefan531)";
+            case "psp": return "PSP 1000/2000 LCD colour (Pokefan531)";
+        } int i = Arrays.asList("off", "vivid", "crt", "scan", "lcd", "gb", "film", "warm", "bw", "sepia").indexOf(f); return i >= 0 ? FD[i] : ""; }
         void gameTab(android.graphics.Canvas c, float L, float R, String pkg, boolean game) {
-            if (sub < 0) sub = game ? 0 : 2;
-            float w = R - L, sw = (w - 2 * 12 * s) / 3;
-            for (int i = 0; i < 3; i++) { // segmented control
+            if (sub < 0) sub = game ? 0 : 1;
+            float w = R - L, sw = (w - 3 * 12 * s) / 4;
+            for (int i = 0; i < 4; i++) { // segmented control
                 float l = L + i * (sw + 12 * s), t = 82 * s, b = 180 * s; boolean on = sub == i, down = pressed == 150 + i;
                 rr(c, l, t, l + sw, b, 22, on ? (down ? 0xFFBDBDBD : WHITE) : down ? 0xFF1A1A1A : 0xFF0B0B0B, on ? 0 : LINE);
                 float tw0 = tw(SUBS[i], 26, R7); tx(c, SUBS[i], l + sw / 2 - tw0 / 2, (t + b) / 2 + 9 * s, 26, on ? 0xFF000000 : WHITE, R7); reg(l, t, l + sw, b, 150 + i);
             }
-            if (sub < 2 && !game) { String m = sub == 0 ? "Open a game to set its performance" : "Open a game to set its filter and HDR"; tx(c, m, (L + R) / 2 - tw(m, 28, R6) / 2, 500 * s, 28, MUTE, R6); return; }
-            if (sub == 0) perfPage(c, L, R, pkg); else if (sub == 1) filterPage(c, L, R, pkg); else soundPage(c, L, R);
+            if ((sub == 0 || sub == 2) && !game) { String m = sub == 0 ? "Open a game to set its performance" : "Open a game to pick its filter"; tx(c, m, (L + R) / 2 - tw(m, 28, R6) / 2, 500 * s, 28, MUTE, R6); return; }
+            if (sub == 0) perfPage(c, L, R, pkg); else if (sub == 1) picturePage(c, L, R, pkg, game); else if (sub == 2) filterPage(c, L, R, pkg); else soundPage(c, L, R);
         }
         void rowHead(android.graphics.Canvas c, float L, float R, float y, String title, String hint, int hc) { tx(c, title, L + 4 * s, y, 26, WHITE, R7); txR(c, hint, R - 4 * s, y, 19, hc, R4); }
         void perfPage(android.graphics.Canvas c, float L, float R, String pkg) {
@@ -2429,24 +2478,31 @@ public class ThorGov {
         }
         void filterPage(android.graphics.Canvas c, float L, float R, String pkg) {
             String v = user.getProperty(pkg + ".flt", "off"); int sel = Math.max(0, Arrays.asList(FN).indexOf(v));
-            rowHead(c, L, R, 234 * s, "Screen filter", pkg.equals(sPkg) ? "Saved for this game, applied live" : "Saved for this game", OK);
-            float tw0 = (R - L - 4 * 12 * s) / 5, th = 176 * s;
+            rowHead(c, L, R, 228 * s, "Screen filter", pkg.equals(sPkg) ? "Saved for this game, applied live" : "Saved for this game", OK);
+            float tw0 = (R - L - 4 * 12 * s) / 5, th = 132 * s;
             for (int o = 0; o < FN.length; o++) {
-                float l = L + o % 5 * (tw0 + 12 * s), t = (252 + o / 5 * 188) * s, r = l + tw0, b = t + th; boolean on = o == sel, down = pressed == 140 + o;
-                rr(c, l, t, r, b, 20, down ? 0xFF1A1A1A : 0xFF0B0B0B, on ? 0 : LINE);
-                preview(c, FN[o], l + 12 * s, t + 12 * s, r - 12 * s, t + 108 * s);
-                String nm = fit(FL[o], 24, R7, tw0 - 16 * s); tx(c, nm, (l + r) / 2 - tw(nm, 24, R7) / 2, b - 26 * s, 24, WHITE, R7);
-                if (on) { st.setColor(WHITE); st.setStrokeWidth(4 * s); c.drawRoundRect(l, t, r, b, 20 * s, 20 * s, st); }
-                reg(l, t, r, b, 140 + o);
+                float l = L + o % 5 * (tw0 + 12 * s), t = (246 + o / 5 * 144) * s, r = l + tw0, b = t + th; boolean on = o == sel, down = pressed == 200 + o;
+                rr(c, l, t, r, b, 18, down ? 0xFF1A1A1A : 0xFF0B0B0B, on ? 0 : LINE);
+                preview(c, FN[o], l + 10 * s, t + 10 * s, r - 10 * s, t + 80 * s);
+                String nm = fit(FL[o], 22, R7, tw0 - 14 * s); tx(c, nm, (l + r) / 2 - tw(nm, 22, R7) / 2, b - 18 * s, 22, WHITE, R7);
+                if (on) { st.setColor(WHITE); st.setStrokeWidth(4 * s); c.drawRoundRect(l, t, r, b, 18 * s, 18 * s, st); }
+                reg(l, t, r, b, 200 + o);
             }
-            tx(c, fit(FD[sel], 20, R4, R - L - 8 * s), L + 4 * s, 656 * s, 20, DIM, R4);
-            // Adaptive HDR: 4 big segments
+            tx(c, fit(FL[sel] + ": " + fd(FN[sel]), 20, R4, R - L - 8 * s), L + 4 * s, 852 * s, 20, DIM, R4);
+        }
+        // Picture: brightness and saturation sliders, then Adaptive HDR
+        void picturePage(android.graphics.Canvas c, float L, float R, String pkg, boolean game) {
+            String per = sPkg != null ? "Saved for this game" : "No game open: changes the system setting";
+            tx(c, per, L + 4 * s, 222 * s, 19, sPkg != null ? OK : DIM, R4);
+            slCard(c, L, R, 240 * s, 130, "Brightness", "Top screen", briShown, 255, briShown < 0 ? "-" : Math.round(Math.min(1, briShown / 255f) * 100) + "%", false);
+            slCard(c, L, R, 436 * s, 132, "Saturation", "Both screens", satShown, 200, satShown < 0 ? "-" : satShown + "%", false);
+            if (!game) { String m = "Open a game to set Adaptive HDR"; tx(c, m, (L + R) / 2 - tw(m, 24, R6) / 2, 740 * s, 24, MUTE, R6); return; }
             String hv = user.getProperty(pkg + ".hdr", "off"); int hs = Math.max(0, Arrays.asList(HDRN).indexOf(hv));
             String hh = hs == 0 ? "Brighter highlights, deeper darks, richer colour" : !pkg.equals(sPkg) ? "Saved for this game" : hdrR > 1.05 ? String.format("On: highlights up to x%.1f, colour +%d%%", hdrR, (int) Math.round(hdrS * 100)) : "Starting";
-            rowHead(c, L, R, 712 * s, "Adaptive HDR", hh, OK);
+            rowHead(c, L, R, 676 * s, "Adaptive HDR", hh, OK);
             float bw = (R - L - 3 * 12 * s) / 4;
             for (int o = 0; o < 4; o++) {
-                float l = L + o * (bw + 12 * s), t = 730 * s, b = 836 * s; int id = 160 + o; boolean on = o == hs, down = pressed == id;
+                float l = L + o * (bw + 12 * s), t = 696 * s, b = 840 * s; int id = 160 + o; boolean on = o == hs, down = pressed == id;
                 rr(c, l, t, l + bw, b, 20, on ? (down ? 0xFFBDBDBD : WHITE) : down ? 0xFF1A1A1A : 0xFF0B0B0B, on ? 0 : LINE);
                 tx(c, HDRL[o], l + bw / 2 - tw(HDRL[o], 28, R7) / 2, (t + b) / 2 + 10 * s, 28, on ? 0xFF000000 : WHITE, R7); reg(l, t, l + bw, b, id);
             }
@@ -2463,26 +2519,35 @@ public class ThorGov {
             int sc = 2; // pattern rows / columns, same alphas as the real overlay
             for (int y = 0; t + y * sc < b; y++) { int a = fltPx(f, 1, y, 9999, 9999); if (a > 0) { p.setColor(a << 24); c.drawRect(l, t + y * sc * s * 1.5f, r, t + (y + 1) * sc * s * 1.5f, p); } }
             for (int x = 0; l + x * sc < r; x++) { int a = fltPx(f, x, 0, 9999, 9999); if (a > 0 && fltPx(f, x, 1, 9999, 9999) > 0) { p.setColor(a << 24); c.drawRect(l + x * sc * s * 1.5f, t, l + (x + 1) * sc * s * 1.5f, b, p); } }
-            if ("film".equals(f) || "crt".equals(f)) { p.setShader(new android.graphics.RadialGradient((l + r) / 2, (t + b) / 2, (r - l) * .75f, new int[]{0, 0, 0xA0000000}, new float[]{0, .55f, 1}, android.graphics.Shader.TileMode.CLAMP)); c.drawRect(l, t, r, b, p); p.setShader(null); }
+            if (fltPx(f, 0, 0, 9999, 9999) > fltPx(f, 4992, 4992, 9999, 9999)) { p.setShader(new android.graphics.RadialGradient((l + r) / 2, (t + b) / 2, (r - l) * .75f, new int[]{0, 0, 0xA0000000}, new float[]{0, .55f, 1}, android.graphics.Shader.TileMode.CLAMP)); c.drawRect(l, t, r, b, p); p.setShader(null); }
             c.restore();
         }
         void soundPage(android.graphics.Canvas c, float L, float R) {
-            String per = sPkg != null ? "Saved for this game" : "No game open: changes the system setting";
-            tx(c, per, L + 4 * s, 226 * s, 19, sPkg != null ? OK : DIM, R4);
-            float x = L + 30 * s, w = R - L - 60 * s; slL = x; slW = w;
-            String[] lab = {"Brightness", "Volume", "Saturation"}, note = {"Top screen", "Media", "Both screens"};
-            for (int i = 0; i < 3; i++) {
-                float y = (246 + i * 200) * s, ty0 = y + 128 * s;
-                int v = i == 0 ? briShown : i == 1 ? volShown : satShown, mx = i == 0 ? 255 : i == 1 ? volMaxV : 200; float f = v < 0 || mx <= 0 ? 0 : Math.min(1, v / (float) mx);
-                boolean act = drag == 130 + i;
-                rr(c, L, y, R, y + 184 * s, 20, act ? 0xFF111111 : 0xFF0B0B0B, act ? 0xFF6A6A6A : LINE);
-                tx(c, lab[i], L + 30 * s, y + 52 * s, 28, WHITE, R7); tx(c, note[i], L + 30 * s + tw(lab[i] + "  ", 28, R7), y + 52 * s, 19, DIM, R4);
-                txR(c, v < 0 ? "-" : (i == 2 ? v : Math.round(f * 100)) + "%", R - 30 * s, y + 54 * s, 32, WHITE, MONOB);
-                rr(c, x, ty0 - 9 * s, x + w, ty0 + 9 * s, 9, 0xFF262626, 0);
-                if (f > 0) rr(c, x, ty0 - 9 * s, x + Math.max(18 * s, f * w), ty0 + 9 * s, 9, WHITE, 0);
-                p.setColor(WHITE); c.drawCircle(x + f * w, ty0, (act ? 34 : 28) * s, p); p.setColor(0xFF000000); c.drawCircle(x + f * w, ty0, (act ? 10 : 8) * s, p);
-                reg(L, y, R, y + 184 * s, 130 + i); // the whole card drags
-            }
+            String per = sPkg != null ? "Saved for this game" : "No game open: volume is the system setting, the fan setting is used outside games";
+            tx(c, fit(per, 19, R4, R - L), L + 4 * s, 222 * s, 19, sPkg != null ? OK : DIM, R4);
+            slCard(c, L, R, 240 * s, 131, "Volume", "Media", volShown, volMaxV, volShown < 0 || volMaxV <= 0 ? "-" : Math.round(Math.min(1, volShown / (float) volMaxV) * 100) + "%", false);
+            int man = fanMan(), live = fanPctOf(fanWritten < 0 ? 0 : fanWritten), fv = drag == 133 ? fanShown : man >= 0 ? man : live;
+            slCard(c, L, R, 436 * s, 133, "Fan", man < 0 ? "Automatic: cools as needed, full speed near the heat limit" : "Manual: still full speed near the heat limit", fv, 100, (man < 0 ? "Auto \u00b7 " : "") + fv + "%", man < 0);
+            // Automatic: a big toggle under the fan card
+            float t = 640 * s, b = 760 * s; boolean on = man < 0, down = pressed == 134;
+            rr(c, L, t, R, b, 20, on ? (down ? 0xFFBDBDBD : WHITE) : down ? 0xFF1A1A1A : 0xFF0B0B0B, on ? 0 : LINE);
+            String a = on ? "Automatic (on)" : "Set fan to Automatic", sb = on ? "Drag the fan slider to set a fixed speed" : "Thor Tuner adapts the fan to the heat, as before";
+            tx(c, a, (L + R) / 2 - tw(a, 28, R7) / 2, t + 54 * s, 28, on ? 0xFF000000 : WHITE, R7);
+            tx(c, sb, (L + R) / 2 - tw(sb, 19, R4) / 2, t + 90 * s, 19, on ? 0xFF3A3A3A : DIM, R4); reg(L, t, R, b, 134);
+        }
+        int fanShown = -1;
+        // a full-width slider card that drags anywhere (relative); auto = knob drawn hollow (showing the live value, not a setting)
+        void slCard(android.graphics.Canvas c, float L, float R, float y, int id, String lab, String note, int v, int mx, String val, boolean auto) {
+            float x = L + 30 * s, w = R - L - 60 * s, ty0 = y + 128 * s; slL = x; slW = w;
+            float f = v < 0 || mx <= 0 ? 0 : Math.min(1, v / (float) mx); boolean act = drag == id;
+            rr(c, L, y, R, y + 184 * s, 20, act ? 0xFF111111 : 0xFF0B0B0B, act ? 0xFF6A6A6A : LINE);
+            tx(c, lab, L + 30 * s, y + 52 * s, 28, WHITE, R7); float vw = tw(val, 32, MONOB);
+            tx(c, fit(note, 19, R4, R - L - 100 * s - tw(lab + "  ", 28, R7) - vw), L + 30 * s + tw(lab + "  ", 28, R7), y + 52 * s, 19, DIM, R4);
+            txR(c, val, R - 30 * s, y + 54 * s, 32, WHITE, MONOB);
+            rr(c, x, ty0 - 9 * s, x + w, ty0 + 9 * s, 9, 0xFF262626, 0);
+            if (f > 0) rr(c, x, ty0 - 9 * s, x + Math.max(18 * s, f * w), ty0 + 9 * s, 9, auto ? 0xFF7A7A7A : WHITE, 0);
+            p.setColor(auto ? 0xFF7A7A7A : WHITE); c.drawCircle(x + f * w, ty0, (act ? 34 : 28) * s, p); p.setColor(0xFF000000); c.drawCircle(x + f * w, ty0, (act ? 10 : 8) * s, p);
+            reg(L, y, R, y + 184 * s, id); // the whole card drags
         }
         // green up to limit-20 (60), fading to orange at limit-10 (70), to red at limit-2 (78: clocks trimmed, 80 = ceiling)
         int heat(long t) { int lim = ci("temp_limit", 80); return grad(t, lim - 20, lim - 10, lim - 2); }
@@ -2657,6 +2722,9 @@ public class ThorGov {
         if (ticks++ % 4 == 0) { loadCfg(); loadLists(); memTune(); }
         String[] rc = reqCfg; if (rc != null) { reqCfg = null; userSet(rc[0], rc[1], rc[2]); }
         String rs = reqRestart; if (rs != null) { reqRestart = null; restartGame(rs); }
+        int rfn = reqFan; if (rfn != -3) { reqFan = -3; String k = sPkg != null ? sPkg + ".fan" : "fan", nv = rfn < 0 ? "auto" : String.valueOf(rfn);
+            if (!nv.equals(user.getProperty(k))) { boolean modeCh = (rfn < 0) != (fanMan() < 0); user.setProperty(k, nv); save(user, D + "/gov_user.prop");
+                if (modeCh) { log((sPkg != null ? sPkg : "all") + " fan " + (rfn < 0 ? "automatic" : "manual")); osd(rfn < 0 ? "Fan: Automatic" + (sPkg != null ? " (saved for this game)" : "") : "Fan: manual" + (sPkg != null ? " (saved for this game)" : "")); } } }
         int[] rq = {reqBri, reqVol, reqSat}; reqBri = reqVol = reqSat = -1;
         for (int i = 0; i < 3; i++) if (rq[i] >= 0) try { slApply(i, rq[i]); slKeep(i, rq[i]); } catch (Throwable t) { log(SLK[i] + " slider: " + t); }
         String[] rf = reqFlt; if (rf != null) { reqFlt = null; user.setProperty(rf[0] + ".flt", rf[1]); save(user, D + "/gov_user.prop"); log(rf[0] + " filter " + rf[1]); osd(appName(rf[0]) + ": " + FL[Arrays.asList(FN).indexOf(rf[1])] + " filter (saved for this game)"); if (rf[0].equals(sPkg)) fltSet(rf[1]); }
@@ -2960,7 +3028,16 @@ public class ThorGov {
                   boolean ok = fltMat("off") == null && Math.abs(grey[0] - grey[1]) < 1e-4 && Math.abs(grey[0] - .5f) < 1e-3 && Math.abs(red[0] - red[1]) < 1e-4 && Math.abs(red[1] - red[2]) < 1e-4
                     && Math.abs(id[0] - 1) < 1e-5 && Math.abs(id[1]) < 1e-5 && Math.abs(id[3]) < 1e-5 && gk[1] < .3f && gw[1] > .6f && gw[2] < .2f
                     && fltPx("scan", 5, 2, 100, 90) > 100 && fltPx("scan", 5, 1, 100, 90) == 0 && fltPx("film", 0, 0, 100, 90) > fltPx("film", 50, 45, 100, 90) && fltPx("vivid", 0, 0, 100, 90) == 0;
+                  float[] gba = ap.apply(fltMat("gba"), new float[]{1, 1, 1}), psp = ap.apply(fltMat("psp"), new float[]{1, 1, 1}), pk = ap.apply(fltMat("pocket"), new float[]{0, 0, 0});
+                  ok &= Math.abs(gba[0] - .94f) < 1e-3 && Math.abs(gba[2] - .94f) < 1e-3 && Math.abs(psp[1] - 1) < 1e-3 && pk[0] > .1f && pk[0] < .25f // handheld white = lum; Pocket black is olive
+                    && fltPx("aperture", 50, 44, 100, 90) > 100 && fltPx("aperture", 49, 44, 100, 90) == 0 && !fltHasPattern("gba") && fltHasPattern("shadow") && fltHasPattern("film") && FN.length == FL.length
+                    && Arrays.asList(FN).stream().allMatch(f -> f.equals("off") || fltMat(f) != null || fltHasPattern(f));
                   if (!ok) throw new RuntimeException("filters"); System.out.println("filters ok"); }
+                { boolean ok = fanDutyOf(0) == 0 && fanDutyOf(1) == FAN_MIN && fanDutyOf(100) == FAN_MAX && fanPctOf(fanDutyOf(50)) == 50 && fanPctOf(0) == 0 && fanPctOf(FAN_MAX) == 100;
+                  Properties uf0 = user; user = new Properties(); String spf = sPkg; sPkg = "x.test";
+                  try { ok &= fanMan() == -1; user.setProperty("fan", "40"); ok &= fanMan() == 40; user.setProperty("x.test.fan", "auto"); ok &= fanMan() == -1; user.setProperty("x.test.fan", "70"); ok &= fanMan() == 70; sPkg = null; ok &= fanMan() == 40; }
+                  finally { user = uf0; sPkg = spf; }
+                  if (!ok) throw new RuntimeException("fan slider"); System.out.println("fan slider ok"); }
                 { curEma = -1; curDir = ""; String d1 = battLeft("Discharging", 4000000, 5769000, 1000000), c1 = battLeft("Charging", 2769000, 5769000, 1500000), i1 = battLeft("Full", 5769000, 5769000, 200000);
                   if (!" \u00b7 4h 0m left".equals(d1) || !" \u00b7 full in 2h 0m".equals(c1) || !"".equals(i1)) throw new RuntimeException("battery left: " + d1 + "|" + c1 + "|" + i1); System.out.println("battery left ok"); }
                 { double[] lo = hdrPlan(1000, 2.2), hi = hdrPlan(4095, 2.2);

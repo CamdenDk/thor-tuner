@@ -5,7 +5,7 @@
 **Full control of the AYN Thor from one app. No root needed: install one APK. Magisk is optional.**<br>
 CPU and GPU clocks, refresh rate, fan, speakers, both screens, the AYN button, stick lights, sleep, battery, network and storage, all managed for you.
 
-![Version](https://img.shields.io/badge/version-4.4.11-34D399?style=flat-square)
+![Version](https://img.shields.io/badge/version-4.4.12-34D399?style=flat-square)
 ![Root](https://img.shields.io/badge/root-not%20needed-34D399?style=flat-square)
 ![Magisk](https://img.shields.io/badge/Magisk-optional-FF453A?style=flat-square)
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
@@ -113,7 +113,7 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 - **Adaptive 60/120 Hz.** Auto runs menus and low-fps scenes at 60 Hz and switches to 120 Hz only when the game can hold it. A game that draws no more than 60 fps at 120 Hz is remembered and gets just one 120 Hz check per session (at launch, or when it resumes after it stopped drawing, e.g. after changing emulator settings) instead of repeated tries, so the screens don't blink from needless switching while you play.
 - **Per-game settings** from Thor Manager: refresh rate (Auto / 60 / 120), render resolution (applied on next launch) and clock mode (Auto / Max / System, where System hands clocks back to AYN's stock profile).
 - **Core parking and memory clock.** Spare mid and prime cores are parked while the frame rate holds and woken on the first late frame. The DDR floor is raised only when a busy cluster can't go any higher.
-- **Quiet fan.** A custom, slewed fan curve that doesn't pulse.
+- **Quiet fan, or your own speed.** By default (**Automatic**) a custom, slewed fan curve that doesn't pulse and goes to full speed before the heat limit. In Thor Manager's **Sound & fan** page a **0-100% fan slider** sets a fixed speed instead, saved per game (or for outside games), and one tap goes back to Automatic. A fixed speed still switches to full speed just before the heat limit.
 - **Heat guard.** Near the limit (default 85 C) it dims both screens and the stick lights, trims clock ceilings step by step and recovers gradually once cool. Heat never changes the refresh rate.
 - **Game priority.** Other apps move to the little cores at low priority while a game runs, so background bursts don't cause hitches.
 - **Memory tuning.** Lower swappiness and MGLRU in game, plus an emergency background kill if memory pressure spikes.
@@ -128,16 +128,24 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 <td align="center"><img src="docs/screenshots/manager-performance.png" alt="Game settings, Performance page: refresh rate Auto, 60 or 120 Hz; render resolution 1080p to 324p; clocks Auto, Max or System" width="400"><br><sub><b>Performance</b>: refresh rate, render resolution, clocks</sub></td>
 </tr>
 <tr>
-<td align="center"><img src="docs/screenshots/manager-picture.png" alt="Game settings, Picture page: ten screen filter tiles with colour previews and the Adaptive HDR row with Off, Low, Medium and High" width="400"><br><sub><b>Picture</b>: screen filters and Adaptive HDR</sub></td>
-<td align="center"><img src="docs/screenshots/manager-screen-sound.png" alt="Game settings, Screen and sound page: brightness, volume and saturation sliders saved for this game" width="400"><br><sub><b>Screen &amp; sound</b>: brightness, volume, saturation per game</sub></td>
+<td align="center"><img src="docs/screenshots/manager-picture.png" alt="Game settings, Picture page: brightness and saturation sliders and the Adaptive HDR row with Off, Low, Medium and High" width="400"><br><sub><b>Picture</b>: brightness, saturation, Adaptive HDR</sub></td>
+<td align="center"><img src="docs/screenshots/manager-filters.png" alt="Game settings, Filters page: twenty screen filter tiles with colour previews, from CRT, aperture grille and shadow mask to Game Boy, GBA, DS and PSP colour" width="400"><br><sub><b>Filters</b>: 20 screen filters</sub></td>
+</tr>
+<tr>
+<td align="center" colspan="2"><img src="docs/screenshots/manager-sound-fan.png" alt="Game settings, Sound and fan page: volume slider, fan slider and the Automatic fan button" width="400"><br><sub><b>Sound &amp; fan</b>: volume, fan speed or Automatic</sub></td>
 </tr>
 </table>
 <br><br>
 <img src="docs/screenshots/screens-and-keys.png" alt="Screens and keys page: bottom screen, AYN button, keyboard and stick light settings" width="820">
 </div>
 
-- **Thor Manager.** A live dashboard on the bottom screen while you play: game name, battery, power draw, FPS with 1% low and latency, temperature trend, RAM, frame-time graph, per-cluster clocks and load, and a log of what the governor is doing. Its game settings have three pages with large touch targets: **Performance** (refresh rate, render resolution, clocks), **Picture** (screen filter tiles with a live colour preview, and Adaptive HDR) and **Screen & sound**, plus **brightness, volume and saturation sliders** (top screen brightness, media volume, colour saturation of both screens). Moved during a game, they are saved for that game, applied every time it starts, and your normal values come back when it closes. Without a game they just change the system values.
-- **Screen filters, per game.** Pick one in Thor Manager's game settings and it's applied live and every time that game starts: **Vivid** (punchier colour and contrast), **CRT** (scanlines, slot mask, vignette, colour boost), **Scanlines** (sharp lines only), **LCD grid** (handheld pixel grid), **Game Boy** (DMG green palette with dot matrix), **Film** (warm, soft contrast, vignette), **Warm** (less blue for night play), **B&W** and **Sepia**. Colour is done by SurfaceFlinger's colour matrix (both screens) and patterns by static overlays on the top screen and on the bottom screen while Thor Manager is hidden (DS games' bottom screen included), so both run on the display hardware at no CPU or GPU cost, and touches pass straight through. Patterns follow screen pixels (about 270 lines, close to 240p), not the game's own pixels: for exact source-aligned CRT shaders like crt-royale, use the emulator's own shaders. 
+- **Thor Manager.** A live dashboard on the bottom screen while you play: game name, battery, power draw, FPS with 1% low and latency, temperature trend, RAM, frame-time graph, per-cluster clocks and load, and a log of what the governor is doing. Its game settings have four pages with large touch targets: **Performance** (refresh rate, render resolution, clocks), **Picture** (top screen **brightness** and **saturation** sliders, and Adaptive HDR), **Filters** (20 screen filter tiles with a live colour preview) and **Sound & fan** (media **volume** slider and the **fan** slider with Automatic). Moved during a game, they are saved for that game, applied every time it starts, and your normal values come back when it closes. Without a game they just change the system values.
+- **Screen filters, per game.** Pick one of 20 in Thor Manager's **Filters** page and it's applied live and every time that game starts:
+  - **CRT looks:** **CRT** (scanlines, slot mask, vignette), **Aperture** (Trinitron-style vertical grille), **Shadow mask** (staggered phosphor dots), **Soft CRT** (light graded scanlines), **Scanlines** (sharp lines only) and **VHS** (lifted blacks, washed warm colour).
+  - **Handheld looks:** **LCD grid**, **Dot matrix**, **Game Boy** (DMG green), **GB Pocket** (grey-olive), **GB Light** (teal backlight), and **GBA colour**, **DS colour** and **PSP colour**, which reproduce those LCDs' colour response with Pokefan531's colour matrices.
+  - **Colour:** **Vivid**, **Film**, **Warm** (less blue for night play), **B&W** and **Sepia**.
+
+  Colour is done by SurfaceFlinger's colour matrix (both screens) and patterns by static overlays on the top screen and on the bottom screen while Thor Manager is hidden (DS games' bottom screen included), so both run on the display hardware at no CPU or GPU cost, and touches pass straight through. These are display-level versions of the libretro shader looks, not the shaders themselves: they follow screen pixels (about 270 lines, close to 240p) rather than the game's own pixels, and can't blur, bleed or upscale. For exact, source-aligned shaders like crt-royale or the full handheld presets, use the emulator's own shaders.
 - **Adaptive HDR, per game.** Off / Low / Medium / High in Thor Manager's Picture page makes SDR games look like HDR on the Thor's OLED top screen. The panel is driven brighter while a fine 128x72 mask, composited by the display hardware, keeps normal areas at your brightness, takes dark areas lower and leaves highlights (fire, lights, sky, sparks) unmasked, so they get up to 1.8x / 2.6x / 3.5x brighter. It follows the picture up to 30 times a second (8 when there's nothing to boost), with no fade, so it tracks the game closely; large bright areas are boosted less, like ABL on real HDR screens. Headroom is automatic: near max brightness the normal picture is lowered a little to make room. Colour gets up to 10 / 15 / 20% richer, more for dull scenes and less for vivid ones. Off in standby, outside the game and when the Thor is hot. It works from a screen capture, so it runs about 2-3 frames behind the game, and colour is adjusted for the whole screen rather than per area.
 - **Bottom screen auto blank.** Blacks out the bottom screen for games that don't use it, which also stops the launcher's bottom-screen activity (otherwise most of a CPU core). Double tap to bring it back.
 - **Pause launcher behind dual-screen games.** DS/3DS games that draw on the bottom screen keep it, with the launcher paused underneath.
@@ -364,6 +372,11 @@ Thor Tuner bundles these projects. Their files are included with their original 
 - **[AynRamScript](https://github.com/asa07-salihg/AynRamScript)** by asa07-salihg and AYNRAMSCRIPT contributors: the RAM boost for heavy games, bundled unchanged (v8.7) in `ramboost/` under the MIT licence (`ramboost/LICENSE`).
 - **[Inter](https://github.com/rsms/inter)** by The Inter Project Authors and **[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)** by The JetBrains Mono Project Authors: the fonts used by the app, Thor Manager and the standby screen, under the SIL Open Font License 1.1 (`fonts/*-OFL.txt`).
 - **[Magisk](https://github.com/topjohnwu/Magisk)** by topjohnwu: root, plus the standard module installer script in `META-INF/`.
+
+Screen filters:
+
+- **Pokefan531**'s handheld LCD colour shaders (`gba-color`, `nds-color`, `psp-color`, built on **hunterk**'s Color Mangler, public domain) in **[libretro/glsl-shaders](https://github.com/libretro/glsl-shaders)**: the colour matrices and luminance behind the GBA, DS and PSP colour filters.
+- **[libretro/shader-previews](https://github.com/libretro/shader-previews)** and the [RetroArch shader](https://www.retroarch.com/shaders.html) collection by the libretro team and the shader authors: the reference for the CRT looks (crt-aperture, dotmask, zfast-crt, ntsc-vcr) and handheld looks (dot, lcd-grid, gameboy, gameboy-pocket, gameboy-light). Thor Tuner's versions were written from scratch as colour matrices and screen overlays; no shader code is included.
 
 Thor Tuner also replaces several tools, and parts of it were inspired by how they work. Their code is **not** included; the features were written from scratch for the Thor:
 

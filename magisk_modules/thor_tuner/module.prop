@@ -1,6 +1,6 @@
 id=thor_tuner
 name=Thor Tuner
-version=4.4.11
-versionCode=38
+version=4.4.12
+versionCode=39
 author=Claude
 description=All-in-one AYN Thor tuning with the Thor Tuner app: Game Governor (frame-paced CPU/GPU clocks, adaptive 60/120 Hz (menus vs gameplay), game fps votes, quiet fan, 80C heat guard, per-app background battery/data, sleep saver (radios/sensors/saver/idle + lid guard), bottom screen auto blank, Thor Manager dashboard on the AYN button), RAM boost for heavy games (AynRamScript), speaker tweak, low-latency Wi-Fi/TCP/fq_codel, I/O + ART compile, monthly cleanup, and the full Frosty suite.
