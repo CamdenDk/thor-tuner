@@ -2322,7 +2322,7 @@ public class ThorGov {
     }
     static final Set<String> held = java.util.concurrent.ConcurrentHashMap.newKeySet(), sbSkip = new HashSet<>(); // sbSkip: input nodes without keys (sensors)
     static void input() { lastInput = System.currentTimeMillis(); if (standby) { standby = false; sbOffAt = lastInput; ui.post(ThorGov::standbyOff); } }
-    static long sbTickAt, bootAt;
+    static long sbTickAt, bootAt; static String sbFor;
     static void standbyTick(long ms, boolean screen) {
         if (ms - sbTickAt > 5000) lastInput = ms; sbTickAt = ms; // a gap = the SoC was suspended (lid closed before a screen-off tick ran): not idle time
         if (bootAt == 0) { String u = read("/proc/uptime"); double up = 0; try { up = Double.parseDouble(u.trim().split(" ")[0]); } catch (Exception e) { } bootAt = ms - (long) (up * 1000); }
@@ -2331,10 +2331,12 @@ public class ThorGov {
         if (sbScan % 600 == 0) sbSkip.clear(); // a node number reused by a new controller
         if (sbScan++ % 10 == 0) watchInput();
         if (!held.isEmpty()) lastInput = ms; // a stick or button held down for 15 s: still playing
-        if (standby || !on("standby") || ms - lastInput < ci("standby_s", 15) * 1000L) return;
         String a = vis[0] != null && !isHome(vis[0]) ? vis[0] : vis[1] != null && !isHome(vis[1]) ? vis[1] : null, name = a == null ? "Home" : gameTitle(a);
+        if (standby && (!on("standby") || !java.util.Objects.equals(a, sbFor))) { // standby switched off, or another app opened under it (a launch): it goes
+            standby = false; lastInput = sbOffAt = ms; log("standby off: " + (on("standby") ? "an app opened" : "switched off")); ui.post(ThorGov::standbyOff); return; }
+        if (standby || !on("standby") || ms - lastInput < ci("standby_s", 15) * 1000L) return;
         if (grabsInput(a, ms)) { lastInput = ms; return; } // its pad input is invisible to us: no idle to judge
-        standby = true; log("standby: " + name); ui.post(() -> standbyOn(a, name));
+        standby = true; sbFor = a; log("standby: " + name); ui.post(() -> standbyOn(a, name));
     }
     // GameHub (RotMG) reads the pad itself and grabs it (EVIOCGRAB): our reader sees nothing, so standby fired every ~40 s mid-game
     // and the clock tests read the dips as "raise didn't help". Checked only when standby would fire, cached 60 s per app.
