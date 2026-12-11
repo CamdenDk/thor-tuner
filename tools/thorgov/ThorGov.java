@@ -1542,7 +1542,9 @@ public class ThorGov {
     // thermal guard: the limit (80 C default) is a ceiling, not a target. From limit-2: mid/prime/GPU ceilings -1 step every
     // 3 s; at the limit: every 1 s and little too. Fan is full from limit-6 in a game (limit-3 otherwise). Once it cools the ceilings that got it there are
     // held for the game session (control0 lifts one step only on lag below limit-5); they all come back after the session.
-    static long tStepAt; static int tLimit = 80;
+    static long tStepAt, tHistAt; static int tLimit = 80, t10 = -1, t10h = -1; // t10: temp ~10 s ago (rise rate)
+    // sysHot: a "System" clocks game (Odin High) got near the limit: the module takes the clocks back and trims ceilings until the session ends
+    static boolean sysHot;
     static boolean hot() { return temp >= tLimit - 2; } // trimming right now: don't learn/save these caps
     // Clocks "System" (user 2026-12-07, DroidDeck): the game runs on Android's own clock + thermal handling; the module keeps Hz, fps limit, fan
     // gov_user.prop <pkg>.park=0: never park cores for this app (user 2026-12-07: DroidDeck, Switch/Eden)
@@ -1550,17 +1552,21 @@ public class ThorGov {
     static boolean sysClocks() { return sPkg != null && "system".equals(ug(sPkg, "perf")); }
     static void thermalGuard(long ms, int limit) {
         tLimit = limit;
-        if (sysClocks()) { boolean ch = false; for (Dom d : doms) if (d.tceil < d.top) { d.tceil = d.top; ch = true; } if (ch) markDirty(); return; }
+        if (sPkg == null) sysHot = false;
+        else if (sysClocks() && !sysHot && temp >= limit - 4) { sysHot = true; log(sPkg + " hot " + temp + "C under Odin High: module takes the clocks to stay under " + limit + "C"); }
+        if (sysClocks() && !sysHot) { boolean ch = false; for (Dom d : doms) if (d.tceil < d.top) { d.tceil = d.top; ch = true; } if (ch) markDirty(); return; }
+        if (ms - tHistAt >= 10000) { t10 = t10h; t10h = temp; tHistAt = ms; }
+        boolean rising = t10 >= 0 && temp >= limit - 4 && temp - t10 >= 2; // climbing 2 C per 10 s this close: trim before it gets there
         // heat never changes the refresh rate (the game's own setting): only the clock ceilings below come down
         boolean atLimit = temp >= limit;
         if (temp >= limit - 2 && ddrLvl > 0) { ddrLvl = 0; ddrUp = false; markDirty(); } // a memory floor is heat too
-        if (temp >= limit - 2 && ms - tStepAt > (atLimit ? 1000 : 3000)) {
+        if ((temp >= limit - 2 || rising) && ms - tStepAt > (atLimit ? 1000 : 3000)) {
             // below the limit the game's bottleneck is spared while the other clusters can still give (heat comes off what the frame doesn't need)
             Dom bn = bottleneck(); boolean spare = false;
             for (Dom d : doms) if (d != doms.get(0) && d != bn && d.effCap() > d.top / 3) spare = true;
             for (Dom d : doms) if (atLimit || d != doms.get(0) && (d != bn || !spare)) d.tceil = Math.max(d.top / 3, Math.min(d.tceil, d.cap) - 1);
             tStepAt = ms; markDirty(); log("thermal clamp " + temp + "C " + capStr()); osd('h', "Too hot (" + temp + "\u00b0C): capping clocks to stay under " + limit + "\u00b0C");
-        } else if (sPkg == null && temp < limit - 5 && ms - tStepAt > 10000) { // in a game the cooled ceilings are held
+        } else if ((sPkg == null || sysHot) && temp < limit - 6 && ms - tStepAt > 10000) { // Auto game: cooled ceilings held; System game: clocks given back slowly
             boolean ch = false; for (Dom d : doms) if (d.tceil < d.top) { d.tceil++; ch = true; }
             if (ch) { tStepAt = ms; markDirty(); }
         }
@@ -2004,7 +2010,7 @@ public class ThorGov {
         if ((man >= 0) != (fanManLast >= 0)) fanDuty = -1; // manual <-> automatic: start from the new mode's duty now
         fanManLast = man;
         if (!on("gov_fan") && man < 0) { if (fanOwned || fanSmart) releaseFan(); return; }
-        if (sysClocks() && man < 0) { // DroidDeck/Eden: Odin's Smart fan (mode 4); base_fan kept for the retake
+        if (sysClocks() && !sysHot && man < 0) { // DroidDeck/Eden: Odin's Smart fan (mode 4); base_fan kept for the retake
             if (!fanSmart) { putSys("fan_mode", "4"); fanOwned = false; fanSmart = true; fanDuty = fanWritten = -1; log(sPkg + " fan: Odin Smart"); }
             return;
         }
@@ -2237,7 +2243,7 @@ public class ThorGov {
                 }
             }
         }
-        boolean want = on("bottom_blank") && screen && top != null && !isHome(top) && isHome(bot) && !recovered.contains(top) && !usesBottom(top) && !keepBottom.contains(top);
+        boolean want = on("bottom_blank") && screen && top != null && !isHome(top) && gameLike(top) && isHome(bot) && !recovered.contains(top) && !usesBottom(top) && !keepBottom.contains(top);
         boolean pause = screen && under(top, bot); // dual-screen game: black activity UNDER its bottom-screen window pauses Cocoon
         if (pause && blankFor == null && System.currentTimeMillis() - blankFailAt > 60000) { blankFor = top; showBlankAsync(true); log("bottom launcher paused under " + top + "'s bottom screen"); }
         if (!want && !pause) { blankSince = 0; if (blankFor != null && screen) hideBlank("needed"); }
@@ -2609,7 +2615,33 @@ public class ThorGov {
         }
         log("AYN button: " + pkg + " stayed on top, not closed");
     }
-    static boolean isGame(String pkg) { return pkg != null && !isHome(pkg) && !pkg.equals("dev.claude.thortuner") && (pkg.equals(sPkg) || known(pkg)); }
+    static boolean isGame(String pkg) { return pkg != null && !isHome(pkg) && !pkg.equals("dev.claude.thortuner") && (pkg.equals(sPkg) || known(pkg) && gameLike(pkg)); }
+    // Is this app a game at all? Only games get sessions, learning, Thor Manager and the black bottom screen; other apps
+    // (Discord, YouTube, the store) only get the launch boost. Checked once per app: Android's game category (what the Play
+    // Store and Game Mode use), an emulator / game launcher, a Thor Manager setting, or a game engine inside the APK.
+    static final Map<String, Boolean> games = new HashMap<>();
+    static final Pattern ENGINE = Pattern.compile("lib/[^/]+/lib(unity|il2cpp|UE4|Unreal|UnrealGame|godot_android|cocos2d\\w*|cocos\\w*|yoyo|gdx|SDL2|fmod|AkSoundEngine|xash|love|renpython|retroarch)\\.so");
+    static boolean gameLike(String p) {
+        if (p == null || isHome(p) || p.equals("dev.claude.thortuner")) return false;
+        if (p.equals(GN) || p.equals(DD) || p.equals(GH) || EMU.matcher(p).find() || hands.contains(p) || user.getProperty(p + ".hz") != null || user.getProperty(p + ".perf") != null) return true;
+        return games.computeIfAbsent(p, k -> {
+            try {
+                Object pm = ctx.getClass().getMethod("getPackageManager").invoke(ctx);
+                Object ai = pm.getClass().getMethod("getApplicationInfo", String.class, int.class).invoke(pm, k, 0);
+                Class<?> c = ai.getClass();
+                if (c.getField("category").getInt(ai) == 0 || (c.getField("flags").getInt(ai) & (1 << 25)) != 0) return true; // CATEGORY_GAME / FLAG_IS_GAME
+                List<String> apks = new ArrayList<>(); apks.add((String) c.getField("sourceDir").get(ai));
+                String[] sp = (String[]) c.getField("splitSourceDirs").get(ai); if (sp != null) apks.addAll(Arrays.asList(sp));
+                for (String a : apks) try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(a)) {
+                    for (Enumeration<? extends java.util.zip.ZipEntry> e = z.entries(); e.hasMoreElements(); ) if (ENGINE.matcher(e.nextElement().getName()).matches()) return true;
+                } catch (IOException e) { }
+                String nl = (String) c.getField("nativeLibraryDir").get(ai); String[] fs = nl == null ? null : new File(nl).list();
+                if (fs != null) for (String f : fs) if (ENGINE.matcher("lib/x/" + f).matches()) return true;
+                log(appName(k) + " is not a game: no session, launch boost only");
+                return false;
+            } catch (Throwable t) { return true; } // not a package (self-test, special layers): don't block
+        });
+    }
     // The AYN button also toggles Odin's dashboard (com.odin.dualscreen.assistant) on the bottom screen. After closing the
     // game, if it opened, press the button once more (written into the gpio-keys node) to toggle it off.
     static volatile long injectedAt;
@@ -2780,7 +2812,10 @@ public class ThorGov {
     // close racing the restore left it there once) it goes back to the saved brightness, else full
     static int blStuck;
     static void dimGuard() {
-        if (dash != null || num(read(BL), -1) != BL_LOW) { blStuck = 0; return; }
+        long b1 = num(read(BL), -1);
+        // lid opened, top lit but the bottom backlight still 0 for ~3 s (user 2026-12-11: bottom stayed off after opening the lid): light it
+        if (b1 == 0 && num(read(BL0), 0) > 0) { if (++blStuck >= 3) { blStuck = 0; write(BL, bl1Saved()); log("bottom backlight was still off with the screen on: turned back on"); } return; }
+        if (dash != null || b1 != BL_LOW) { blStuck = 0; return; }
         if (++blStuck < 3) return;
         blStuck = 0; write(BL, bl1Saved());
         state.remove("bl1"); save(state, D + "/gov.state"); log("bottom screen was left dim with Thor Manager closed: brightness restored");
@@ -3348,7 +3383,7 @@ public class ThorGov {
         boolean slow = sPkg == null || ticks % 4 == 1; // in a session only frames and control run every 250 ms
         boolean screen = slow ? interactive() : lastScreen; lastScreen = screen;
         boolean govOn = on("gov");
-        boolean sys = govOn && sysClocks() && !standby; // standby: we take the clocks even from Odin High. DroidDeck/Eden: Odin High mode runs the clocks, no caps/parking/floors from us
+        boolean sys = govOn && sysClocks() && !standby && !sysHot; // standby: we take the clocks even from Odin High. DroidDeck/Eden: Odin High mode runs the clocks, no caps/parking/floors from us
         if (govOn && !sys && !clocksOwned) takeClocks();
         if (sys && !odinHigh) releaseClocks("2"); // 2 = Odin "High Performance" (1 is "Performance")
         if (!govOn && (clocksOwned || odinHigh)) releaseClocks();
@@ -3382,8 +3417,8 @@ public class ThorGov {
             if (sPkg == null) {
                 if (govOn) for (Dom d : doms) { int c = standby ? 0 : d.top, k = standby ? d.maxPark : 0; if (d.cap != c || d.park != k) { d.cap = c; d.park = k; markDirty(); } } // standby: lowest clocks
                 Set<String> cand = new HashSet<>();
-                if (!isHome(top) && !hands.contains(top)) cand.add(top);
-                if (!isHome(bot) && !hands.contains(bot)) cand.add(bot);
+                if (!isHome(top) && !hands.contains(top) && gameLike(top)) cand.add(top);
+                if (!isHome(bot) && !hands.contains(bot) && gameLike(bot)) cand.add(bot);
                 String best = null; int bf = -1;
                 if (!cand.isEmpty()) for (String l : layersOf(cand)) { int f = window(presents(l), now, 60)[0]; if (f > bf) { bf = f; best = l; } }
                 if (best != null && (bf >= 20 || held(keyOf(pkgOf(best)), pkgOf(best)))) { if (++lowFpsTicks >= 3) { lowFpsTicks = 0; startSession(pkgOf(best), best); } }
@@ -3453,6 +3488,8 @@ public class ThorGov {
             if (did.contains("wifi")) sh("cmd wifi set-wifi-enabled enabled");
             if (did.contains("bt")) sh("cmd bluetooth_manager enable");
             log("wake: back on " + did);
+            try { Thread.sleep(3000); } catch (InterruptedException e) { }
+            log("wake: panels top " + read(BL0) + " bottom " + read(BL) + (dash != null ? " (Thor Manager)" : "") + (blankFor != null ? " (black for " + blankFor + ")" : "")); // diagnoses a bottom screen that stays off after the lid opens
         }, "wake").start();
     }
     // fan rpm from our own duty (measured 4000 = 2100 rpm, 50000 = 12300). The tach file is never read: its driver enables
