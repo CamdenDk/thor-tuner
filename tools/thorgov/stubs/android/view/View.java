@@ -1,5 +1,6 @@
 package android.view;
 public class View {
+  public ViewGroup.LayoutParams getLayoutParams() { return null; }
   public View(android.content.Context c) {}
   public interface OnTouchListener { boolean onTouch(View v, MotionEvent e); }
   public void setOnTouchListener(OnTouchListener l) {}
