@@ -568,7 +568,7 @@ public class ThorGov {
     // would need a screen capture per frame (latency, most of a core), so source-aware CRT/LCD shaders stay in the emulators.
     static final String[] FN = {"off", "vivid", "crt", "scan", "lcd", "gb", "film", "warm", "bw", "sepia"};
     static final String[] FL = {"Off", "Vivid", "CRT", "Scanlines", "LCD grid", "Game Boy", "Film", "Warm", "B&W", "Sepia"};
-    static volatile String fltOn = "off"; static volatile String[] reqFlt; static View fltView; static WindowManager fltWm;
+    static volatile String fltOn = "off"; static volatile String[] reqFlt; static View fltView, fltBot; static WindowManager fltWm, fltBotWm; static boolean fltBotVis;
     static final float LR = .2126f, LG = .7152f, LB = .0722f; // Rec.709 luma
     // 3x4 affine colour matrices, row-major {r: r g b off, g: ..., b: ...}; m(a, b) = a after b
     static float[] m(float[] a, float[] b) {
@@ -626,19 +626,29 @@ public class ThorGov {
         if (mx != null || !"off".equals(fltOn)) { fltColour(mx); if (mx != null) state.setProperty("flt", f); else state.remove("flt"); save(state, D + "/gov.state"); }
         fltOn = f; final String ff = f; if (ui != null) ui.post(() -> fltOverlay(ff));
     }
-    static void fltOverlay(String f) { // UI thread: replace the top-screen pattern window
+    // bottom screen: the pattern only while nothing of ours is there (Thor Manager, Thor Keys, standby), i.e. over the game's own bottom
+    // screen (DS games) or the black blank; never over Thor Manager. Checked every tick.
+    static boolean fltBotWanted() { return fltBot != null && sbWins.isEmpty() && dash == null && !kbUp; }
+    static void fltBotSync() { boolean w = fltBotWanted(); if (w != fltBotVis && fltBot != null) { fltBotVis = w; ui.post(() -> { if (fltBot != null) fltBot.setVisibility(fltBotWanted() ? 0 : 4); }); } }
+    static void fltOverlay(String f) { // UI thread: replace the pattern windows (top screen, bottom screen)
         if (fltView != null) { try { fltWm.removeView(fltView); } catch (Throwable t) { } fltView = null; }
+        if (fltBot != null) { try { fltBotWm.removeView(fltBot); } catch (Throwable t) { } fltBot = null; fltBotVis = false; }
         if (!fltHasPattern(f)) return;
+        View v = fltWindow(f, 0); if (v != null) { fltView = v; fltWm = fltLastWm; v.setVisibility(sbWins.isEmpty() ? 0 : 4); }
+        int bd = bottomDisplay(); if (bd > 0) { v = fltWindow(f, bd); if (v != null) { fltBot = v; fltBotWm = fltLastWm; fltBotVis = fltBotWanted(); v.setVisibility(fltBotVis ? 0 : 4); } }
+    }
+    static WindowManager fltLastWm;
+    static View fltWindow(String f, int disp) {
         try {
-            Object[] dw = displayWin(0); WindowManager wm = (WindowManager) dw[1]; int w = (Integer) dw[2], h = (Integer) dw[3];
+            Object[] dw = displayWin(disp); WindowManager wm = (WindowManager) dw[1]; int w = (Integer) dw[2], h = (Integer) dw[3];
             int[] px = new int[w * h]; for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) px[y * w + x] = fltPx(f, x, y, w, h) << 24;
             final android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888); bm.setPixels(px, 0, w, 0, 0, w, h);
             View v = new View((android.content.Context) dw[0]) { protected void onDraw(android.graphics.Canvas c) { c.drawBitmap(bm, 0, 0, null); } };
             // secure system overlay (above apps and bars) + trusted: touches go through to the game; not touchable, not focusable
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, 2015, 8 | 16 | 256 | 512, -3);
-            lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerFilter");
-            v.setVisibility(sbWins.isEmpty() ? 0 : 4); wm.addView(v, lp); fltView = v; fltWm = wm;
-        } catch (Throwable t) { log("filter overlay: " + t); }
+            lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerFilter" + disp);
+            v.setVisibility(4); wm.addView(v, lp); fltLastWm = wm; return v;
+        } catch (Throwable t) { log("filter overlay on display " + disp + ": " + t); return null; }
     }
     static void userHz(int hz) {
         if (sPkg == null) return;
@@ -2160,7 +2170,7 @@ public class ThorGov {
                 if (waking) return true;
                 try { // sliders: follow the finger from touch-down to release
                     if (a == 0 && b >= 130 && b <= 132) drag = b;
-                    if (drag >= 0 && (a == 0 || a == 2 || a == 1)) { slide(drag, e.getX()); if (a == 1) drag = -1; kick(); return true; }
+                    if (drag >= 0 && (a == 0 || a == 2 || a == 1)) { slide(drag, e.getX(), a == 0); if (a == 1) drag = -1; kick(); return true; }
                     if (a == 3) drag = -1;
                 } catch (Throwable t) { drag = -1; log("slider touch: " + t); }
                 if (a == 0) { pressed = b; kick(); }
@@ -2170,32 +2180,21 @@ public class ThorGov {
             });
         }
         void kick() { ui.removeCallbacks(this); ui.post(this); }
-        void slide(int id, float ex) {
-            if (slW <= 0) return; float f = Math.max(0, Math.min(1, (ex - slL) / slW)); dragAt = System.currentTimeMillis();
+        float dragX0, dragF0;
+        void slide(int id, float ex, boolean down) { // relative: a finger anywhere on the card moves the value by how far it slides; a tap alone changes nothing
+            if (slW <= 0) return; dragAt = System.currentTimeMillis();
+            if (down) { int v = id == 130 ? briShown : id == 131 ? volShown : satShown, mx = id == 130 ? 255 : id == 131 ? volMaxV : 200; dragX0 = ex; dragF0 = v < 0 || mx <= 0 ? 0 : Math.min(1, v / (float) mx); return; }
+            float f = Math.max(0, Math.min(1, dragF0 + (ex - dragX0) / slW));
             if (id == 130) { int v = Math.max(1, Math.round(f * 255)); if (v != briShown) { briShown = v; reqBri = v; } } // 1: never fully black
             else if (id == 131) { int v = Math.round(f * volMaxV); if (v != volShown) { volShown = v; reqVol = v; } }
             else { int v = Math.round(f * 40) * 5; if (v != satShown) { satShown = v; reqSat = v; } } // 0-200 % in 5 % steps
         }
-        void sliders(android.graphics.Canvas c, float x, float w, float top) { // three full-width rows: label + value, track, knob
-            slL = x; slW = w;
-            String[] lab = {"Brightness", "Volume", "Saturation"}; String[] note = {"Top screen", "Media", "Both screens"}; String per = sPkg != null ? ", saved for this game" : "";
-            for (int i = 0; i < 3; i++) {
-                float cy = top + i * 70 * s, y = cy + 48 * s;
-                int v = i == 0 ? briShown : i == 1 ? volShown : satShown, mx = i == 0 ? 255 : i == 1 ? volMaxV : 200; float f = v < 0 || mx <= 0 ? 0 : Math.min(1, v / (float) mx);
-                tx(c, lab[i], x, cy + 22 * s, 23, WHITE, R6);
-                float vw = txR(c, v < 0 ? "-" : (i == 2 ? v : Math.round(f * 100)) + "%", x + w, cy + 22 * s, 21, WHITE, MONOB);
-                txR(c, note[i] + per, x + w - vw - 14 * s, cy + 22 * s, 16, OK, R4);
-                rr(c, x, y - 5 * s, x + w, y + 5 * s, 5, 0xFF1A1A1A, 0);
-                if (f > 0) rr(c, x, y - 5 * s, x + Math.max(10 * s, f * w), y + 5 * s, 5, drag == 130 + i ? 0xFFBDBDBD : WHITE, 0);
-                p.setColor(WHITE); c.drawCircle(x + f * w, y, (drag == 130 + i ? 20 : 16) * s, p);
-                reg(x - 20 * s, cy + 28 * s, x + w + 20 * s, cy + 70 * s, 130 + i);
-            }
-        }
-        // 0 Close, 1 Hide, 2 tab, 3 Restart, 100-102 Auto/60/120 Hz, 110-113 resolution, 120-122 clocks, 130-132 brightness/volume/saturation sliders (drag), 140-149 screen filters
+        // 0 Close, 1 Hide, 2 tab, 3 Restart, 100-102 Auto/60/120 Hz, 110-113 resolution, 120-122 clocks, 130-132 brightness/volume/saturation cards (drag), 140-149 screen filters, 150-152 game settings pages
         int hit(float x, float y) { for (int i = 0; i < hn; i++) { float[] h = hits[i]; if (x >= h[0] && x <= h[2] && y >= h[1] && y <= h[3]) return (int) h[4]; } return -1; }
         void press(int b) {
             if (b < 2) { dashButton(b == 0); return; }
             if (b == 2) { tab ^= 1; return; }
+            if (b >= 150 && b <= 152) { sub = b - 150; return; }
             String pkg = sPkg != null ? sPkg : vis[0]; if (pkg == null || isHome(pkg)) return;
             if (b == 3) reqRestart = pkg;
             else if (b >= 140 && b < 140 + FN.length) reqFlt = new String[]{pkg, FN[b - 140]};
@@ -2267,31 +2266,91 @@ public class ThorGov {
             rr(c, l, t, r, b, 14, on ? (down ? 0xFFBDBDBD : WHITE) : down ? 0xFF1A1A1A : CARD, on ? 0 : LINE);
             float w = tw(txt, 24, R7); tx(c, txt, (l + r) / 2 - w / 2, y, 24, on ? 0xFF000000 : WHITE, R7);
         }
-        // GAME SETTINGS: per game, saved; each row says whether it works with the game on screen
+        // GAME SETTINGS (redesign 2026-12-11): three pages behind a segmented control, every target at least ~100 px (6 mm on the 420 ppi
+        // bottom screen; the old 44-58 px rows were hard to hit). Performance + Filter need a game; Screen & sound works without one.
+        int sub = -1; // 0 performance, 1 filter, 2 screen & sound; -1 = pick on first draw
+        static final String[] SUBS = {"Performance", "Filter", "Screen & sound"};
+        static final String[][] SUBL = {{"60 or 120 by game", "60 fps cap", "120 fps cap"}, {"Native", "Faster", "Much faster", "Fastest"}, {"Lowest smooth", "Full power", "Odin decides"}};
+        static final String[] FD = {"No filter", "Stronger colour and a touch more contrast", "Scanlines, slot mask and vignette, colour boosted to make up for the lines",
+            "Sharp scanlines only", "Handheld pixel grid, slightly softer colour", "Original Game Boy green with a dot-matrix grid", "Warm, soft contrast, darker edges",
+            "Less blue for night play", "Black and white", "Old-photo brown"};
         void gameTab(android.graphics.Canvas c, float L, float R, String pkg, boolean game) {
-            card(c, L, 126 * s, R, 922 * s, "GAME SETTINGS");
-            float x = L + 18 * s, w = R - L - 36 * s;
-            sliders(c, x, w, 712 * s); // brightness, volume, saturation work with or without a game
-            if (!game) { tx(c, "Open a game to change its settings", x, 204 * s, 28, MUTE, R6); return; }
-            String api = learn.getProperty(pkg + ".api");
-            tx(c, fit(appName(pkg), 30, R6, w * 0.55f), x, 196 * s, 30, WHITE, R6);
-            tx(c, (api != null ? "Renders with " + api : sPkg != null ? "Checking OpenGL or Vulkan\u2026" : "Graphics API not known yet") + ". Saved for this game.", x, 230 * s, 18, DIM, R4);
-            String now = cfgStr(pkg), was = launchedCfg.get(pkg); boolean pend = pkg.equals(sPkg) && was != null && !was.equals(now);
-            if (pend) { txR(c, "Resolution changed:", R - 18 * s, 196 * s, 19, WARM, R6); txR(c, "tap Restart to apply", R - 18 * s, 224 * s, 19, WARM, R6); }
-            for (int r = 0; r < SK.length; r++) { // one full-width row per setting
-                float cy = (240 + r * 112) * s;
-                tx(c, ST[r], x, cy + 24 * s, 23, WHITE, R6); txR(c, SN[r], R - 18 * s, cy + 24 * s, 16, OK, R4);
-                String v = ug(pkg, SK[r]); int n = SV[r].length; float sw = w / n;
-                for (int o = 0; o < n; o++) seg2(c, x + o * sw, cy + 38 * s, x + (o + 1) * sw - 6 * s, cy + 96 * s, SL[r][o], SV[r][o].equals(v), 100 + r * 10 + o);
+            if (sub < 0) sub = game ? 0 : 2;
+            float w = R - L, sw = (w - 2 * 12 * s) / 3;
+            for (int i = 0; i < 3; i++) { // segmented control
+                float l = L + i * (sw + 12 * s), t = 82 * s, b = 180 * s; boolean on = sub == i, down = pressed == 150 + i;
+                rr(c, l, t, l + sw, b, 22, on ? (down ? 0xFFBDBDBD : WHITE) : down ? 0xFF1A1A1A : 0xFF0B0B0B, on ? 0 : LINE);
+                float tw0 = tw(SUBS[i], 26, R7); tx(c, SUBS[i], l + sw / 2 - tw0 / 2, (t + b) / 2 + 9 * s, 26, on ? 0xFF000000 : WHITE, R7); reg(l, t, l + sw, b, 150 + i);
             }
-            { float cy = 572 * s; String v = user.getProperty(pkg + ".flt", "off"), cur = FL[Math.max(0, Arrays.asList(FN).indexOf(v))]; float sw = w / 5; // screen filter: 2 rows of 5
-              tx(c, "Screen filter", x, cy + 22 * s, 23, WHITE, R6); txR(c, "This game, live" + (pkg.equals(sPkg) ? "" : " when it runs"), R - 18 * s, cy + 22 * s, 16, OK, R4);
-              for (int o = 0; o < FN.length; o++) { float t = cy + (34 + o / 5 * 50) * s; seg2(c, x + o % 5 * sw, t, x + (o % 5 + 1) * sw - 6 * s, t + 44 * s, FL[o], FN[o].equals(v), 140 + o); } }
+            if (sub < 2 && !game) { String m = sub == 0 ? "Open a game to set its performance" : "Open a game to pick its filter"; tx(c, m, (L + R) / 2 - tw(m, 28, R6) / 2, 500 * s, 28, MUTE, R6); return; }
+            if (sub == 0) perfPage(c, L, R, pkg); else if (sub == 1) filterPage(c, L, R, pkg); else soundPage(c, L, R);
         }
-        void seg2(android.graphics.Canvas c, float l, float t, float r, float b, String txt, boolean on, int id) { // smaller segment for the grid
-            reg(l, t, r, b, id); boolean down = pressed == id;
-            rr(c, l, t, r, b, 12, on ? (down ? 0xFFBDBDBD : WHITE) : down ? 0xFF1A1A1A : 0xFF050505, on ? 0 : LINE);
-            String f = fit(txt, 20, R7, r - l - 12 * s); float w = tw(f, 20, R7); tx(c, f, (l + r) / 2 - w / 2, (t + b) / 2 + 7 * s, 20, on ? 0xFF000000 : WHITE, R7);
+        void rowHead(android.graphics.Canvas c, float L, float R, float y, String title, String hint, int hc) { tx(c, title, L + 4 * s, y, 26, WHITE, R7); txR(c, hint, R - 4 * s, y, 19, hc, R4); }
+        void perfPage(android.graphics.Canvas c, float L, float R, String pkg) {
+            String now = cfgStr(pkg), was = launchedCfg.get(pkg); boolean pend = pkg.equals(sPkg) && was != null && !was.equals(now);
+            String[] hints = {"Live", pend ? "Changed: tap Restart below to apply" : "Applies when the game starts", "Live"};
+            String[] titles = {"Refresh rate", "Render resolution", "Clocks"};
+            for (int r = 0; r < SK.length; r++) {
+                float y = (204 + r * 220) * s; rowHead(c, L, R, y + 30 * s, titles[r], hints[r], r == 1 && pend ? ORANGE : OK);
+                String v = ug(pkg, SK[r]); int n = SV[r].length; float bw = (R - L - (n - 1) * 12 * s) / n;
+                for (int o = 0; o < n; o++) {
+                    float l = L + o * (bw + 12 * s), t = y + 50 * s, b = y + 176 * s; int id = 100 + r * 10 + o; boolean on = SV[r][o].equals(v), down = pressed == id;
+                    rr(c, l, t, l + bw, b, 20, on ? (down ? 0xFFBDBDBD : WHITE) : down ? 0xFF1A1A1A : 0xFF0B0B0B, on ? 0 : LINE);
+                    String main = r == 0 ? new String[]{"Auto", "60 Hz", "120 Hz"}[o] : SL[r][o];
+                    int fg = on ? 0xFF000000 : WHITE, sg = on ? 0xFF3A3A3A : DIM;
+                    tx(c, main, l + bw / 2 - tw(main, 30, R7) / 2, t + 58 * s, 30, fg, R7);
+                    String sl = fit(SUBL[r][o], 18, R4, bw - 20 * s); tx(c, sl, l + bw / 2 - tw(sl, 18, R4) / 2, t + 94 * s, 18, sg, R4);
+                    reg(l, t, l + bw, b, id);
+                }
+            }
+        }
+        void filterPage(android.graphics.Canvas c, float L, float R, String pkg) {
+            String v = user.getProperty(pkg + ".flt", "off"); int sel = Math.max(0, Arrays.asList(FN).indexOf(v));
+            rowHead(c, L, R, 234 * s, "Screen filter", pkg.equals(sPkg) ? "Saved for this game, applied live" : "Saved for this game", OK);
+            float tw0 = (R - L - 4 * 12 * s) / 5, th = 196 * s;
+            for (int o = 0; o < FN.length; o++) {
+                float l = L + o % 5 * (tw0 + 12 * s), t = (258 + o / 5 * 210) * s, r = l + tw0, b = t + th; boolean on = o == sel, down = pressed == 140 + o;
+                rr(c, l, t, r, b, 20, down ? 0xFF1A1A1A : 0xFF0B0B0B, on ? 0 : LINE);
+                preview(c, FN[o], l + 12 * s, t + 12 * s, r - 12 * s, t + 124 * s);
+                String nm = fit(FL[o], 24, R7, tw0 - 16 * s); tx(c, nm, (l + r) / 2 - tw(nm, 24, R7) / 2, b - 26 * s, 24, WHITE, R7);
+                if (on) { st.setColor(WHITE); st.setStrokeWidth(4 * s); c.drawRoundRect(l, t, r, b, 20 * s, 20 * s, st); }
+                reg(l, t, r, b, 140 + o);
+            }
+            String d = FD[sel]; tx(c, fit(d, 22, R6, R - L - 8 * s), L + 4 * s, 720 * s, 22, WHITE, R6);
+            tx(c, "Colour applies to both screens. Patterns cover the top screen, and the bottom while Thor Manager is hidden.", L + 4 * s, 756 * s, 18, DIM, R4);
+        }
+        // a strip of colours run through the filter's matrix, with its pattern drawn at 2x so it reads at tile size
+        static final int[] PV = {0xFFFF3B30, 0xFFFF9500, 0xFFFFCC00, 0xFF34C759, 0xFF32ADE6, 0xFF007AFF, 0xFFAF52DE, 0xFF000000, 0xFF555555, 0xFFAAAAAA, 0xFFFFFFFF};
+        void preview(android.graphics.Canvas c, String f, float l, float t, float r, float b) {
+            float[] mx = fltMat(f); float bw = (r - l) / PV.length;
+            c.save(); path.reset(); path.addRoundRect(l, t, r, b, 12 * s, 12 * s, android.graphics.Path.Direction.CW); c.clipPath(path);
+            for (int i = 0; i < PV.length; i++) { int col = PV[i];
+                if (mx != null) { float[] in = {(col >> 16 & 255) / 255f, (col >> 8 & 255) / 255f, (col & 255) / 255f}; int o = 0xFF000000;
+                    for (int k = 0; k < 3; k++) { float x = mx[k * 4] * in[0] + mx[k * 4 + 1] * in[1] + mx[k * 4 + 2] * in[2] + mx[k * 4 + 3]; o |= Math.round(Math.max(0, Math.min(1, x)) * 255) << (16 - 8 * k); } col = o; }
+                p.setColor(col); c.drawRect(l + i * bw, t, l + (i + 1) * bw + 1, b, p); }
+            int sc = 2; // pattern rows / columns, same alphas as the real overlay
+            for (int y = 0; t + y * sc < b; y++) { int a = fltPx(f, 1, y, 9999, 9999); if (a > 0) { p.setColor(a << 24); c.drawRect(l, t + y * sc * s * 1.5f, r, t + (y + 1) * sc * s * 1.5f, p); } }
+            for (int x = 0; l + x * sc < r; x++) { int a = fltPx(f, x, 0, 9999, 9999); if (a > 0 && fltPx(f, x, 1, 9999, 9999) > 0) { p.setColor(a << 24); c.drawRect(l + x * sc * s * 1.5f, t, l + (x + 1) * sc * s * 1.5f, b, p); } }
+            if ("film".equals(f) || "crt".equals(f)) { p.setShader(new android.graphics.RadialGradient((l + r) / 2, (t + b) / 2, (r - l) * .75f, new int[]{0, 0, 0xA0000000}, new float[]{0, .55f, 1}, android.graphics.Shader.TileMode.CLAMP)); c.drawRect(l, t, r, b, p); p.setShader(null); }
+            c.restore();
+        }
+        void soundPage(android.graphics.Canvas c, float L, float R) {
+            String per = sPkg != null ? "Saved for this game" : "No game open: changes the system setting";
+            tx(c, per, L + 4 * s, 226 * s, 19, sPkg != null ? OK : DIM, R4);
+            float x = L + 30 * s, w = R - L - 60 * s; slL = x; slW = w;
+            String[] lab = {"Brightness", "Volume", "Saturation"}, note = {"Top screen", "Media", "Both screens"};
+            for (int i = 0; i < 3; i++) {
+                float y = (246 + i * 200) * s, ty0 = y + 128 * s;
+                int v = i == 0 ? briShown : i == 1 ? volShown : satShown, mx = i == 0 ? 255 : i == 1 ? volMaxV : 200; float f = v < 0 || mx <= 0 ? 0 : Math.min(1, v / (float) mx);
+                boolean act = drag == 130 + i;
+                rr(c, L, y, R, y + 184 * s, 20, act ? 0xFF111111 : 0xFF0B0B0B, act ? 0xFF6A6A6A : LINE);
+                tx(c, lab[i], L + 30 * s, y + 52 * s, 28, WHITE, R7); tx(c, note[i], L + 30 * s + tw(lab[i] + "  ", 28, R7), y + 52 * s, 19, DIM, R4);
+                txR(c, v < 0 ? "-" : (i == 2 ? v : Math.round(f * 100)) + "%", R - 30 * s, y + 54 * s, 32, WHITE, MONOB);
+                rr(c, x, ty0 - 9 * s, x + w, ty0 + 9 * s, 9, 0xFF262626, 0);
+                if (f > 0) rr(c, x, ty0 - 9 * s, x + Math.max(18 * s, f * w), ty0 + 9 * s, 9, WHITE, 0);
+                p.setColor(WHITE); c.drawCircle(x + f * w, ty0, (act ? 34 : 28) * s, p); p.setColor(0xFF000000); c.drawCircle(x + f * w, ty0, (act ? 10 : 8) * s, p);
+                reg(L, y, R, y + 184 * s, 130 + i); // the whole card drags
+            }
         }
         // green up to limit-20 (60), fading to orange at limit-10 (70), to red at limit-2 (78: clocks trimmed, 80 = ceiling)
         int heat(long t) { int lim = ci("temp_limit", 80); return grad(t, lim - 20, lim - 10, lim - 2); }
@@ -2436,7 +2495,7 @@ public class ThorGov {
             x = chip(c, x - 10 * s, 50 * s, "", watt, WHITE, 22);
             x = chip(c, x - 10 * s, 50 * s, "Battery", batt, WHITE, 22);
             tx(c, fit(game ? gameTitle(pkg) : "No game open", 36, R7, x - L - 24 * s), L, 54 * s, 36, WHITE, R7);
-            if (tab == 1) { c.save(); ty = -58 * s; c.translate(0, ty); gameTab(c, L, R, pkg, game); c.restore(); ty = 0; }
+            if (tab == 1) gameTab(c, L, R, pkg, game);
             else monitor(c, L, R, ms);
             // buttons: Close <game> (red outline) and Hide (white, like the app's buttons); pressed = dimmed
             // per-game choices: refresh rate (live) and resolution (next launch); white = this game's setting
@@ -2469,7 +2528,8 @@ public class ThorGov {
         int[] rq = {reqBri, reqVol, reqSat}; reqBri = reqVol = reqSat = -1;
         for (int i = 0; i < 3; i++) if (rq[i] >= 0) try { slApply(i, rq[i]); slKeep(i, rq[i]); } catch (Throwable t) { log(SLK[i] + " slider: " + t); }
         String[] rf = reqFlt; if (rf != null) { reqFlt = null; user.setProperty(rf[0] + ".flt", rf[1]); save(user, D + "/gov_user.prop"); log(rf[0] + " filter " + rf[1]); osd(appName(rf[0]) + ": " + FL[Arrays.asList(FN).indexOf(rf[1])] + " filter (saved for this game)"); if (rf[0].equals(sPkg)) fltSet(rf[1]); }
-        if (ticks % 20 == 11 && fltMat(fltOn) != null) fltColour(fltMat(fltOn)); // Android's colour settings (night light) rewrite the same matrix
+        if (ticks % 20 == 11 && fltMat(fltOn) != null) fltColour(fltMat(fltOn));
+        fltBotSync(); // Android's colour settings (night light) rewrite the same matrix
         if (ticks % 20 == 7 && ci("bottom_keys", 1) == 1) keysGuard(); // ~5 s in a game, ~20 s idle
         if (sPkg != null && !sPkg.equals(apiFor) && ms - sStart > 15000 && ticks % 4 == 2) {
             String a = detectApi(sPkg); apiFor = sPkg;
