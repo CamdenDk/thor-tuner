@@ -1196,7 +1196,7 @@ public class ThorGov {
         if (deficit || burst) {
             defTicks = 0; good = 0;
             if (rbAt > 0 && ms - rbAt < 10000 && rbPrime != null) { // the rebalance just taken caused it: back, not again for 10 min
-                rbPrime.cap = rbPrimeCap; rbMid.cap = rbMidCap; rbMid.park = rbMidPark; rbAt = 0; rbKeep = 0; rbBlock = ms + 600000; markDirty(); settle = 4;
+                rbPrime.cap = rbPrimeCap; rbMid.cap = rbMidCap; rbMid.park = rbMidPark; rbAt = 0; rbKeep = 0; rbBlock = ms + (++rbFails >= 2 ? 600000 : 180000); // one lag can be the scene: 3 min, twice 10 min markDirty(); settle = 4;
                 log(sKey + " rebalance lagged: back to " + capStr()); return; }
             if (lastLowered != null && ms - lastLoweredAt < 8000) { // the step down just taken caused it: undo
                 Dom d = lastLowered; if (lastParked) d.park = Math.max(0, d.park - 1); else d.cap = Math.min(d.top, lastLowFrom);
@@ -1225,7 +1225,7 @@ public class ThorGov {
                 log(sKey + " raising " + n + " didn't help (" + fpsAtRaise + " -> " + fps + " fps): back to " + capStr());
                 appLimited(); return;
             }
-            if (ddrUp && ms - ddrAt >= 3000 && fps <= fpsAtDdr + 2) { // a higher memory floor didn't lift fps: back, not again for 60 s
+            if (ddrUp && ms - ddrAt >= 3000 && fps < target - 1 && fps < fpsAtDdr + 5) { // didn't reach the target or lift fps clearly: back, blocked 10 min. Was +3 = RotMG's own fps noise, so it stepped up to 2736 MHz over 2 min without helping (80 C)
                 ddrUp = false; ddrLvl = 0; ddrBlock = ms + 600000; markDirty(); log(sKey + " memory floor didn't help: back to scaling, not again for 10 min"); appLimited(); return;
             }
             if (ms < raiseHold) { appLimited(); return; } // clocks didn't help just now: wait 20 s before trying again
@@ -1392,7 +1392,7 @@ public class ThorGov {
         mid.cap = mid.top; mid.util = 0.7; pr.cap = 0; pr.park = 1; pr.util = 0; soloUntil = holdUntil = raiseHold = lastRaisedAt = 0; raised.clear(); lastLowered = null; settle = good = defTicks = 0;
         simTicks(3, 80); if (pr.park != 0 || pr.cap != pr.top - 2) throw new AssertionError("prime woken: park " + pr.park + " cap " + pr.cap);
         // prime busy at its top, mid parked, fps held: rebalance moves work to mid (prime -3, mid ~1.8 GHz)
-        pr.cap = pr.top; pr.park = 0; pr.util = 0.9; pr.tceil = pr.top; mid.park = 1; mid.cap = 0; mid.util = 0.1; mid.tceil = mid.top; rbBlock = rbTry = 0; holdUntil = 0; good = 12;
+        pr.cap = pr.top; pr.park = 0; pr.util = 0.9; pr.tceil = pr.top; mid.park = 1; mid.cap = 0; mid.util = 0.1; mid.tceil = mid.top; rbBlock = rbTry = 0; rbFails = 0; holdUntil = 0; good = 12; lastLowered = null; lastLoweredAt = 0;
         if (!rebalance(10000000L) || pr.cap != pr.top - 3 || mid.park != 0 || mid.f[mid.cap] < 1785600) throw new AssertionError("rebalance: prime " + pr.cap + " mid " + mid.cap + "/" + mid.park);
         if (holdUntil <= 10000000L || rbKeep <= 10000000L) throw new AssertionError("rebalance: no trial hold");
         rbAt = 0; rbPrime = null; rbMid = null; rbTry = 0; rbKeep = 0; holdUntil = 0;
@@ -1485,11 +1485,12 @@ public class ThorGov {
     // A busy prime in its top steps with the mid cluster parked/slow: the prime does all the work, so mid looks idle and gets parked,
     // so the prime must stay at the top = the costliest MHz on the chip. RotMG, same 60 fps: prime 3187 + mid parked ~8.2 W;
     // prime 2092-2227 + mid 1536-1785 ~7.0 W. With fps held: prime -3 steps, mid up to ~1.8 GHz; lag within 10 s undoes it (10 min block)
-    static long rbAt, rbBlock, rbTry, rbKeep; static Dom rbPrime, rbMid; static int rbPrimeCap, rbMidCap, rbMidPark;
+    static long rbAt, rbBlock, rbTry, rbKeep; static int rbFails; static Dom rbPrime, rbMid; static int rbPrimeCap, rbMidCap, rbMidPark;
     static boolean rebalance(long ms) {
         if (rbAt > 0 && rbPrime != null && ms - rbAt > 10000) { // held 10 s: demanding areas start from this split too (heavy clocks had the prime at its top)
-            rbPrime.heavyLvl = Math.min(rbPrime.heavyLvl, rbPrime.lvl()); rbMid.heavyLvl = Math.max(rbMid.heavyLvl, rbMid.lvl()); rbAt = 0; saveCaps(); log(sKey + " rebalance held: heavy clocks now " + rbPrime.name + " " + rbPrime.f[Math.max(0, rbPrime.heavyLvl)] / 1000 + ", " + rbMid.name + " " + rbMid.f[Math.max(0, rbMid.heavyLvl)] / 1000); }
+            rbPrime.heavyLvl = Math.min(rbPrime.heavyLvl, rbPrime.lvl()); rbMid.heavyLvl = Math.max(rbMid.heavyLvl, rbMid.lvl()); rbAt = 0; rbFails = 0; saveCaps(); log(sKey + " rebalance held: heavy clocks now " + rbPrime.name + " " + rbPrime.f[Math.max(0, rbPrime.heavyLvl)] / 1000 + ", " + rbMid.name + " " + rbMid.f[Math.max(0, rbMid.heavyLvl)] / 1000); }
         if (doms.size() < 3 || ms < rbBlock || ms - rbTry < 180000 || ms < holdUntil || good < 12) return false;
+        if (lastLowered != null || ms - lastLoweredAt < 10000) return false; // a step down still on trial: its lag would be blamed on the rebalance (RotMG: mid 2457 -> 1056 then rebalance 4 s later, 'rebalance lagged')
         Dom pr = null, mid = null; for (Dom d : doms) if (!d.gpu && (pr == null || d.cpus[0] > pr.cpus[0])) pr = d;
         for (Dom d : doms) if (!d.gpu && d != pr && (mid == null || d.cpus[0] > mid.cpus[0])) mid = d;
         if (pr == null || mid == null || pr.util < 0.85 || pr.park > 0 || pr.effCap() < pr.top - 1) return false;
