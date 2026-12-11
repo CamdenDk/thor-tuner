@@ -2478,11 +2478,14 @@ public class ThorGov {
     // Thor Manager on the AYN button (ayn_dash): Odin's dashboard (com.odin.dualscreen.assistant TccServices, fed by the
     // framework's action.tcc.button.key.event; the intent firewall doesn't filter it) is switched off so the press opens Thor
     // Manager straight away instead of flashing Odin's dashboard first. ayn_dash off / uninstall.sh: enabled again.
-    static final String TCC = "com.odin.dualscreen.assistant/.services.TccServices"; static long odinAt;
+    static final String TCC = "com.odin.dualscreen.assistant/.services.TccServices"; static long odinAt; static boolean odinChecked;
     static void odinDashSync() {
-        boolean off = on("ayn_dash"), isOff = "off".equals(state.getProperty("odin_tcc"));
-        if (off == isOff) return;
-        if (off) { sh("pm disable " + TCC + "; am force-stop com.odin.dualscreen.assistant"); state.setProperty("odin_tcc", "off"); log("AYN button: Odin's dashboard off (Thor Manager opens directly)"); }
+        boolean off = on("ayn_dash"), isOff = "off".equals(state.getProperty("odin_tcc")), first = !odinChecked; odinChecked = true;
+        if (off == isOff && !(off && first)) return;
+        // a disabled service keeps running in the persistent app (force-stop doesn't kill it): stop it, then kill the process
+        // (Android restarts the app at once, without the service). Once per ThorGov start too, in case it survived.
+        if (off) { if (isOff && !sh("dumpsys activity services com.odin.dualscreen.assistant").contains("TccServices")) return;
+            sh("pm disable " + TCC + "; am stopservice -n " + TCC + "; sleep 0.5; kill $(pidof com.odin.dualscreen.assistant)"); state.setProperty("odin_tcc", "off"); log("AYN button: Odin's dashboard off (Thor Manager opens directly)"); }
         else { sh("pm enable " + TCC + "; am startservice -n " + TCC); state.remove("odin_tcc"); log("AYN button: Odin's dashboard back"); }
         save(state, D + "/gov.state");
     }

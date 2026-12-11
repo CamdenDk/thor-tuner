@@ -11,7 +11,7 @@ rs=$(sed -nE 's/\.(res|fps)=[0-9]*$//p' $D/gov_user.prop 2>/dev/null | sort -u) 
 ( until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done; sleep 5
   [ -n "$bp" ] && { settings put system performance_mode $bp; setprop persist.vendor.debug.mode $bp; }
   [ -n "$bf" ] && settings put system fan_mode $bf
-  [ "$ot" = off ] && pm enable com.odin.dualscreen.assistant/.services.TccServices   # Odin's AYN-button dashboard back
+  [ "$ot" = off ] && { pm enable com.odin.dualscreen.assistant/.services.TccServices; am startservice -n com.odin.dualscreen.assistant/.services.TccServices; }   # Odin's AYN-button dashboard back
   case "$sl" in *sensors*) service call sensor_privacy 9 i32 0;; esac   # removed mid-sleep: undo the sleep saver
   case "$sl" in *airplane*) cmd connectivity airplane-mode disable;; esac
   case "$sl" in *wifi*) cmd wifi set-wifi-enabled enabled;; esac; case "$sl" in *bt*) cmd bluetooth_manager enable;; esac
