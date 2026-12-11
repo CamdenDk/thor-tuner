@@ -1,1 +1,1 @@
-AynRamScript 8.7 auto package, github.com/asa07-salihg/AynRamScript release asset, files unchanged.
+AynRamScript 8.9 auto package (commit 80f22ca), github.com/asa07-salihg/AynRamScript release asset, files unchanged. Run headless by tt.sh _ramloop with NOTIFY=off (no notification/menu; dropcache_picker.dex not shipped).

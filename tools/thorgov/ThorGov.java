@@ -374,7 +374,7 @@ public class ThorGov {
             // minimum clock: Performance: Max pins it at the cap (as Odin's Max mode does: nothing ramps); with gov_floor a domain
             // doing work in a game keeps a floor 2 steps under its cap, so a frame doesn't start from idle (measured: the ramp, not
             // the cap, was Warframe's remaining hitches: max caps with idle minimums 5-7/min vs pinned 2-3/min)
-            int mi = sPkg == null ? 0 : perfMax ? c : on("gov_floor") && d.util >= 0.3 ? Math.max(0, c - 2) : 0, mlv = d.f.length - 1 - mi;
+            int mi = !d.gpu && boosting() && !standby ? c : sPkg == null ? 0 : perfMax ? c : on("gov_floor") && d.util >= 0.3 ? Math.max(0, c - 2) : 0, mlv = d.f.length - 1 - mi;
             String p = d.gpu ? null : CPUF + d.cpus[0];
             boolean off = d.gpu ? num(read(KGSL + "min_pwrlevel"), -1) != mlv || num(read(KGSL + "max_pwrlevel"), -1) != lv
                                 : num(read(p + "/scaling_min_freq"), -1) != d.f[mi] || num(read(p + "/scaling_max_freq"), -1) > d.f[c];
@@ -962,6 +962,7 @@ public class ThorGov {
         sessCap = fpsCapOf(pkg); target = capT(curHz > 0 ? curHz : hz); settle = 8; sessWh = 0; sessDis = 0; paused = false;
         log("session " + sKey + " hz=" + curHz + " (" + hzMode + ") caps=" + capStr() + (searching ? " searching" : " saved"));
         osd(appName(pkg) + ": " + curHz + " Hz" + ("default".equals(hzMode) ? " (60/120 in Game settings)" : ""));
+        if (boosting() && pkg.equals(boostFor) && on("gov") && !sysClocks()) boostCaps(); // still loading: the session's caps wait (else one tick at them)
     }
     // start from what this app needed last time (+1 step margin), else from the top; learned only from its own frames
     static void initCaps(String pkg, int hz) {
@@ -1005,7 +1006,7 @@ public class ThorGov {
             for (Dom d : doms) { hv.append(hv.length() > 0 ? "," : "").append(d.heavyLvl); lt.append(lt.length() > 0 ? "," : "").append(d.lightLvl); if (d.heavyLvl != Integer.MIN_VALUE || d.lightLvl != Integer.MIN_VALUE) known = true; }
             if (known && curHz > 0) learn.setProperty(sKey + "@" + curHz + ".scene", hv + ";" + lt);
         }
-        if (System.currentTimeMillis() - sStart > 20000 && on("gov") && !hot() && !perfMax) {
+        if (System.currentTimeMillis() - sStart > 20000 && on("gov") && !hot() && !perfMax && lbCaps == null) { // boosted (loading) caps are never learned
             StringBuilder b = new StringBuilder();
             for (Dom d : doms) b.append(b.length() > 0 ? "," : "").append(d.f[d.cap]);
             for (Dom d : doms) b.append(',').append(d.park);
@@ -1116,6 +1117,7 @@ public class ThorGov {
     static void endSession(String why) {
         if (sPkg == null) return;
         if (sbCaps != null) standbyRestore(); // never save standby's lowest clocks as learned caps
+        if (lbCaps != null || boosting()) boostEnd("session end"); // nor the loading boost's full clocks
         prio(false, 0); ddrLvl = 0; ddrUp = false;
         saveCaps(); save(learn, D + "/gov_learn.prop"); // bound/okU/heat kept even when hot caps aren't
         log("end " + sPkg + " (" + why + ") caps=" + capStr() + " " + boundStr);
@@ -1192,7 +1194,7 @@ public class ThorGov {
         boolean burst = false;
         if (jank > 0 && prevJank == 0) { hitchAt.addLast(ms); while (ms - hitchAt.peekFirst() > 20000) hitchAt.removeFirst(); if (hitchAt.size() >= 6) { burst = true; hitchAt.clear(); } }
         prevJank = jank;
-        if (deficit && ++defTicks < (fps < target * 0.8 ? 2 : 5) && !burst) return; // one hitch: wait, neither good nor bad
+        if (deficit && ++defTicks < (fps < target * 0.7 ? 1 : fps < target * 0.8 ? 2 : 5) && !burst) return; // a big drop (< 70%): raise on the first 250 ms tick // a big drop: raise on the first 250 ms tick (was 2); small: 1 s (was 1.25) // one hitch: wait, neither good nor bad
         if (deficit || burst) {
             defTicks = 0; good = 0;
             if (rbAt > 0 && ms - rbAt < 10000 && rbPrime != null) { // the rebalance just taken caused it: back, not again for 10 min
@@ -1400,6 +1402,11 @@ public class ThorGov {
           if (jumpOk(gpuDom)) throw new AssertionError("jump: still allowed after 2 lags " + learn.getProperty("x.jtest.jump.gpu"));
           jumped.add(gpuDom); jumpResult(true); jumped.add(gpuDom); jumpResult(true); if (!jumpOk(gpuDom)) throw new AssertionError("jump: holds don't re-allow");
           learn.remove("x.jtest.jump.gpu"); sKey = k0; }
+        { // launch boost: CPU caps to the top while loading, back to the session's caps when loaded, never learned
+          int bc0 = pr.cap; pr.cap = 2; boostUntil = 1; boostAt = 0; boostFor = sPkg; boostCaps();
+          if (pr.cap != Math.min(pr.top, pr.ceil()) || lbCaps == null) throw new AssertionError("boost: prime " + pr.cap);
+          boostEnd("test"); if (pr.cap != 2 || lbCaps != null || boosting()) throw new AssertionError("boost end: prime " + pr.cap);
+          pr.cap = bc0; boostFor = null; lastTopApp = null; }
         cfg.put("core_park", "0"); pr.park = 0; raised.clear();
         // light load: a 20% loaded GPU drops more than 2 steps in one go; a lag right after undoes it without a floor
         for (Dom d : doms) { d.cap = d.floorLvl = 2; d.util = 0.5; }
@@ -2060,6 +2067,35 @@ public class ThorGov {
     }
     // standby with a game running: lowest step + max park, the game's own caps put back on wake (no learning meanwhile)
     static int[] sbCaps;
+    // ---- launch boost (user 2026-12-11): an app opening runs its CPUs pinned at full clocks while it loads, then normal control.
+    // Before a session the caps are already the top; pinning the minimum too skips the ramp. A game's session starts as soon as
+    // frames show (often a loading screen): its CPU caps stay at the top and the search waits until fps holds >= 90% of the
+    // target for 5 s (loaded), at most 30 s (apps 6 s), and never within 4 C of the heat limit. GPU untouched (loading is CPU work).
+    static long boostUntil, boostAt; static String boostFor, lastTopApp; static int[] lbCaps; static int boostOk, boostIdle;
+    static boolean boosting() { return boostUntil > 0; }
+    static void boostTick(long ms, String top, int limit) {
+        if (top != null && !top.equals(lastTopApp) && !isHome(top) && !top.equals("dev.claude.thortuner") && on("launch_boost")) {
+            boolean g = isGame(top); boostAt = ms; boostUntil = ms + (g ? 30000 : 6000); boostFor = top; boostOk = boostIdle = 0; markDirty();
+            if (g) log("launch boost: " + top + " loading at full CPU clocks");
+        }
+        lastTopApp = top;
+        if (!boosting()) return;
+        boolean loaded = sPkg != null && sPkg.equals(boostFor) && ms - boostAt > 4000 && fps >= target * 0.9 && ++boostOk >= 20; // 20 ticks x 250 ms = 5 s
+        if (sPkg == null || !sPkg.equals(boostFor)) boostOk = 0;
+        double cu = 0; for (Dom d : doms) if (!d.gpu) cu = Math.max(cu, d.util);
+        boostIdle = cu < 0.4 ? boostIdle + 1 : 0; boolean idle = ms - boostAt > 3000 && boostIdle >= 12; // 3 s with no CPU busy: nothing is loading (a static menu never shows 'loaded' fps)
+        if (ms >= boostUntil || loaded || idle || temp >= limit - 4 || standby || !boostFor.equals(top) && !boostFor.equals(vis[1])) boostEnd(loaded ? "loaded" : idle ? "idle" : ms >= boostUntil ? "time" : temp >= limit - 4 ? "heat" : "left");
+    }
+    static void boostCaps() { // in a session: CPU caps at the top while loading, saved to go back to
+        if (lbCaps == null) { lbCaps = new int[doms.size() * 2]; for (int i = 0; i < doms.size(); i++) { Dom d = doms.get(i); lbCaps[2 * i] = d.cap; lbCaps[2 * i + 1] = d.park; } }
+        boolean ch = false; for (Dom d : doms) if (!d.gpu && (d.cap != Math.min(d.top, d.ceil()) || d.park != 0)) { d.cap = Math.min(d.top, d.ceil()); d.park = 0; ch = true; }
+        if (ch) markDirty();
+    }
+    static void boostEnd(String why) {
+        boolean g = boostFor != null && isGame(boostFor); boostUntil = 0; boostOk = 0;
+        if (lbCaps != null) { for (int i = 0; i < doms.size(); i++) { Dom d = doms.get(i); if (!d.gpu) { d.cap = lbCaps[2 * i]; d.park = lbCaps[2 * i + 1]; } } lbCaps = null; good = 0; holdUntil = System.currentTimeMillis() + 3000; }
+        markDirty(); if (g) log("launch boost off (" + why + ", " + (System.currentTimeMillis() - boostAt) / 1000 + " s)");
+    }
     static void standbyCaps() {
         if (sbCaps != null) return;
         sbCaps = new int[doms.size() * 2];
@@ -2426,6 +2462,7 @@ public class ThorGov {
         } catch (Throwable t) { log("standby power: " + (t instanceof InvocationTargetException ? t.getCause() : t)); } } }, "sbPower").start();
     }
     static void standbyOff() {
+        trimMem(false);
         sbPower(false); if (ledsOff) new Thread(() -> ledsEnable(true), "leds").start();
         for (Object[] x : sbWins) { Face v = (Face) x[1]; v.gone = true; ui.removeCallbacks(v); try { ((WindowManager) x[0]).removeView(v); } catch (Throwable t) { } }
         if (!sbWins.isEmpty()) log("standby off"); sbWins.clear();
@@ -2695,6 +2732,20 @@ public class ThorGov {
             lp.gravity = 48 | 3; lp.setTitle("ThorManager");
             v.setAlpha(0f); wm.addView(v, lp); dash = v; v.kick(); log("Thor Manager shown");
         } catch (Throwable t) { dashOn = false; log("Thor Manager failed: " + t); }
+    }
+    // RAM: app_process gets no onTrimMemory from the system, so hwui's caches for our windows (Thor Manager, standby, HDR)
+    // stayed in the native heap for good. Trimmed by hand when a window goes, on screen off, and every 5 min outside games.
+    static long trimAt;
+    static long pssKb() { String r = grepLine("/proc/self/smaps_rollup", "Pss:"); return r == null ? -1 : num(r.replaceAll("[^0-9 ]", " ").trim(), -1); }
+    static void trimMem(boolean logIt) {
+        trimAt = System.currentTimeMillis(); if (ui == null) return;
+        ui.postDelayed(() -> {
+            long b = logIt ? pssKb() : 0;
+            try { Class<?> c = Class.forName("android.view.WindowManagerGlobal"); Object g = c.getMethod("getInstance").invoke(null); c.getMethod("trimMemory", int.class).invoke(g, 80); } catch (Throwable t) { }
+            try { Class.forName("android.graphics.HardwareRenderer").getMethod("trimMemory", int.class).invoke(null, 80); } catch (Throwable t) { }
+            System.gc(); Runtime.getRuntime().gc();
+            if (logIt) log("memory trimmed: " + b / 1024 + " -> " + pssKb() / 1024 + " MB");
+        }, 1500);
     }
     static void removeDash() { dashOn = false; Dash d = dash; if (d != null) d.kick(); } // fades out, then removes itself
     static void dashButton(boolean close) {
@@ -3319,11 +3370,13 @@ public class ThorGov {
             }
             if (slow) { vis = visibleTop(); pad(vis[0]); if (kbObs == null) kbWatch(); standbyTick(ms, true); }
             if (ms - odinAt > 5000) { odinAt = ms; odinDashSync(); } // follows the ayn_dash setting
+            if (slow && (new File("/dev/tt_trim").delete() || sPkg == null && !dashOn && !standby && ms - trimAt > 300000)) trimMem(true); // `touch /dev/tt_trim` = trim now (logs PSS)
             if (slow && new File("/dev/tt_pause").delete()) reqPause = paused ? -1 : 1; // `touch /dev/tt_pause` = Pause/Resume (mappable)
             if (slow && new File("/dev/tt_dashtab").exists()) { String v = String.valueOf(read("/dev/tt_dashtab")).trim(); new File("/dev/tt_dashtab").delete(); Dash d = dash; // `echo "1 3" > /dev/tt_dashtab` = Thor Manager page (tab, sub): screenshots/tests (injected taps don't reach it)
                 if (d != null) { String[] a = v.split(" "); d.tab = (int) num(a[0], 0); if (a.length > 1) d.sub = (int) num(a[1], 0); d.kick(); } }
             if (slow && new File("/dev/tt_dash").delete()) new Thread(() -> toggleDash(null)).start(); // `touch /dev/tt_dash` = the AYN button's Thor Manager toggle
             String top = vis[0], bot = vis[1];
+            if (govOn) boostTick(ms, top, limit);
             if (sPkg != null && !(sPkg.equals(top) || sPkg.equals(bot))) endSession("left");
             if (slow && sPkg != null && sPkg.equals(top) && !sKey.equals(keyOf(sPkg))) endSession("game changed"); // another game in the same emulator
             if (sPkg == null) {
@@ -3339,7 +3392,7 @@ public class ThorGov {
                 if (hzRestoreAt > 0 && ms >= hzRestoreAt) { if (sPkg == null) setHz(idleHz(top)); hzRestoreAt = 0; }
             } else {
                 hzRestoreAt = 0;
-                if (standby && govOn) standbyCaps(); else { if (sbCaps != null) standbyRestore(); if (!paused) control(now); } // paused: clocks stay put
+                if (standby && govOn) standbyCaps(); else { if (sbCaps != null) standbyRestore(); if (boosting() && govOn && !sysClocks()) boostCaps(); else if (!paused) control(now); } // paused: clocks stay put; loading: full CPU clocks
                 if (fps < 5 && slow) { String bl = null; int bf2 = 19; for (String l : layersOf(Collections.singleton(sPkg))) { int f = window(presents(l), now, 60)[0]; if (f > bf2) { bf2 = f; bl = l; } } if (bl != null && !bl.equals(sLayer)) { log(sPkg + " frames now in " + bl); sLayer = bl; } } // e.g. menu -> game layer
                 if (fps < 5) { if (held(sKey, sPkg) || paused) lowFpsTicks = 0; else if (++lowFpsTicks >= 16) { lowFpsTicks = 0; endSession("stopped rendering"); } } else lowFpsTicks = 0;
             }
@@ -3359,6 +3412,7 @@ public class ThorGov {
     // Only what we switched off is switched back on (kept in gov.state, so a daemon restart mid-sleep still restores).
     static long offSince; static boolean slept;
     static void sleepEnter() {
+        trimMem(false);
         StringBuilder did = new StringBuilder();
         if (!"0".equals(getGlob("wifi_on"))) { sh("cmd wifi set-wifi-enabled disabled"); did.append("wifi "); }
         if ("1".equals(getGlob("bluetooth_on"))) { sh("cmd bluetooth_manager disable"); did.append("bt "); }

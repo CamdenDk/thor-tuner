@@ -21,9 +21,10 @@
 #   The limits and timings:   dropcache_tuning.sh (next to this file)
 #   Your own settings:        dropcache.conf      (optional)
 #   In this file:  1 paths   2 helpers   3 reading the system   4 settings
-#                  5 the decision   6 acting   7 the main loop
+#                  5 the decision   6 acting   7 only one copy   8 the notification
+#                  9 the main loop
 
-VERSION=8.7
+VERSION=8.9
 umask 022                         # the log has to be readable over adb
 
 # ---- 1. Paths -------------------------------------------------------------------------
@@ -44,6 +45,8 @@ STOP=$DIR/dropcache_stop          # creating this file stops the script
 LOCKD=$DIR/dropcache.lock         # exists while the script runs and holds its pid
 CONF=$DIR/dropcache.conf
 TUNEF=$DIR/dropcache_tuning.sh
+DEXF=$DIR/dropcache_picker.dex    # the window program; it also shows the notification
+FOLDERF=$DIR/dropcache.folder     # the folder the script was started from (dropcache_ctl.sh)
 
 # Apps to watch. The process name of an Android app is its package name.
 # The default is DroidDeck. More can be listed in dropcache.conf.
@@ -72,6 +75,11 @@ PLUS_RESTORE=1
 # is open (10 checks of 30 seconds = 5 minutes).
 RESTORE_EVERY=10
 
+# The notification while the script runs: on or off (NOTIFY in dropcache.conf). A tap on it
+# opens the window, swiping it away stops the script. "Clear all" leaves it.
+NOTIFY=on
+NOTE_ID=7008
+
 # The graphics pools are emptied again (up to twice more) while they still hold more than
 # this (kB) after the first step of giving the RAM back, and before each retry.
 POOL_SHRINK_KB=65536
@@ -84,6 +92,11 @@ dropnow() { echo 1 > "$DROPF"; }                              # HOOK:drop
 dropall() { sync; { echo 3 > "$DROPF"; echo 1 > "$COMPACTF"; } 2>/dev/null; sleep 1; }  # HOOK:dropall
 shrink() { { echo 2 > "$DROPF"; echo 1 > "$COMPACTF"; } 2>/dev/null; sleep 1; }  # HOOK:shrink
 stamp() { date '+%m-%d %T'; }                                 # HOOK:stamp
+note_post() { CLASSPATH=$DEXF ${timeout_cmd:+$timeout_cmd 30} app_process /system/bin --nice-name=aynramscript_status Status post "$1" > /dev/null 2>&1; }  # HOOK:note_post
+note_cancel() { CLASSPATH=$DEXF ${timeout_cmd:+$timeout_cmd 30} app_process /system/bin --nice-name=aynramscript_status Status cancel > /dev/null 2>&1; }  # HOOK:note_cancel
+note_shown() { cmd notification list 2>/dev/null | grep -q "|android|$NOTE_ID|"; }  # HOOK:note_shown
+detach() { ( exec < /dev/null > /dev/null 2>&1; if command -v setsid > /dev/null 2>&1; then exec setsid "$@"; else exec "$@"; fi ) & }   # on its own, outliving this script
+note_events() { exec logcat -b events -T "$(date '+%m-%d %T.000')" -s notification_canceled 2>/dev/null; }  # HOOK:note_events
 findapp() { app_pid=; for app_name in $APPS; do for pid in $(pidof "$app_name" 2>/dev/null); do app_cached "$pid" || { app_pid=$pid; return 0; }; done; done; app_name=; }  # HOOK:findapp
 
 # Is process $1 one that Android only keeps cached? If its oom_score_adj can't be read,
@@ -221,7 +234,7 @@ is_number() { case $1 in ''|*[!0-9]*) return 1 ;; esac; [ ${#1} -le 5 ]; }
 
 # Reads KEY=VALUE lines from dropcache.conf. The file is never run as a script: only the
 # keys listed here are accepted, and only digits (package names for APPS, normal or movable
-# for PLUS_ZONE, 0 or 1 for PLUS_RESTORE, on or off for AUTOSTART) as values.
+# for PLUS_ZONE, 0 or 1 for PLUS_RESTORE, on or off for AUTOSTART, WINDOW and NOTIFY) as values.
 read_config() {
   [ -r "$CONF" ] || return 0
   cr=$(printf '\r')
@@ -229,6 +242,7 @@ read_config() {
   while IFS= read -r text || [ -n "$text" ]; do
     line_no=$((line_no + 1))
     text=${text%"$cr"}                               # file saved on Windows
+    text=${text#"${text%%[! ]*}"}                    # spaces in front of a key or a comment
     case $text in ''|'#'*) continue ;; esac
     key=${text%%=*}; value=${text#*=}
     value=${value%%#*}                               # a comment may follow the value
@@ -239,7 +253,9 @@ read_config() {
       APPS)
         case $value in
           ''|*[!A-Za-z0-9._,\ ]*) ok=0 ;;
-          *) old_ifs=$IFS; IFS=' ,'; set -- $value; IFS=$old_ifs; APPS=$* ;;
+          *) old_ifs=$IFS; IFS=' ,'; set -- $value; IFS=$old_ifs
+             names=; for name in "$@"; do [ -n "$name" ] && names="$names $name"; done
+             if [ -n "$names" ]; then APPS=${names# }; else ok=0; fi ;;   # commas only: no app is named
         esac ;;
       HIGH_MB)      if is_number "$value"; then HIGH_KB=$((value * 1024)); else ok=0; fi ;;
       CAP_MB)       if is_number "$value"; then CAP_KB=$((value * 1024)); else ok=0; fi ;;
@@ -252,6 +268,8 @@ read_config() {
       PLUS_ZONE)    case $value in normal|movable) PLUS_ZONE=$value ;; *) ok=0 ;; esac ;;
       PLUS_RESTORE) case $value in 0|1) PLUS_RESTORE=$value ;; *) ok=0 ;; esac ;;
       AUTOSTART)    case $value in on|off) ;; *) ok=0 ;; esac ;;     # used by dropcache_ctl.sh
+      NOTIFY)       case $value in on|off) NOTIFY=$value ;; *) ok=0 ;; esac ;;
+      WINDOW)       case $value in on|off) ;; *) ok=0 ;; esac ;;     # used by dropcache_ctl.sh
       *) ok=0 ;;
     esac
     [ $ok = 0 ] && log "dropcache.conf: line $line_no ignored"
@@ -346,7 +364,7 @@ move_movable_blocks() {
   [ $# -gt 8 ] || return 0
   shift 8
   for n in "$@"; do
-    if { echo offline > "$MEMSYS/memory$n/state"; } 2>/dev/null; then
+    if block_off "$n" online_movable; then
       if { echo online_kernel > "$MEMSYS/memory$n/state"; } 2>/dev/null; then
         moved_normal=$((moved_normal + 1))
       else
@@ -356,7 +374,21 @@ move_movable_blocks() {
     else
       move_refused=$((move_refused + 1))
     fi
+    off_block=
   done
+}
+
+# Switches block $1 off, which makes the kernel move what is in it. Where "timeout" exists
+# that gets 5 seconds at most, so a block the kernel cannot empty does not hold the script
+# up. While a block is off, $off_block names it and $off_back says how it goes back on if
+# the script is stopped at that very moment (see cleanup).
+block_off() {
+  off_block=$1; off_back=$2
+  if [ -n "$timeout_cmd" ]; then
+    $timeout_cmd 5 sh -c 'echo offline > "$1"' sh "$MEMSYS/memory$1/state" 2>/dev/null
+  else
+    { echo offline > "$MEMSYS/memory$1/state"; } 2>/dev/null
+  fi
 }
 
 # plus, both parts, with one log line saying what happened. $1 says why it runs now.
@@ -398,12 +430,7 @@ find_restore_blocks() {
 restore_blocks() {
   restored=0; restore_left=0
   for n in $restore_list; do
-    if [ -n "$timeout_cmd" ]; then
-      $timeout_cmd 5 sh -c 'echo offline > "$1"' sh "$MEMSYS/memory$n/state" 2>/dev/null
-    else
-      { echo offline > "$MEMSYS/memory$n/state"; } 2>/dev/null
-    fi
-    if [ $? -ne 0 ]; then
+    if ! block_off "$n" online_kernel; then
       restore_left=$((restore_left + 1))
     elif { echo online_movable > "$MEMSYS/memory$n/state"; } 2>/dev/null; then
       restored=$((restored + 1))
@@ -411,6 +438,7 @@ restore_blocks() {
       { echo online_kernel > "$MEMSYS/memory$n/state"; } 2>/dev/null   # back where it was
       restore_left=$((restore_left + 1))
     fi
+    off_block=
   done
 }
 
@@ -476,13 +504,17 @@ heartbeat() {
   last_beat=$now; beat_total=$psi_total
 }
 
-# ---- 7. The main loop -----------------------------------------------------------------
+# ---- 7. Only one copy -----------------------------------------------------------------
 # Only one copy may run. The lock is a folder because creating a folder either works or
 # fails as a whole. A lock left over from before a reboot is replaced.
 take_lock() {
   if ! mkdir "$LOCKD" 2>/dev/null; then
     old_pid=
     [ -r "$LOCKD/pid" ] && read -r old_pid < "$LOCKD/pid"
+    if [ -z "$old_pid" ]; then          # a copy that is just starting has made the folder
+      sleep 1                           # and writes its pid next: it gets a moment for that
+      [ -r "$LOCKD/pid" ] && read -r old_pid < "$LOCKD/pid"
+    fi
     case $old_pid in ''|*[!0-9]*) old_pid=0 ;; esac
     if is_our_copy "$old_pid"; then
       log "already running (pid $old_pid), not starting again"
@@ -493,11 +525,76 @@ take_lock() {
   fi
   echo $$ > "$LOCKD/pid"
   chmod 777 "$LOCKD" 2>/dev/null; chmod 666 "$LOCKD/pid" 2>/dev/null   # so adb can clean it up
-  trap 'rm -rf "$LOCKD"' EXIT
+  trap cleanup EXIT
   trap 'exit 0' INT TERM HUP
   return 0
 }
 
+# Does the lock name this copy? Two copies started in the same instant, or two that both
+# replace a lock left from before a reboot, can each get past take_lock. The main loop asks
+# this at every check, and the copy the lock does not name stops, so one is left.
+own_lock() {
+  lock_pid=
+  [ -r "$LOCKD/pid" ] && read -r lock_pid < "$LOCKD/pid"
+  [ "$lock_pid" = $$ ]
+}
+
+# On the way out, however the script ends: a block that was switched off on its way to the
+# other zone goes back on, the notification watcher and the notification go, and so does the
+# lock if it is this copy's.
+cleanup() {
+  [ -n "$off_block" ] && { echo "$off_back" > "$MEMSYS/memory$off_block/state"; } 2>/dev/null
+  if [ -n "$watch_pid" ]; then
+    pkill -P "$watch_pid" 2>/dev/null
+    kill "$watch_pid" 2>/dev/null
+  fi
+  [ "$NOTIFY" = on ] && [ "$note_up" = 1 ] && note_cancel
+  own_lock && rm -rf "$LOCKD"
+}
+
+# ---- 8. The notification --------------------------------------------------------------
+# It is shown by the window program as Android's own system user, because Android does not
+# show one from root. Android writes every notification that goes away into its event log,
+# with the reason: 1 is a tap, 2 is a swipe. The watcher below waits on that log, so it
+# costs nothing while nobody touches the notification.
+
+# Shows the notification. The loop calls this until it is up, at most 5 times: right after a
+# boot Android may not be ready yet, and the user may have switched these notifications off.
+show_note() {
+  note_tries=$((note_tries + 1))
+  post_note
+  note_shown && note_up=1
+}
+post_note() { if [ "$PLUS" = 1 ]; then note_post plus; else note_post basic; fi; }
+
+# Runs in the background. A tap opens the window (dropcache_ctl.sh menu, on its own so that
+# it outlives this script if Start there restarts it). A swipe stops the script the way
+# dropcache_ctl.sh stop does, and the status file in the folder says why.
+watch_note() {
+  note_events | while IFS= read -r line; do
+    case $line in *"|android|$NOTE_ID|"*) ;; *) continue ;; esac
+    reason=${line#*"|android|$NOTE_ID|"}; reason=${reason#*,}; reason=${reason%%,*}
+    case $reason in
+      1)
+        if [ -n "$FOLDER" ] && [ -r "$FOLDER/dropcache_ctl.sh" ]; then
+          detach sh "$FOLDER/dropcache_ctl.sh" menu
+        else
+          post_note        # the folder is gone, so there is no menu: the tap took the
+        fi                 # notification away, and it is shown again
+        ;;
+      2)
+        echo "$(stamp) closed (notification swiped away)" >> "$LOG"
+        [ -n "$FOLDER" ] && [ -r "$FOLDER/dropcache_ctl.sh" ] &&
+          detach sh "$FOLDER/dropcache_ctl.sh" note "closed (notification swiped away)"
+        kill -TERM $$ 2>/dev/null
+        pkill -P $$ sleep 2>/dev/null
+        break
+        ;;
+    esac
+  done
+}
+
+# ---- 9. The main loop -----------------------------------------------------------------
 main() {
   if [ ! -r "$TUNEF" ]; then
     echo "$(stamp) cannot start: $TUNEF is missing. Copy the whole AYNRAMSCRIPT folder again." >> "$LOG"
@@ -510,6 +607,7 @@ main() {
 
   take_lock || return 0
   rm -f "$STOP"
+  FOLDER=; [ -r "$FOLDERF" ] && read -r FOLDER < "$FOLDERF"
   read_ram
   tune
   read_config
@@ -522,8 +620,13 @@ main() {
   log_lmkd_line
   timeout_cmd=
   command -v timeout > /dev/null 2>&1 && timeout_cmd=timeout
+  note_up=0; note_tries=0; watch_pid=
+  if [ "$NOTIFY" = on ]; then
+    watch_note &
+    watch_pid=$!
+  fi
 
-  app_pid=; app_name=; seen_pid=; seen_name=; checks=0; last_pass=0
+  app_pid=; app_name=; seen_pid=; seen_name=; checks=0; last_pass=0; off_block=
   restore_in=1; restore_why="no app open at start"; restore_retry_in=0
   kept_kb=0; last_drop=-100000; drops=0; failed=0
   cache_at_drop_kb=0; last_freed_kb=$REREAD_KB       # no drop yet, nothing to compare with
@@ -534,6 +637,11 @@ main() {
       log "stopped"
       break
     fi
+    if ! own_lock; then               # the lock names another copy, or it is gone (uninstall)
+      [ -n "$lock_pid" ] && log "another copy holds the lock (pid $lock_pid), this one stops"
+      break
+    fi
+    [ "$NOTIFY" = on ] && [ "$note_up" != 1 ] && [ $note_tries -lt 5 ] && show_note
 
     # Is a watched app open? Its pid is looked up again now and then, in case it restarted.
     checks=$((checks + 1))
@@ -568,6 +676,7 @@ main() {
     if [ "$seen_pid" != "$app_pid" ]; then          # the app was just (re)started
       seen_pid=$app_pid; seen_name=$app_name; last_pass=0
       restore_in=0; restore_retry_in=0
+      beat_total=0                # the stall in the status lines is counted from this start
       if [ "$PLUS" = 1 ]; then
         plus_now "$app_name started (pid $app_pid)"
       else
@@ -580,11 +689,10 @@ main() {
       now=${SECONDS:-$(date +%s)}                               # HOOK:now
       # Back from sleep: while the handheld slept, the driver parked RAM again, Normal RAM
       # included, and once memory gets short it switches it back on as Movable. So plus
-      # runs once more, right away.
+      # runs once more, right away. $last_pass is when the pass before this one ended.
       if [ "$PLUS" = 1 ] && [ $last_pass -gt 0 ] && [ $((now - last_pass)) -gt $WAKE_GAP ]; then
         plus_now "back after $((now - last_pass)) s"
       fi
-      last_pass=$now
       decide
       heartbeat
       if [ -n "$why" ]; then
@@ -603,6 +711,10 @@ main() {
       # optionally check sooner while free memory is short (FAST_POLL in the tuning file)
       [ $free_kb -lt $LOW_KB ] && wait=$FAST_POLL
     fi
+    # The clock once more, as this pass ends: a gap is counted from here, so that time spent
+    # in the pass itself (moving blocks, the minute after a failed drop) is not taken for sleep.
+    now=${SECONDS:-$(date +%s)}                                 # HOOK:now
+    last_pass=$now
     nap $wait
   done
 }

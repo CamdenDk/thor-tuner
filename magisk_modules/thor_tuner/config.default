@@ -39,5 +39,6 @@ pad_layout=1
 gov_floor=0
 ram_boost=1
 standby=1
+launch_boost=1
 standby_s=15
 led_ambient=1

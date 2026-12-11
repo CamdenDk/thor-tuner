@@ -10,7 +10,7 @@ LOG=$D/tuner.log
 APP=dev.claude.thortuner
 mkdir -p $D
 
-KEYS="led_ambient speaker wifi_lowlatency tcp_tune fq_codel io_sched io_tune art_props dexopt_install dexopt_auto dexopt_mode clean_auto clean_days clean_app_cache clean_ext_cache clean_logs clean_thumbs clean_empty_dirs clean_trim gov gov_hz gov_fan fan_profile temp_limit gov_sleep sleep_saver sleep_freeze lid_guard bottom_blank bottom_pause bottom_dash bottom_delay ayn_dash bottom_keys home_kill core_park game_prio mem_tune ram_boost pad_layout gov_floor standby standby_s"
+KEYS="launch_boost led_ambient speaker wifi_lowlatency tcp_tune fq_codel io_sched io_tune art_props dexopt_install dexopt_auto dexopt_mode clean_auto clean_days clean_app_cache clean_ext_cache clean_logs clean_thumbs clean_empty_dirs clean_trim gov gov_hz gov_fan fan_profile temp_limit gov_sleep sleep_saver sleep_freeze lid_guard bottom_blank bottom_pause bottom_dash bottom_delay ayn_dash bottom_keys home_kill core_park game_prio mem_tune ram_boost pad_layout gov_floor standby standby_s"
 REBOOT_KEYS=" speaker art_props "
 CORE="com.google.android.gms com.google.android.gsf com.android.systemui com.google.android.inputmethod.latin com.android.phone com.android.providers.media.module"  # never background-restricted
 
@@ -135,6 +135,7 @@ ram_conf() {
   cp $M/ramboost/dropcache_body.sh $RB/dropcache_body.sh.new && mv $RB/dropcache_body.sh.new $RB/dropcache_body.sh
   cp $M/ramboost/dropcache_tuning.sh $RB/dropcache_tuning.sh.new && mv $RB/dropcache_tuning.sh.new $RB/dropcache_tuning.sh
   echo "APPS=$(grep -v '^#' $D/ram_apps.txt | grep . | tr '\n' ',' | sed 's/,$//')" > $RB/dropcache.conf
+  echo NOTIFY=off >> $RB/dropcache.conf   # 8.8+: its own notification/menu needs dropcache_picker.dex (not shipped); Thor Tuner is the UI
 }
 ram_loop() {  # restarts the script after a stop (settings change); ends once ram_boost is off
   while load; [ "$ram_boost" = 1 ]; do ram_conf; sh $RB/dropcache_body.sh plus </dev/null >/dev/null 2>&1; sleep 10; done
