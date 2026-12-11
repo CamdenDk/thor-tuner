@@ -1201,7 +1201,7 @@ public class ThorGov {
             if (lastLowered != null && ms - lastLoweredAt < 8000) { // the step down just taken caused it: undo
                 Dom d = lastLowered; if (lastParked) d.park = Math.max(0, d.park - 1); else d.cap = Math.min(d.top, lastLowFrom);
                 d.okU = okClamp(d.okU - 0.03); // it can't run that loaded here
-                boolean multi = !lowAlso.isEmpty() || lastBig; undo(lowAlso); // a big jump lagging says nothing about the floor either
+                boolean multi = !lowAlso.isEmpty() || lastBig; jumpResult(false); undo(lowAlso); // a big jump lagging says nothing about the floor either
                 lastLowered = null; holdUntil = ms + 10000; markDirty(); settle = 8;
                 // several lowered at once: can't tell which lagged, so no floor; one domain at a time for a minute finds it, and no 30 s light retest
                 // of this domain for 2 min (bigFailAt): it looped 844 -> 499 -> lag every 30 s on Mupen, a hitch each
@@ -1290,7 +1290,7 @@ public class ThorGov {
         ddrUp = false; if (ddrLvl > 0 && ms - ddrAt > 20000 && ms - lastRaisedAt > 20000) { ddrLvl--; ddrAt = ms; markDirty(); } // memory floor drifts back down 1 step / 20 s clean
         for (Dom d : raised) d.heavyLvl = Math.max(d.heavyLvl, d.lvl()); raised.clear();
         if (lastLowered != null && ms - lastLoweredAt > 8000) { // held: that step stays, remembered for this kind of scene
-            boolean lt = lightScene(); lowAlso.add(lastLowered);
+            jumpResult(true); boolean lt = lightScene(); lowAlso.add(lastLowered);
             for (Dom d : lowAlso) if (lt) d.lightLvl = d.lvl(); else d.heavyLvl = d.lvl();
             lastLowered = null; lowAlso.clear();
         }
@@ -1322,24 +1322,24 @@ public class ThorGov {
         if (pick == null || ms < holdUntil || good < (light ? 6 : pick == busy ? 32 : 12) || ms - lastLowerAt < (light ? 1500 : 3000)) return;
         if (pick == probe) { pick.probeAt = ms; boolean lighter = ms <= pick.floorRetry; pick.floorRetry = ms + 600000; log(sKey + (lighter ? " lighter scene (" + Math.round(pick.util * 100) + "% vs " + Math.round(pick.floorUtil * 100) + "%)" : " retesting its floor") + ": trying " + pick.name + " one step lower"); }
         for (Dom d : doms) if (d.util > d.okU && d.util < 0.98) d.okU = okClamp(d.okU + (d.util - d.okU) * 0.2); // 6 s clean at this load: it's fine
-        lastBig = false; lastParked = pick.effCap() == 0; lastLowUtil = pick.util; lastLowFrom = pick.effCap();
+        lastBig = false; jumped.clear(); lastParked = pick.effCap() == 0; lastLowUtil = pick.util; lastLowFrom = pick.effCap();
         if (lastParked) { pick.cap = 0; pick.park++; }
         else { // from the heat ceiling if lower; 2 steps when its load says so, never past its floor (a probe goes 1)
             int e = pick.effCap(), to = Math.min(e - 1, Math.max(e - 2, needIdx(pick)));
-            if (pick != probe && ms >= soloUntil && ms >= lightBlock && pick.util < 0.4 && ms - pick.bigFailAt > 120000) to = Math.min(e - 1, needIdx(pick, 0.7)); // light load: straight to 70% load (85% in one jump lagged)
+            if (pick != probe && ms >= soloUntil && ms >= lightBlock && pick.util < 0.4 && ms - pick.bigFailAt > 120000 && jumpOk(pick)) to = Math.min(e - 1, needIdx(pick, 0.7)); // light load: straight to 70% load (85% in one jump lagged)
             if (pick != probe && pick.floorLvl != Integer.MIN_VALUE) to = Math.max(to, pick.floorLvl);
             if (pick == probe) to = pick.util < 0.4 && pick.failLvl != pick.lvl() && ms >= soloUntil ? Math.min(e - 1, needIdx(pick, 0.7)) : e - 1; // light and no real lag set this floor (old hitch raises, saved caps): straight to 70% load, every 30 s
             if (to >= e) return; // its floor is at the heat ceiling already
-            pick.cap = to; lastBig = e - to > 2;
+            pick.cap = to; lastBig = e - to > 2; if (lastBig) jumped.add(pick);
         }
         // every other domain whose load says it has headroom (not busy, above its floor) goes down with it, up to 2 steps
         lowAlso.clear();
         if (pick != probe && pick != busy && ms >= soloUntil) for (Dom d : doms) {
             if (d == pick || d.util >= 0.85 || d.lvl() <= d.floorLvl || d.effCap() == 0) continue;
-            int e = d.effCap(), to = Math.min(e - 1, d.util < 0.4 && ms >= lightBlock ? needIdx(d, 0.7) : Math.max(e - 2, needIdx(d)));
+            int e = d.effCap(), to = Math.min(e - 1, d.util < 0.4 && ms >= lightBlock && jumpOk(d) ? needIdx(d, 0.7) : Math.max(e - 2, needIdx(d)));
             if (d.floorLvl != Integer.MIN_VALUE) to = Math.max(to, d.floorLvl);
             if (needIdx(d) >= e || to >= e) continue;
-            d.undoCap = d.cap; d.undoPark = d.park; d.cap = to; lowAlso.add(d);
+            d.undoCap = d.cap; d.undoPark = d.park; if (e - to > 2) jumped.add(d); d.cap = to; lowAlso.add(d);
         }
         if (lastBig) log(sKey + " light load (" + pick.name + " " + Math.round(pick.util * 100) + "%): straight down " + capStr());
         lastLowered = pick; lastLoweredAt = lastLowerAt = ms; good = 0; settle = 4; markDirty();
@@ -1396,6 +1396,10 @@ public class ThorGov {
         if (!rebalance(10000000L) || pr.cap != pr.top - 3 || mid.park != 0 || mid.f[mid.cap] < 1785600) throw new AssertionError("rebalance: prime " + pr.cap + " mid " + mid.cap + "/" + mid.park);
         if (holdUntil <= 10000000L || rbKeep <= 10000000L) throw new AssertionError("rebalance: no trial hold");
         rbAt = 0; rbPrime = null; rbMid = null; rbTry = 0; rbKeep = 0; holdUntil = 0;
+        { String k0 = sKey; sKey = "x.jtest"; jumped.clear(); jumped.add(gpuDom); jumpResult(false); jumped.add(gpuDom); jumpResult(false); // 2 lags: no more jumps
+          if (jumpOk(gpuDom)) throw new AssertionError("jump: still allowed after 2 lags " + learn.getProperty("x.jtest.jump.gpu"));
+          jumped.add(gpuDom); jumpResult(true); jumped.add(gpuDom); jumpResult(true); if (!jumpOk(gpuDom)) throw new AssertionError("jump: holds don't re-allow");
+          learn.remove("x.jtest.jump.gpu"); sKey = k0; }
         cfg.put("core_park", "0"); pr.park = 0; raised.clear();
         // light load: a 20% loaded GPU drops more than 2 steps in one go; a lag right after undoes it without a floor
         for (Dom d : doms) { d.cap = d.floorLvl = 2; d.util = 0.5; }
@@ -1464,6 +1468,18 @@ public class ThorGov {
         if (lightBlock - testMs < 110000) throw new AssertionError("light backoff " + (lightBlock - testMs)); lightFails = 0; for (Dom d : doms) d.probeAt = 0;
     }
     static double okClamp(double u) { return Math.max(0.6, Math.min(0.95, u)); }
+    // Light-load jumps (straight to 70% load), remembered per game + domain in gov_learn.prop <key>.jump.<dom> = fails,holds.
+    // Eden/Odyssey 2026-12-11: 30 of 50 jumps lagged within 10 s (gpu 6/7, cpu7 9/13, cpu3 13/21) = a stutter + a raise each time,
+    // and bigFailAt only remembered it 2 min. Two fails more than holds: that domain steps 1-2 at a time in that game.
+    static final Set<Dom> jumped = new HashSet<>();
+    static int[] jumpRec(Dom d) { String[] v = learn.getProperty(sKey + ".jump." + d.name, "0,0").split(","); try { return new int[]{Integer.parseInt(v[0]), Integer.parseInt(v[1])}; } catch (Exception e) { return new int[]{0, 0}; } }
+    static boolean jumpOk(Dom d) { if (sKey == null) return true; int[] r = jumpRec(d); return r[0] < 2 || r[1] >= r[0]; }
+    static void jumpResult(boolean ok) {
+        if (sKey == null || jumped.isEmpty()) { jumped.clear(); return; }
+        for (Dom d : jumped) { int[] r = jumpRec(d); if (ok) r[1] = Math.min(20, r[1] + 1); else r[0] = Math.min(20, r[0] + 1);
+            learn.setProperty(sKey + ".jump." + d.name, r[0] + "," + r[1]); if (!ok && !jumpOk(d)) log(sKey + " " + d.name + ": light-load jumps keep lagging here, steps down 1-2 at a time now"); }
+        jumped.clear(); save(learn, D + "/gov_learn.prop");
+    }
     // lowest step where this domain's current work (util x clock) would sit at its learned okU
     static final Set<Dom> noHelp = new HashSet<>(); static long noHelpAt; // domains whose raise didn't lift fps just now
     // A busy prime in its top steps with the mid cluster parked/slow: the prime does all the work, so mid looks idle and gets parked,
