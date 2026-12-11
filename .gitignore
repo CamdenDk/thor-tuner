@@ -21,3 +21,4 @@ classes/
 stubcls/
 logs/
 *.pass
+/tuner-app/assets/payload.prop

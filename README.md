@@ -2,13 +2,14 @@
 
 # Thor Tuner for the AYN Thor
 
-**Full control of the AYN Thor from one app - a Magisk module, or no root at all (alpha).**<br>
+**Full control of the AYN Thor from one app. No root needed: install one APK. Magisk is optional.**<br>
 CPU and GPU clocks, refresh rate, fan, speakers, both screens, the AYN button, stick lights, sleep, battery, network and storage, all managed for you.
 
-![Version](https://img.shields.io/badge/version-4.4.5-34D399?style=flat-square)
-![Root](https://img.shields.io/badge/root-Magisk%20or%20none%20(alpha)-FF453A?style=flat-square)
+![Version](https://img.shields.io/badge/version-4.4.7-34D399?style=flat-square)
+![Root](https://img.shields.io/badge/root-not%20needed-34D399?style=flat-square)
+![Magisk](https://img.shields.io/badge/Magisk-optional-FF453A?style=flat-square)
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
-![Install](https://img.shields.io/badge/install-one%20zip-0A84FF?style=flat-square)
+![Install](https://img.shields.io/badge/install-one%20APK%20or%20one%20zip-0A84FF?style=flat-square)
 
 <a href="https://ko-fi.com/camdendk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
 
@@ -35,7 +36,7 @@ Thor Tuner replaces the Thor's fixed performance modes, fan modes and a pile of 
 Everything is on by default and every feature can be switched off in the app.
 
 > [!IMPORTANT]
-> **AYN Thor only.** Thor Tuner writes to kernel, sysfs and system settings and is built and tested only on the AYN Thor. Do not install it on other devices. It runs **with Magisk** (stable), or **with no root at all** using the Thor's built-in root service (alpha, see [Install](#install)).
+> **AYN Thor only.** Thor Tuner writes to kernel, sysfs and system settings and is built and tested only on the AYN Thor. Do not install it on other devices. **You do not need root or Magisk:** the app runs everything through the Thor's own built-in root service. Magisk users can install it as a Magisk module instead, which may work slightly better (see [Install](#install)).
 
 ---
 
@@ -47,7 +48,7 @@ Everything is on by default and every feature can be switched off in the app.
 | **Refresh rate (Hz)** | Adaptive 60/120 Hz: 60 in menus and low-fps scenes, 120 when the game can hold it. Lock 60 or 120 per game. |
 | **Fan and heat** | Its own quiet fan curve (Quiet / Balanced / Cool). Heat guard at 85 C dims the screens and trims clocks gradually instead of throttling hard. |
 | **Speakers** | Louder, cleaner speaker: DSP compressor and limiter on every app, better routing and a smoother volume curve. |
-| **Bottom screen** | Thor Manager live dashboard while you play, with brightness and volume sliders, or blanks the screen for games that don't use it (saves most of a CPU core). |
+| **Bottom screen** | Thor Manager live dashboard while you play, with brightness, volume and saturation sliders saved per game, or blanks the screen for games that don't use it (saves most of a CPU core). |
 | **AYN button** | Short press opens Thor Manager (closing the game on AYN/Home is opt-in). |
 | **Keyboard** | Thor Keys: an on-screen keyboard on the bottom screen, so typing never covers the game. |
 | **Stick lights** | Ambient mode: each stick ring follows the colour of its half of the top screen. |
@@ -127,7 +128,7 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 <img src="docs/screenshots/screens-and-keys.png" alt="Screens and keys page: bottom screen, AYN button, keyboard and stick light settings" width="820">
 </div>
 
-- **Thor Manager.** A live dashboard on the bottom screen while you play: game name, battery, power draw, FPS with 1% low and latency, temperature trend, RAM, frame-time graph, per-cluster clocks and load, and a log of what the governor is doing. Includes the per-game settings tab, plus **brightness and volume sliders** (top screen brightness and media volume) that work with or without a game.
+- **Thor Manager.** A live dashboard on the bottom screen while you play: game name, battery, power draw, FPS with 1% low and latency, temperature trend, RAM, frame-time graph, per-cluster clocks and load, and a log of what the governor is doing. Includes the per-game settings tab, plus **brightness, volume and saturation sliders** (top screen brightness, media volume, colour saturation of both screens). Moved during a game, they are saved for that game, applied every time it starts, and your normal values come back when it closes. Without a game they just change the system values.
 - **Bottom screen auto blank.** Blacks out the bottom screen for games that don't use it, which also stops the launcher's bottom-screen activity (otherwise most of a CPU core). Double tap to bring it back.
 - **Pause launcher behind dual-screen games.** DS/3DS games that draw on the bottom screen keep it, with the launcher paused underneath.
 - **AYN button.** A short press shows or hides Thor Manager. Optional **Close the game** (off by default): an AYN press with Thor Manager off, or Home, force-stops the game you leave (never the launcher or Thor Tuner).
@@ -183,7 +184,7 @@ All original values are backed up and restored when a feature is turned off.
 <img src="docs/screenshots/dashboard.png" alt="Thor Tuner dashboard with live temperature, power, fan, refresh rate and memory tiles" width="820">
 </div>
 
-Thor Tuner (`dev.claude.thortuner`) is a lightweight app that talks to the module through root. The module installs it, grants it root and keeps it updated.
+Thor Tuner (`dev.claude.thortuner`) is a lightweight app that talks to the module through root: the Thor's built-in root service without Magisk, or Magisk's `su` with it. Without Magisk the app installs and updates the module itself; with Magisk the module installs the app, grants it root and keeps it updated.
 
 - **Search** across every setting
 - **Recommended settings:** one button (top-right of every page, tap twice) applies the developer's own tested setup for every Thor Tuner and Frosty setting. Per-game settings are never touched, and only settings that differ are changed.
@@ -196,16 +197,23 @@ Thor Tuner (`dev.claude.thortuner`) is a lightweight app that talks to the modul
 
 ## Install
 
-### Without Magisk - no root (alpha)
+**You do not need root.** Pick one:
 
-> [!WARNING]
-> This path is **alpha and may not work on your unit yet** - it's built and checked but not hardware-verified.
-> If it misbehaves, use the Magisk install below. Grab the APK from the
-> [**4.4.6-alpha pre-release**](../../releases/tag/v4.4.6-alpha).
+| | **No Magisk** | **Magisk module** |
+|---|---|---|
+| Needs | A stock Thor, nothing else | Magisk already installed |
+| Download | `ThorTuner-X.Y.Z-No-Magisk.apk`, labelled **(No Magisk)** | `thor_tuner-X.Y.Z-Magisk.zip`, labelled **(Magisk)** |
+| Install | Install the APK, open the app | Flash in Magisk, reboot |
+| Features | All of them | All of them |
+| Difference | Starts a little later in boot (see below) | Starts earliest in boot, may work slightly better |
 
-Thor Tuner can run on a **completely stock AYN Thor** - no Magisk, no bootloader unlock, no PC. It uses
-AYN's own root service, **`pservice`** - the one behind Thor settings → Advanced → **Run script as Root**,
-which runs as root the whole time the device is on. This is the same mechanism
+Both are in every [release](../../releases/latest).
+
+### Without Magisk (no root needed)
+
+Thor Tuner runs on a **completely stock AYN Thor**: no Magisk, no bootloader unlock, no PC. It uses
+AYN's own root service, **`pservice`** (the one behind Thor settings → Advanced → **Run script as Root**),
+which ships with the Thor firmware and runs as root the whole time the device is on. This is the same mechanism
 [AynRamScript](https://github.com/asa07-salihg/AynRamScript) uses. Thor Tuner uses it two ways:
 
 - **Root while running:** the app sends its commands to `pservice` instead of using `su`, so its buttons
@@ -215,21 +223,32 @@ which runs as root the whole time the device is on. This is the same mechanism
 
 **Install:**
 
-1. Download **ThorTuner.apk** from the [4.4.6-alpha pre-release](../../releases/tag/v4.4.6-alpha) and install it
-   (enable "install unknown apps").
-2. Open **Thor Tuner**. On first launch it unpacks the module to `/data/thor_tuner` through `pservice`, starts
-   everything, and survives reboots, no manual steps.
+1. Download **`ThorTuner-X.Y.Z-No-Magisk.apk`** (labelled **(No Magisk)**) from the [latest release](../../releases/latest) and install it
+   (enable "install unknown apps" for your browser or files app).
+2. Open **Thor Tuner**. On first launch it unpacks the module to `/data/thor_tuner` through `pservice` and starts
+   everything. It survives reboots, with no manual steps.
 
-If the app can't reach `pservice` on your firmware, use the fallback kit in
-[`nomagisk/`](nomagisk/) (copy the module folder to `/sdcard/thor_tuner`, then Run script as Root →
-`thor_tuner_root.sh`). Full details and the two small differences from the Magisk build are in
-[`nomagisk/README.md`](nomagisk/README.md).
+**Updating:** install the newer No Magisk APK and open the app. It sees the newer module inside the APK, swaps it in
+safely and keeps your settings and learned game profiles. Reboot once to finish.
+
+**Uninstalling:** Thor settings → Advanced → **Run script as Root** → pick `thor_tuner_uninstall.sh` (in the
+**(No Magisk) manual kit** zip, or from [`nomagisk/`](nomagisk/)). It removes the autostart line, stops everything,
+restores the same stock values as the Magisk uninstall and deletes its files. Then uninstall the app and reboot.
+
+If the app can't reach `pservice` on your firmware, use the **(No Magisk) manual kit** zip from the release
+(copy its `thor_tuner` folder to internal storage, then Run script as Root → `thor_tuner_root.sh`).
+Details are in [`nomagisk/README.md`](nomagisk/README.md).
+
+**Why Magisk may work slightly better:** `pservice` starts Thor Tuner after Android has booted, while Magisk starts
+it earlier. So without Magisk the speaker tuning applies after a quick audio restart at boot (a brief blip),
+a few read-only Frosty system properties that need Magisk's `resetprop` are skipped, and the occasional
+"cleanup done" notification may not show. Everything else is identical.
 
 ### With Magisk
 
 Everything ships in **one zip**: the module, the Thor Tuner app, the governor and DSP daemons, the resource overlay, Frosty and AynRamScript. You don't need to install anything else.
 
-1. Download `thor_tuner-4.4.5.zip` from the [latest release](../../releases/latest).
+1. Download `thor_tuner-X.Y.Z-Magisk.zip` (labelled **(Magisk)**) from the [latest release](../../releases/latest).
 2. In Magisk, open **Modules → Install from storage**, pick the zip and reboot.
 3. About 10 seconds after boot finishes, the module sets itself up:
    - installs the **Thor Tuner app** and grants it root in Magisk automatically
@@ -285,6 +304,7 @@ Settings live in `/data/adb/thor_tuner/config.prop` (only changed keys; defaults
 | Path | Contents |
 |---|---|
 | `magisk_modules/thor_tuner/` | The Magisk module: `tt.sh` (main script), `service.sh`, `post-fs-data.sh`, `uninstall.sh`, defaults, audio overlays, fonts, bundled Frosty and AynRamScript, prebuilt `thorgov.dex`, `thordsp.dex`, `ThorTuner.apk` and `ThorConnOverlay.apk` |
+| `nomagisk/` | No Magisk install kit: `thor_tuner_root.sh` (manual install), `thor_tuner_uninstall.sh`, README and an offline `selfcheck.sh`. The installer, boot hook and uninstaller themselves (`install_nomagisk.sh`, `boot_nomagisk.sh`, `uninstall_nomagisk.sh`) live in the module folder, which the app bundles as `assets/payload.tar` |
 | `tuner-app/` | Source for the Thor Tuner app (Java + a single `assets/index.html` UI) |
 | `tools/thorgov/` | Source for the Game Governor / Thor Manager / standby / LED daemon (`ThorGov.java`) |
 | `tools/thordsp/` | Source for the speaker DSP daemon (`ThorDsp.java`) |
@@ -351,4 +371,4 @@ Build tools: Android `aapt2`, D8/R8, and the OpenJDK `javac` / `jarsigner`.
 
 Thor Tuner is an independent community project. It is not affiliated with, endorsed by or supported by AYN. AYN, Thor and Odin are trademarks of their owners and are used here only to say which device this is for. All other app and project names belong to their authors. If you made one of the projects above and want the credit changed or removed, open an issue.
 
-Use at your own risk. This changes clocks, thermal behaviour, fan control and system settings on a rooted device. It includes a heat guard and restores stock values on uninstall, but you are responsible for your device.
+Use at your own risk. This changes clocks, thermal behaviour, fan control and system settings with root access (Magisk or the Thor's built-in root service). It includes a heat guard and restores stock values on uninstall, but you are responsible for your device.

@@ -16,7 +16,7 @@ uses.
 
 ## Easiest install (recommended)
 
-1. Install **ThorTuner.apk** (enable "install unknown apps" for your browser/files app).
+1. Install **`ThorTuner-X.Y.Z-No-Magisk.apk`** from the latest release, labelled **(No Magisk)** (enable "install unknown apps" for your browser/files app).
 2. Open **Thor Tuner**. On first launch it installs itself to `/data/thor_tuner` through
    `pservice` and starts the Game Governor, Thor Manager, sleep saver and the rest. Done - it
    survives reboots.
@@ -24,14 +24,21 @@ uses.
 No "Run script as Root" step is needed on the Thor, because the app can reach `pservice`
 directly.
 
+## Updating
+
+Install the newer No Magisk APK and open the app. If the APK carries a newer module than the one in
+`/data/thor_tuner`, the app unpacks it next to the old one, swaps the folders (never writing over files
+a running daemon has open) and re-runs the installer. Settings in `/data/adb/thor_tuner` are kept.
+Reboot once to finish.
+
 ## Manual install (fallback)
 
 Use this if the app can't reach `pservice` on your firmware.
 
-1. Copy the **contents of the module** (everything in `magisk_modules/thor_tuner/`, i.e. `tt.sh`,
-   `thorgov.dex`, `frosty/`, ...) into a folder named `thor_tuner` on internal storage, so you
-   have `/sdcard/thor_tuner/tt.sh`.
-2. Copy `thor_tuner_root.sh` (this folder) to internal storage too.
+1. Download the **(No Magisk) manual kit** zip from the release and copy its `thor_tuner` folder to
+   internal storage, so you have `/sdcard/thor_tuner/tt.sh`. (From source: the contents of
+   `magisk_modules/thor_tuner/`.)
+2. Copy `thor_tuner_root.sh` (in the kit, or this folder) to internal storage too.
 3. Thor settings -> Advanced -> **Run script as Root** -> pick `thor_tuner_root.sh`.
 4. Install **ThorTuner.apk** and open it.
 
@@ -52,6 +59,12 @@ started (Magisk runs its hooks earlier):
 
 ## Uninstall
 
-Delete the autostart line from `/data/boot_start.sh`, then `rm -rf /data/thor_tuner`
-`/data/adb/thor_tuner`, reboot, and uninstall the app. (A root file manager or another
-Run-script-as-Root script can do the deletes.)
+Thor settings -> Advanced -> **Run script as Root** -> pick `thor_tuner_uninstall.sh` (in the kit, or this
+folder). It removes the autostart line from `/data/boot_start.sh`, stops every Thor Tuner process, runs the
+module's own `uninstall.sh` (stock performance mode, fan, refresh rate, per-game overrides, Frosty revert)
+and deletes `/data/thor_tuner` and `/data/adb/thor_tuner`. Then uninstall the app and reboot.
+
+## Safe to re-run
+
+`pservice` runs `/data/boot_start.sh` again whenever it restarts, not only at boot. The boot hook and the
+installer check whether Thor Tuner is already running and never start a second copy of its daemons.

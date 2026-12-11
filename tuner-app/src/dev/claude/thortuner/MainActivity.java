@@ -54,7 +54,10 @@ public class MainActivity extends Activity {
             exemptHiddenApi();                                  // let a normal app reflect ServiceManager/Parcel (Android 13)
             usePserver = !probeSu() && bindPserver();           // Magisk -> su; else pservice
             String mod = rootExec("for m in /data/adb/modules/thor_tuner /data/thor_tuner; do [ -f $m/tt.sh ] && { echo $m; break; }; done", null).trim();
-            if (mod.isEmpty() && usePserver) mod = selfInstall();   // no Magisk and not installed yet: install via pservice
+            if (usePserver && (mod.isEmpty() || mod.equals("/data/thor_tuner") && bundledVer() > installedVer())) {
+                String m = selfInstall();   // no Magisk: first install, or this APK carries a newer module than /data/thor_tuner
+                if (!m.isEmpty() || mod.isEmpty()) mod = m;
+            }
             if (mod.isEmpty()) mod = "/data/adb/modules/thor_tuner"; // Magisk flash not finished; let tt.sh errors show
             ttCmd = "sh " + mod + "/tt.sh ";
         } catch (Throwable t) {
@@ -64,7 +67,23 @@ public class MainActivity extends Activity {
         }
     }
 
+    int installedVer() { return (int) Math.max(-1, parseNum(rootExec("sed -n 's/^versionCode=//p' /data/thor_tuner/module.prop", null))); }
+    int bundledVer() {
+        try {
+            Object am = getClass().getMethod("getAssets").invoke(this);
+            InputStream in = (InputStream) am.getClass().getMethod("open", String.class).invoke(am, "payload.prop");
+            ByteArrayOutputStream b = new ByteArrayOutputStream(); byte[] buf = new byte[4096];
+            for (int n; (n = in.read(buf)) > 0; ) b.write(buf, 0, n);
+            in.close();
+            for (String l : b.toString("UTF-8").split("\n")) if (l.startsWith("versionCode=")) return (int) parseNum(l.substring(12));
+        } catch (Throwable t) { }
+        return -1;
+    }
+    static long parseNum(String s) { try { return Long.parseLong(s.trim()); } catch (Exception e) { return -1; } }
+
     // Unpack the module (bundled in the APK as payload.tar) to /data/thor_tuner and run its no-Magisk installer.
+    // Extracted beside the old copy and swapped in whole: writing over files a running daemon has open (thorgov.dex) crashes it.
+    // Returns "" when the install did not produce a module.
     String selfInstall() {
         try {
             File tar = new File(filesDir, "payload.tar");
@@ -76,10 +95,12 @@ public class MainActivity extends Activity {
             }
             in.close();
             // tar lives in the app's files dir, which root can read; extract and install as root via pservice.
-            rootExec("mkdir -p /data/thor_tuner && tar -xf " + tar.getAbsolutePath()
-                    + " -C /data/thor_tuner && sh /data/thor_tuner/install_nomagisk.sh", null);
+            String n = "/data/thor_tuner.new", o = "/data/thor_tuner.old", m = "/data/thor_tuner";
+            rootExec("rm -rf " + n + " && mkdir -p " + n + " && tar -xf " + tar.getAbsolutePath() + " -C " + n + " && [ -f " + n + "/tt.sh ]"
+                    + " && rm -rf " + o + " && { [ ! -d " + m + " ] || mv " + m + " " + o + "; } && mv " + n + " " + m + " && rm -rf " + o
+                    + " && sh " + m + "/install_nomagisk.sh", null);
             tar.delete();
-            return "/data/thor_tuner";
+            return rootExec("[ -f " + m + "/tt.sh ] && echo ok", null).trim().equals("ok") ? m : "";
         } catch (Throwable t) {
             return "";
         }
@@ -169,9 +190,10 @@ public class MainActivity extends Activity {
     }
 
     String pserverExec(String cmd, String stdin) {
+        File f = null;
         try {
-            if (stdin != null) {
-                File f = new File(filesDir, ".stdin");
+            if (stdin != null) { // one file per call: the page runs several commands at once
+                f = File.createTempFile("stdin", null, filesDir);
                 try (FileOutputStream o = new FileOutputStream(f)) { o.write(stdin.getBytes("UTF-8")); }
                 cmd = cmd + " < " + f.getAbsolutePath();
             }
@@ -190,6 +212,8 @@ public class MainActivity extends Activity {
             }
         } catch (Throwable t) {
             return "ERROR " + t;
+        } finally {
+            if (f != null) f.delete();
         }
     }
 

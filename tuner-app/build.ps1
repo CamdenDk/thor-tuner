@@ -16,6 +16,7 @@ $payload = "$app\assets\payload.tar"
 if (Test-Path $payload) { Remove-Item $payload -Force }
 & tar.exe --format=ustar -cf $payload -C $mod --exclude="ThorTuner.apk" --exclude="./logs" --exclude="*.log" .
 if ($LASTEXITCODE) { throw "payload.tar failed" }
+Copy-Item "$mod\module.prop" "$app\assets\payload.prop" -Force   # bundled versionCode: the app updates /data/thor_tuner when it is newer
 
 # 1. Resources + manifest (linked against the Thor's own framework-res.apk)
 & $aapt2 compile --dir "$app\res" -o "$out\res.zip"
