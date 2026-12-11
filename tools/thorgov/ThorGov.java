@@ -101,7 +101,8 @@ public class ThorGov {
     static int ci(String k, int def) { return (int) num(cfg.getOrDefault(k, ""), def); }
 
     static Properties props(String p) { Properties x = new Properties(); try (FileInputStream in = new FileInputStream(p)) { x.load(in); } catch (Exception e) {} return x; }
-    static void save(Properties x, String p) { try (FileOutputStream o = new FileOutputStream(p + ".tmp")) { x.store(o, null); } catch (Exception e) { return; } new File(p + ".tmp").renameTo(new File(p)); }
+    static void save(Properties x, String p) { if (testing && p.startsWith(D + "/")) return; // the self-test is a second process: saving its copies clobbered the live daemon's state (the heat-dim brightness note -> top screen left at 40%) and learned clocks
+        try (FileOutputStream o = new FileOutputStream(p + ".tmp")) { x.store(o, null); } catch (Exception e) { return; } new File(p + ".tmp").renameTo(new File(p)); }
 
     // ---------------- binder services (hidden APIs through reflection; app_process has no hidden-API limits)
     static Object svc(String n) throws Exception { return Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, n); }
