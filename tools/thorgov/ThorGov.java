@@ -923,7 +923,7 @@ public class ThorGov {
     // ---------------- session (the app currently rendering)
     static String sPkg, sKey, sLayer, hzMode = "base"; // sKey = what is learned: the package, or package#game in an emulator
     static int target, settle, good, noGain, lowFpsTicks, upTicks, ticks;
-    static long limAt; static int limFps; // > 0: the game can't reach the target here (emulator, CPU-limited port) and holds ~this rate: clocks are judged against it, so they come down instead of sitting at max for nothing
+    static long limAt, limClr, limMsg; static int limFps; static boolean limOk = true; // limOk false: ticks spent waiting out a raise, not raises that failed (they don't prove a limit) // > 0: the game can't reach the target here (emulator, CPU-limited port) and holds ~this rate: clocks are judged against it, so they come down instead of sitting at max for nothing
     static long sStart, lastLowerAt, lastLoweredAt;
     static Dom lastLowered; static boolean lastParked, lastBig; // lastBig: a light-load jump of > 2 steps
     static boolean searching; static int defTicks;
@@ -985,7 +985,7 @@ public class ThorGov {
             // held heat ceilings: the next session starts from them (+1) instead of full clocks, so no hot sawtooth first
             StringBuilder h = new StringBuilder(); boolean held = false;
             for (Dom d : doms) { h.append(h.length() > 0 ? "," : "").append(d.tceil); if (d.tceil < d.top) held = true; }
-            if (held) learn.setProperty(sKey + ".heat", h.toString()); else learn.remove(sKey + ".heat");
+            if (held) learn.setProperty(sKey + ".heat", h.toString()); else if (System.currentTimeMillis() - sStart > 900000) learn.remove(sKey + ".heat"); // a short cool session proves nothing: keep what long play learned
             StringBuilder hv = new StringBuilder(), lt = new StringBuilder(); boolean known = false;
             for (Dom d : doms) { hv.append(hv.length() > 0 ? "," : "").append(d.heavyLvl); lt.append(lt.length() > 0 ? "," : "").append(d.lightLvl); if (d.heavyLvl != Integer.MIN_VALUE || d.lightLvl != Integer.MIN_VALUE) known = true; }
             if (known && curHz > 0) learn.setProperty(sKey + "@" + curHz + ".scene", hv + ";" + lt);
@@ -1211,7 +1211,7 @@ public class ThorGov {
             if (ddrUp && ms - ddrAt >= 3000 && fps <= fpsAtDdr + 2) { // a higher memory floor didn't lift fps: back, not again for 60 s
                 ddrUp = false; ddrLvl = 0; ddrBlock = ms + 600000; markDirty(); log(sKey + " memory floor didn't help: back to scaling, not again for 10 min"); appLimited(); return;
             }
-            if (ms < raiseHold) { appLimited(); return; } // clocks didn't help just now: wait 20 s before trying again
+            if (ms < raiseHold) { limOk = false; appLimited(); limOk = true; return; } // clocks didn't help just now: wait 20 s before trying again
             // every saturated domain (CPU cluster and/or GPU) goes up together: raising only one leaves the other limiting fps
             boolean big = fps < tg * 0.8;
             raised.clear(); for (Dom d : doms) if (d.util >= 0.85 && canRaise(d)) raised.add(d);
@@ -1266,7 +1266,7 @@ public class ThorGov {
         }
         defTicks = 0; noGain = 0; // fps held: the last raise stays, and is what this demanding area needs
         if (limFps > 0 && fpsHist.size() >= 8) { double a = avgFps(8); // the game got faster here: hold the higher rate (or the full target again)
-            if (a >= target - Math.max(3, target * 0.1)) { limFps = 0; log(sPkg + " reaches " + target + " fps again"); } else if (a > limFps + 4) limFps = (int) a; }
+            if (a >= target - Math.max(2, target * 0.05)) { limFps = 0; limClr = ms; } /* near the full rate only: 98-115 swings must not flap */ else if (a > limFps + 4) limFps = (int) a; }
         ddrUp = false; if (ddrLvl > 0 && ms - ddrAt > 20000 && ms - lastRaisedAt > 20000) { ddrLvl--; ddrAt = ms; markDirty(); } // memory floor drifts back down 1 step / 20 s clean
         for (Dom d : raised) d.heavyLvl = Math.max(d.heavyLvl, d.lvl()); raised.clear();
         if (lastLowered != null && ms - lastLoweredAt > 8000) { // held: that step stays, remembered for this kind of scene
@@ -1475,8 +1475,9 @@ public class ThorGov {
         noGain = 0;
         double a = avgFps(8); int t = snap(a, curHz);
         if (t > 0 && t < target) { target = t; limFps = 0; log(sPkg + " target " + t + " (app-limited)"); osd(appName(sPkg) + " runs at " + t + " fps here, holding that"); }
-        else if (t < 0 && a >= 10 && (limFps == 0 || a < limFps - 2)) { // between tiers (RotMG under FEX ~45 at 60): max clocks can't fix it, so find the lowest clocks that keep this rate
-            limFps = (int) a; limAt = testMs > 0 ? testMs : System.currentTimeMillis(); log(sPkg + " can't reach " + target + " fps (holds ~" + limFps + "): lowest clocks that keep " + limFps); osd(appName(sPkg) + " can't reach " + target + " fps here (~" + limFps + "): saving power at that rate"); }
+        else if (limOk && t < 0 && a >= 10 && (limFps == 0 || a < limFps - 2) && (testMs > 0 || System.currentTimeMillis() - limClr > 60000)) { // a minute after it reached the full rate // between tiers (RotMG under FEX ~45 at 60): max clocks can't fix it, so find the lowest clocks that keep this rate
+            boolean first = limFps == 0; limFps = (int) a; limAt = testMs > 0 ? testMs : System.currentTimeMillis();
+            if (first && limAt - limMsg > 300000) { limMsg = limAt; log(sPkg + " can't reach " + target + " fps (holds ~" + limFps + "): lowest clocks that keep " + limFps); osd(appName(sPkg) + " can't reach " + target + " fps here (~" + limFps + "): saving power at that rate"); } }
     }
 
     static double avgFps(int n) { double a = 0; int k = 0; for (Iterator<Integer> it = fpsHist.descendingIterator(); it.hasNext() && k < n; k++) a += it.next(); return k == 0 ? 0 : a / k; }
