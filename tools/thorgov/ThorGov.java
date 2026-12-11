@@ -789,7 +789,7 @@ public class ThorGov {
             changedAt = System.currentTimeMillis(); log(sKey + " set to Auto Hz in Thor Manager"); osd(appName(sPkg) + ": Auto Hz (saved for this game)"); return; }
         user.setProperty(sKey + ".hz", String.valueOf(hz)); save(user, D + "/gov_user.prop"); hzMode = "set";
         changedAt = System.currentTimeMillis(); log(sKey + " set to " + hz + " Hz in Thor Manager"); osd(appName(sPkg) + ": " + hz + " Hz (saved for this game)");
-        if (hz != curHz) { setHz(hz); limFps = 0; target = capT(hz); settle = 8; fpsHist.clear(); initCaps(sKey, hz); }
+        if (hz != curHz) { setHz(hz); target = capT(hz); settle = 8; fpsHist.clear(); initCaps(sKey, hz); }
     }
     // Auto Hz (user 2026-12-07): 60 Hz while the game shows <= 60 fps (lower clocks), 120 only while it draws more.
     // At 60 Hz a game pinned at 60 can't show it wants more, so it is tried at 120 for ~4 s: 5 s after a loading dip
@@ -821,7 +821,7 @@ public class ThorGov {
     }
     static void autoSwitch(int hz, long ms) {
         log(sKey + " auto " + curHz + " -> " + hz + " Hz" + (autoProbe ? " (trying 120)" : ""));
-        setHz(hz); limFps = 0; target = capT(hz); settle = 8; fpsHist.clear(); initCaps(sKey, hz); autoAt = changedAt = ms;
+        setHz(hz); target = capT(hz); settle = 8; fpsHist.clear(); initCaps(sKey, hz); autoAt = changedAt = ms;
     }
     // Game settings tab: Android's per-game GameManager overlay (render downscale + frame-rate override), set as root.
     // Works for OpenGL and Vulkan games alike (verified Brawl GL 540x960, Warframe Vulkan 960x528 and 31 fps at 30);
@@ -923,7 +923,6 @@ public class ThorGov {
     // ---------------- session (the app currently rendering)
     static String sPkg, sKey, sLayer, hzMode = "base"; // sKey = what is learned: the package, or package#game in an emulator
     static int target, settle, good, noGain, lowFpsTicks, upTicks, ticks;
-    static long limAt, limClr, limMsg; static int limFps; static boolean limOk = true; // limOk false: ticks spent waiting out a raise, not raises that failed (they don't prove a limit) // > 0: the game can't reach the target here (emulator, CPU-limited port) and holds ~this rate: clocks are judged against it, so they come down instead of sitting at max for nothing
     static long sStart, lastLowerAt, lastLoweredAt;
     static Dom lastLowered; static boolean lastParked, lastBig; // lastBig: a light-load jump of > 2 steps
     static boolean searching; static int defTicks;
@@ -948,7 +947,7 @@ public class ThorGov {
             if (ht.length == doms.size()) d.tceil = (int) Math.max(d.top / 3, Math.min(d.top, num(ht[i], d.top) + 1));
         }
         if (ht.length == doms.size()) log(sKey + " starts at its learned heat ceilings " + capStr());
-        sessCap = fpsCapOf(pkg); limFps = 0; target = capT(curHz > 0 ? curHz : hz); settle = 8; sessWh = 0; sessDis = 0; paused = false;
+        sessCap = fpsCapOf(pkg); target = capT(curHz > 0 ? curHz : hz); settle = 8; sessWh = 0; sessDis = 0; paused = false;
         log("session " + sKey + " hz=" + curHz + " (" + hzMode + ") caps=" + capStr() + (searching ? " searching" : " saved"));
         osd(appName(pkg) + ": " + curHz + " Hz" + ("default".equals(hzMode) ? " (60/120 in Game settings)" : ""));
     }
@@ -1150,9 +1149,7 @@ public class ThorGov {
         if (!on("gov")) { for (Dom d : doms) { d.cap = d.top; d.park = 0; } }
         if (settle > 0) { settle--; return; }
 
-        if (limFps > 0 && ms - limAt > 300000) limFps = 0; // every 5 min: see whether the full rate is reachable again (heat ceilings, a lighter area)
-        int tg = limFps > 0 ? Math.min(limFps, target) : target;
-        boolean deficit = fps < tg - (limFps > 0 ? Math.max(2, tg * 0.05) : Math.max(3, tg * 0.1)) || jank >= 3; // holding an app-limited rate: tighter, so saving power costs at most ~5% // user 2026-12-08: odd stutters are fine, only a real fps drop or a stutter streak raises clocks
+        boolean deficit = fps < target - Math.max(3, target * 0.1) || jank >= 3; // user 2026-12-08: odd stutters are fine, only a real fps drop or a stutter streak raises clocks
         // app runs faster than the target we settled on (e.g. menu 30 -> gameplay 60): follow it up
         if (fps > target + 3 && target < curHz) { if (++upTicks >= 8) { target = Math.min(capT(curHz), tierAbove(fps, curHz)); upTicks = 0; log(sPkg + " target up " + target); osd(appName(sPkg) + " now runs at " + target + " fps"); } } else upTicks = 0;
 
@@ -1179,7 +1176,7 @@ public class ThorGov {
         boolean burst = false;
         if (jank > 0 && prevJank == 0) { hitchAt.addLast(ms); while (ms - hitchAt.peekFirst() > 20000) hitchAt.removeFirst(); if (hitchAt.size() >= 6) { burst = true; hitchAt.clear(); } }
         prevJank = jank;
-        if (deficit && ++defTicks < (fps < tg * 0.8 ? 2 : 5) && !burst) return; // one hitch: wait, neither good nor bad
+        if (deficit && ++defTicks < (fps < target * 0.8 ? 2 : 5) && !burst) return; // one hitch: wait, neither good nor bad
         if (deficit || burst) {
             defTicks = 0; good = 0;
             if (lastLowered != null && ms - lastLoweredAt < 8000) { // the step down just taken caused it: undo
@@ -1211,9 +1208,9 @@ public class ThorGov {
             if (ddrUp && ms - ddrAt >= 3000 && fps <= fpsAtDdr + 2) { // a higher memory floor didn't lift fps: back, not again for 60 s
                 ddrUp = false; ddrLvl = 0; ddrBlock = ms + 600000; markDirty(); log(sKey + " memory floor didn't help: back to scaling, not again for 10 min"); appLimited(); return;
             }
-            if (ms < raiseHold) { limOk = false; appLimited(); limOk = true; return; } // clocks didn't help just now: wait 20 s before trying again
+            if (ms < raiseHold) { appLimited(); return; } // clocks didn't help just now: wait 20 s before trying again
             // every saturated domain (CPU cluster and/or GPU) goes up together: raising only one leaves the other limiting fps
-            boolean big = fps < tg * 0.8;
+            boolean big = fps < target * 0.8;
             raised.clear(); for (Dom d : doms) if (d.util >= 0.85 && canRaise(d)) raised.add(d);
             // lag with a working cluster below a parked one: the heavy thread can only speed up on the faster cluster, so wake it at its top
             // (lowering finds its clock later). RotMG under FEX: thread spread over mid (56-77%), prime parked, 42-49 fps; prime on = 60 fps
@@ -1265,8 +1262,6 @@ public class ThorGov {
             return;
         }
         defTicks = 0; noGain = 0; // fps held: the last raise stays, and is what this demanding area needs
-        if (limFps > 0 && fpsHist.size() >= 8) { double a = avgFps(8); // the game got faster here: hold the higher rate (or the full target again)
-            if (a >= target - Math.max(2, target * 0.05)) { limFps = 0; limClr = ms; } /* near the full rate only: 98-115 swings must not flap */ else if (a > limFps + 4) limFps = (int) a; }
         ddrUp = false; if (ddrLvl > 0 && ms - ddrAt > 20000 && ms - lastRaisedAt > 20000) { ddrLvl--; ddrAt = ms; markDirty(); } // memory floor drifts back down 1 step / 20 s clean
         for (Dom d : raised) d.heavyLvl = Math.max(d.heavyLvl, d.lvl()); raised.clear();
         if (lastLowered != null && ms - lastLoweredAt > 8000) { // held: that step stays, remembered for this kind of scene
@@ -1349,7 +1344,7 @@ public class ThorGov {
         simTicks(6, 100); if (mid.cap != mid.top) throw new AssertionError("raise on lag: " + mid.cap);
         simTicks(30, 100); if (mid.cap != mid.top - 1) throw new AssertionError("useless raise undone: " + mid.cap);
         simTicks(40, 100); if (mid.cap > mid.top - 1) throw new AssertionError("no raise while held: " + mid.cap); // (100 of 120 held: app-limited may lower it)
-        limFps = 0; noGain = 0; mid.cap = mid.top - 1; mid.floorLvl = 2; mid.failLvl = Integer.MIN_VALUE; mid.floorRetry = Long.MAX_VALUE; lastLowered = null; lowAlso.clear(); holdUntil = soloUntil = 0; settle = good = defTicks = 0; raiseHold = lastRaisedAt = 0; raised.clear(); simTicks(6, 100); simTicks(30, 120); if (mid.cap != mid.top) throw new AssertionError("helpful raise kept: " + mid.cap);
+        noGain = 0; mid.cap = mid.top - 1; mid.floorLvl = 2; mid.failLvl = Integer.MIN_VALUE; mid.floorRetry = Long.MAX_VALUE; lastLowered = null; lowAlso.clear(); holdUntil = soloUntil = 0; settle = good = defTicks = 0; raiseHold = lastRaisedAt = 0; raised.clear(); simTicks(6, 100); simTicks(30, 120); if (mid.cap != mid.top) throw new AssertionError("helpful raise kept: " + mid.cap);
         mid.util = 0.5; mid.cap = mid.floorLvl = 2; Dom g = gpuDom; g.cap = g.top; g.floorLvl = Integer.MIN_VALUE; holdUntil = 0; lastLowered = null;
         for (int lag = 1; lag <= 2; lag++) {
             for (int i = 0; g.cap == g.top && i < 400; i++) simTicks(1, 120);
@@ -1378,18 +1373,10 @@ public class ThorGov {
         simTicks(10, 90); if (g.cap != g.top || g.floorLvl != Integer.MIN_VALUE || g.failLvl != Integer.MIN_VALUE && g.failLvl == g.top) throw new AssertionError("light jump undone: " + g.cap + " floor " + g.floorLvl);
         // clocks all at top, still lagging: memory floor up one step; no fps gain in 3 s: back to scaling and blocked
         for (Dom d : doms) { d.cap = d.floorLvl = d.top; d.park = 0; d.util = 1.0; d.heavyLvl = Integer.MIN_VALUE; }
-        limFps = 0; noGain = 0; raised.clear(); raiseHold = lastRaisedAt = 0; lastLowered = null; ddrLvl = 0; ddrUp = false; ddrBlock = ddrAt = 0; settle = good = defTicks = 0;
+        noGain = 0; raised.clear(); raiseHold = lastRaisedAt = 0; lastLowered = null; ddrLvl = 0; ddrUp = false; ddrBlock = ddrAt = 0; settle = good = defTicks = 0;
         simTicks(2, 90); if (ddrLvl != 1) throw new AssertionError("ddr up: " + ddrLvl);
         simTicks(20, 90); if (ddrLvl != 0 || ddrBlock <= testMs) throw new AssertionError("ddr back: " + ddrLvl);
         ddrBlock = 0;
-        // can't reach 120 (holds ~90, between tiers): app-limited holds 90, so clocks come down instead of staying at top; 120 again clears it
-        for (Dom d : doms) { d.cap = d.top; d.floorLvl = d.failLvl = d.heavyLvl = d.lightLvl = Integer.MIN_VALUE; d.park = 0; d.util = 0.5; }
-        fpsHist.clear(); for (int i = 0; i < 8; i++) fpsHist.addLast(90); limFps = 0; noGain = 0; appLimited(); appLimited(); appLimited();
-        if (limFps != 90 || target != 120) throw new AssertionError("app-limited hold: " + limFps + " target " + target);
-        raised.clear(); lastLowered = null; holdUntil = raiseHold = lastRaisedAt = soloUntil = lightBlock = 0; settle = good = defTicks = 0;
-        simTicks(40, 90); boolean low = false; for (Dom d : doms) if (d.cap < d.top) low = true;
-        if (!low) throw new AssertionError("app-limited: clocks not lowered");
-        simTicks(12, 120); if (limFps != 0) throw new AssertionError("app-limited cleared: " + limFps);
         sceneTest();
         sPkg = sp; sKey = sk; testMs = 0; testFrames = null; cfg.clear(); cfg.putAll(c0); target = 0; raised.clear(); lastLowered = null; searching = false;
         for (Dom d : doms) { d.cap = d.top; d.park = 0; d.floorLvl = d.failLvl = d.heavyLvl = d.lightLvl = Integer.MIN_VALUE; d.util = 0; d.okU = 0.85; d.tceil = d.top; }
@@ -1473,11 +1460,8 @@ public class ThorGov {
     static void appLimited() {
         if (ddrUp || ++noGain < 3) return; // a memory floor on trial: judged first
         noGain = 0;
-        double a = avgFps(8); int t = snap(a, curHz);
-        if (t > 0 && t < target) { target = t; limFps = 0; log(sPkg + " target " + t + " (app-limited)"); osd(appName(sPkg) + " runs at " + t + " fps here, holding that"); }
-        else if (limOk && t < 0 && a >= 10 && (limFps == 0 || a < limFps - 2) && (testMs > 0 || System.currentTimeMillis() - limClr > 60000)) { // a minute after it reached the full rate // between tiers (RotMG under FEX ~45 at 60): max clocks can't fix it, so find the lowest clocks that keep this rate
-            boolean first = limFps == 0; limFps = (int) a; limAt = testMs > 0 ? testMs : System.currentTimeMillis();
-            if (first && limAt - limMsg > 300000) { limMsg = limAt; log(sPkg + " can't reach " + target + " fps (holds ~" + limFps + "): lowest clocks that keep " + limFps); osd(appName(sPkg) + " can't reach " + target + " fps here (~" + limFps + "): saving power at that rate"); } }
+        int t = snap(avgFps(8), curHz);
+        if (t > 0 && t < target) { target = t; log(sPkg + " target " + t + " (app-limited)"); osd(appName(sPkg) + " runs at " + t + " fps here, holding that"); }
     }
 
     static double avgFps(int n) { double a = 0; int k = 0; for (Iterator<Integer> it = fpsHist.descendingIterator(); it.hasNext() && k < n; k++) a += it.next(); return k == 0 ? 0 : a / k; }
@@ -2296,7 +2280,23 @@ public class ThorGov {
         if (!held.isEmpty()) lastInput = ms; // a stick or button held down for 15 s: still playing
         if (standby || !on("standby") || ms - lastInput < ci("standby_s", 15) * 1000L) return;
         String a = vis[0] != null && !isHome(vis[0]) ? vis[0] : vis[1] != null && !isHome(vis[1]) ? vis[1] : null, name = a == null ? "Home" : gameTitle(a);
+        if (grabsInput(a, ms)) { lastInput = ms; return; } // its pad input is invisible to us: no idle to judge
         standby = true; log("standby: " + name); ui.post(() -> standbyOn(a, name));
+    }
+    // GameHub (RotMG) reads the pad itself and grabs it (EVIOCGRAB): our reader sees nothing, so standby fired every ~40 s mid-game
+    // and the clock tests read the dips as "raise didn't help". Checked only when standby would fire, cached 60 s per app.
+    static String grabPkg; static long grabAt; static boolean grabRes;
+    static boolean grabsInput(String pkg, long ms) {
+        if (pkg == null) return false;
+        if (pkg.equals(grabPkg) && ms - grabAt < 60000) return grabRes;
+        boolean r = false; File[] ps = new File("/proc").listFiles();
+        if (ps != null) for (File p : ps) {
+            if (r || !Character.isDigit(p.getName().charAt(0))) continue;
+            String c = read(p + "/cmdline"); if (c == null || !(c.startsWith(pkg + ":") || c.startsWith(pkg + "\0") || c.trim().equals(pkg))) continue;
+            File[] fs = new File(p, "fd").listFiles(); if (fs != null) for (File f : fs) try { if (f.getCanonicalPath().startsWith("/dev/input/")) { r = true; break; } } catch (Throwable t) { }
+        }
+        if (r && !(pkg.equals(grabPkg) && grabRes)) log("standby: " + pkg + " reads the controller itself, idle can't be seen: no standby in it");
+        grabPkg = pkg; grabAt = ms; grabRes = r; return r;
     }
     static void standbyOn(String app, String name) {
         if (!standby || !sbWins.isEmpty()) return;
