@@ -963,7 +963,11 @@ public class ThorGov {
         }
         if (!on("gov")) return;
         String saved = learn.getProperty(pkg + "@" + hz);
-        if (saved == null) return;
+        if (saved == null) { // nothing learned for this game: not the full top on every domain (heat while it searches)
+            int c = pkg.indexOf('#'); String ps = c > 0 ? learn.getProperty(pkg.substring(0, c) + "@" + hz) : null; // the app's own learned clocks (GameHub, an emulator's menu)
+            String[] v = ps != null ? ps.split(",") : new String[0];
+            for (int i = 0; i < doms.size(); i++) { Dom d = doms.get(i); d.cap = i < v.length ? Math.min(d.top, Math.max(d.top / 2, d.idxAtLeast(num(v[i], d.f[d.top])))) : Math.max(0, d.top - 2); }
+            markDirty(); return; }
         searching = false; // these caps held this app before: keep them, only react to real drops or long light load
         String[] v = saved.split(",");
         int nd = doms.size();
