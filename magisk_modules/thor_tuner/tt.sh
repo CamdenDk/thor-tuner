@@ -32,12 +32,12 @@ asleep() { ! dumpsys power | grep -q 'mWakefulness=Awake'; }
 # idle = screen off, or no touch/button/controller input for 15 min
 idle() { asleep || [ "$(dumpsys power | sed -n 's/.*lastUserActivityTime=[0-9]* (\([0-9]*\) ms ago).*/\1/p' | head -1)" -ge 900000 ] 2>/dev/null; }
 batt_ok() { bs=$(cat /sys/class/power_supply/battery/status); bc=$(cat /sys/class/power_supply/battery/capacity); [ "$bs" = Charging ] || [ "$bs" = Full ] || [ "$bc" -ge 30 ]; }  # own names: sched_loop's nap must survive
-temps() {  # max CPU and GPU cluster temps, shell builtins only (forking cat per zone took 1.5 s); same sensors as the governor
+temps() {  # CPU = cpu-0-1 (AYN menu's sensor), GPU = max gpuss-*; shell builtins only (forking cat per zone took 1.5 s); same sensors as the governor
   c=0; g=0
   for z in /sys/class/thermal/thermal_zone*; do
     read -r ty < $z/type
-    case $ty in cpuss-*|gpuss-*) read -r t < $z/temp 2>/dev/null || continue
-      case $ty in cpuss-*) [ "$t" -gt $c ] && c=$t;; *) [ "$t" -gt $g ] && g=$t;; esac;; esac
+    case $ty in cpu-0-1|gpuss-*) read -r t < $z/temp 2>/dev/null || continue
+      case $ty in cpu-0-1) [ "$t" -gt $c ] && c=$t;; *) [ "$t" -gt $g ] && g=$t;; esac;; esac
   done; echo $((c / 1000)) $((g / 1000))
 }
 

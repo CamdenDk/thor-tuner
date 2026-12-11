@@ -473,8 +473,8 @@ public class ThorGov {
         File[] zs = new File("/sys/class/thermal").listFiles();
         if (zs != null) for (File z : zs) {
             String t = read(z + "/type"); if (t == null) continue;
-            // cluster sensors only: per-core cpu-x-y zones spike 20-30 C for a single sample (false thermal clamps at boot)
-            if (t.startsWith("cpuss-")) cpuZ.add(z + "/temp"); else if (t.startsWith("gpuss-")) gpuZ.add(z + "/temp");
+            // CPU = cpu-0-1, the sensor AYN's own menu shows (user 2026-12-11; spikes filtered by the min-of-2 read); GPU = gpuss-* clusters
+            if (t.equals("cpu-0-1")) cpuZ.add(z + "/temp"); else if (t.startsWith("gpuss-")) gpuZ.add(z + "/temp");
         }
     }
     static int maxT(List<String> zs) { long m = 0; for (String z : zs) m = Math.max(m, num(read(z), 0)); return (int) (m / 1000); }
