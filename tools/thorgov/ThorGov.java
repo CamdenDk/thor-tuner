@@ -912,12 +912,23 @@ public class ThorGov {
         try { String v = setting("GET_global", k, null); return v == null ? "" : v; }
         catch (Throwable e) { setCall = null; return sh("settings get global " + k).trim(); }
     }
+    // AYN's system_server deadlocks (DisplayModeDirector's refresh-rate settings observer vs a window relayout holding the display
+    // SyncRoot: whole UI frozen, watchdog) when the refresh-rate settings change mid window transition. Seen 2x on 2026-12-11, both
+    // on a game closing/restarting. So the write waits until windows settle: 1.5 s after the request, >= 3 s after the last write;
+    // flip-flops collapse into one write. curHz is the wanted rate at once (the control loop's view).
+    static volatile int hzWant = -1; static int hzSet = -1; static long hzReqAt, hzSetAt;
     static void setHz(int hz) {
         if (hz == curHz) return;
-        String v = hz + ".0";
-        if (hz < curHz) { putSys("min_refresh_rate", v); putSys("peak_refresh_rate", v); } // never leave min above peak
+        curHz = hz; hzWant = hz; hzReqAt = System.currentTimeMillis();
+        if (testing) hzWant = -1; // the self-test never writes the real refresh rate
+    }
+    static void applyHz(long ms) { // tick
+        int hz = hzWant; if (hz < 0 || ms - hzReqAt < 1500 || ms - hzSetAt < 3000) return;
+        hzWant = -1; if (hz == hzSet) return;
+        String v = hz + ".0"; int was = hzSet > 0 ? hzSet : readHz();
+        if (hz < was) { putSys("min_refresh_rate", v); putSys("peak_refresh_rate", v); } // never leave min above peak
         else { putSys("peak_refresh_rate", v); putSys("min_refresh_rate", v); }
-        curHz = hz;
+        hzSet = hz; hzSetAt = ms;
     }
     static int readHz() { try { return (int) Math.round(Double.parseDouble(getSys("peak_refresh_rate"))); } catch (Exception e) { return 120; } }
 
@@ -3233,6 +3244,7 @@ public class ThorGov {
     static String[] vis = new String[2];
     static void tick() {
         long ms = System.currentTimeMillis(), now = System.nanoTime();
+        applyHz(ms);
         if (ticks++ % 4 == 0) { loadCfg(); loadLists(); memTune(); }
         String[] rc = reqCfg; if (rc != null) { reqCfg = null; userSet(rc[0], rc[1], rc[2]); }
         String rs = reqRestart; if (rs != null) { reqRestart = null; restartGame(rs); }
@@ -3421,7 +3433,7 @@ public class ThorGov {
         for (Dom d : doms) if (d.cc != null) { String k = "ccmin_" + d.name; if (state.getProperty(k) == null) { state.setProperty(k, String.valueOf(d.ccMin0)); save(state, D + "/gov.state"); } d.ccMin0 = (int) num(state.getProperty(k), d.ccMin0); }
         if (state.getProperty("base_hz") == null) { state.setProperty("base_hz", String.valueOf(readHz())); save(state, D + "/gov.state"); }
         baseHz = Integer.parseInt(state.getProperty("base_hz", "120"));
-        curHz = readHz();
+        curHz = hzSet = readHz();
         slept = state.getProperty("slept") != null; // restored at the next screen on
         loadCfg(); loadLists();
     }
