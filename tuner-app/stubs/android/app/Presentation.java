@@ -1,0 +1,1 @@
+package android.app; public class Presentation { public Presentation(android.content.Context c, android.view.Display d) {} public void setContentView(android.view.View v) {} public void show() {} public void dismiss() {} public boolean isShowing() { return false; } public android.view.Window getWindow() { return null; } }

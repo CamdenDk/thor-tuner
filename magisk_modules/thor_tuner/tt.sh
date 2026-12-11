@@ -319,6 +319,65 @@ cmd_set() {
   case "$REBOOT_KEYS" in *" $1 "*) echo reboot;; *) echo ok;; esac
 }
 
+# ---------- system theme (v5.0): the Android colour palette from fabricated overlays (thor_oled_theme.sh did OLED only); presets below
+TONES="0 10 50 100 200 300 400 500 600 700 800 900 1000"
+theme_pal() { case $1 in
+    oled) echo "neutral1:ffffffff,ffffffff,fff2f2f2,ffe6e6e6,ffcccccc,ffb3b3b3,ff909090,ff707070,ff4a4a4a,ff1f1f1f,ff000000,ff000000,ff000000 neutral2:ffffffff,ffffffff,fff2f2f2,ffe6e6e6,ffcccccc,ffb3b3b3,ff909090,ff707070,ff4a4a4a,ff1f1f1f,ff000000,ff000000,ff000000 accent1:ffffffff,ffffffff,ffffffff,ffffffff,ffffffff,ffe0e0e0,ffbdbdbd,ff9e9e9e,ff757575,ff424242,ff1a1a1a,ff000000,ff000000 accent2:ffffffff,ffffffff,ffffffff,ffffffff,ffffffff,ffe0e0e0,ffbdbdbd,ff9e9e9e,ff757575,ff424242,ff1a1a1a,ff000000,ff000000 accent3:ffffffff,ffffffff,ffffffff,ffffffff,ffffffff,ffe0e0e0,ffbdbdbd,ff9e9e9e,ff757575,ff424242,ff1a1a1a,ff000000,ff000000" ;;
+    blue) echo "neutral1:ffffffff,ffffffff,fff1f2f4,ffe3e5e8,ffc7cbd1,ffabb1ba,ff858e9b,ff656e7b,ff434951,ff1c1e22,ff0a0b0d,ff000000,ff000000 neutral2:ffffffff,ffffffff,fff0f2f4,ffe1e5ea,ffc4cbd4,ffa6b0bf,ff7e8da2,ff5e6d82,ff3e4856,ff1a1e23,ff0a0b0d,ff000000,ff000000 accent1:ffffffff,fffafcff,ffe7f0fd,ffd0e2fb,ffaacbf8,ff7badf4,ff4c90f0,ff1d73ed,ff105cc6,ff0b428e,ff072755,ff03142a,ff000000 accent2:ffffffff,fffcfcfd,ffeef2f7,ffdde4ee,ffc1cee1,ff9fb3d1,ff7c98c0,ff5a7daf,ff466591,ff324867,ff1e2b3e,ff0f161f,ff000000 accent3:ffffffff,fffdfbfe,fff4ebfa,ffe8d6f5,ffd6b6ed,ffbf8de2,ffa864d8,ff913bce,ff762bab,ff541f7a,ff321249,ff190925,ff000000" ;;
+    cyan) echo "neutral1:ffffffff,ffffffff,fff1f3f4,ffe3e7e8,ffc7cfd1,ffabb8ba,ff85979b,ff65787b,ff434f51,ff1c2122,ff0a0c0d,ff000000,ff000000 neutral2:ffffffff,ffffffff,fff0f4f4,ffe1e8ea,ffc4d1d4,ffa6bbbf,ff7e9ca2,ff5e7c82,ff3e5256,ff1a2223,ff0a0d0d,ff000000,ff000000 accent1:ffffffff,fffafeff,ffe7f9fd,ffd0f4fb,ffaaebf8,ff7be0f4,ff4cd5f0,ff1dcaed,ff10a8c6,ff0b788e,ff074855,ff03242a,ff000000 accent2:ffffffff,fffcfdfd,ffeef5f7,ffddebee,ffc1dce1,ff9fc8d1,ff7cb5c0,ff5aa1af,ff468491,ff325e67,ff1e393e,ff0f1c1f,ff000000 accent3:ffffffff,fffbfbfe,ffedebfa,ffdbd6f5,ffbfb6ed,ff9b8de2,ff7764d8,ff543bce,ff402bab,ff2e1f7a,ff1c1249,ff0e0925,ff000000" ;;
+    green) echo "neutral1:ffffffff,ffffffff,fff1f4f2,ffe3e8e6,ffc7d1cc,ffabbab2,ff859b90,ff657b70,ff43514a,ff1c221f,ff0a0d0b,ff000000,ff000000 neutral2:ffffffff,ffffffff,fff0f4f2,ffe1eae6,ffc4d4cc,ffa6bfb2,ff7ea290,ff5e8270,ff3e564a,ff1a231f,ff0a0d0b,ff000000,ff000000 accent1:ffffffff,fffafffc,ffe7fdf2,ffd0fbe6,ffaaf8d1,ff7bf4b8,ff4cf09e,ff1ded85,ff10c66b,ff0b8e4d,ff07552e,ff032a17,ff000000 accent2:ffffffff,fffcfdfc,ffeef7f2,ffddeee6,ffc1e1d1,ff9fd1b8,ff7cc09e,ff5aaf85,ff46916b,ff32674d,ff1e3e2e,ff0f1f17,ff000000 accent3:ffffffff,fffbfcfe,ffebf2fa,ffd6e5f5,ffb6d1ed,ff8db8e2,ff649ed8,ff3b85ce,ff2b6bab,ff1f4c7a,ff122e49,ff091725,ff000000" ;;
+    purple) echo "neutral1:ffffffff,ffffffff,fff2f1f4,ffe6e3e8,ffccc7d1,ffb2abba,ff90859b,ff70657b,ff4a4351,ff1f1c22,ff0b0a0d,ff000000,ff000000 neutral2:ffffffff,ffffffff,fff2f0f4,ffe6e1ea,ffccc4d4,ffb2a6bf,ff907ea2,ff705e82,ff4a3e56,ff1f1a23,ff0b0a0d,ff000000,ff000000 accent1:ffffffff,fffcfaff,fff2e7fd,ffe5d0fb,ffd1aaf8,ffb87bf4,ff9e4cf0,ff851ded,ff6b10c6,ff4c0b8e,ff2e0755,ff17032a,ff000000 accent2:ffffffff,fffcfcfd,fff2eef7,ffe6ddee,ffd1c1e1,ffb89fd1,ff9e7cc0,ff855aaf,ff6b4691,ff4c3267,ff2e1e3e,ff170f1f,ff000000 accent3:ffffffff,fffefbfc,fffaebf2,fff5d6e6,ffedb6d1,ffe28db8,ffd8649e,ffce3b85,ffab2b6b,ff7a1f4d,ff49122e,ff250917,ff000000" ;;
+    pink) echo "neutral1:ffffffff,ffffffff,fff4f1f2,ffe8e3e6,ffd1c7cc,ffbaabb2,ff9b8590,ff7b6570,ff51434a,ff221c1f,ff0d0a0b,ff000000,ff000000 neutral2:ffffffff,ffffffff,fff4f0f2,ffeae1e6,ffd4c4cc,ffbfa6b2,ffa27e90,ff825e70,ff563e4a,ff231a1f,ff0d0a0b,ff000000,ff000000 accent1:ffffffff,fffffafc,fffde7f2,fffbd0e6,fff8aad1,fff47bb8,fff04c9e,ffed1d85,ffc6106b,ff8e0b4d,ff55072e,ff2a0317,ff000000 accent2:ffffffff,fffdfcfc,fff7eef2,ffeedde6,ffe1c1d1,ffd19fb8,ffc07c9e,ffaf5a85,ff91466b,ff67324d,ff3e1e2e,ff1f0f17,ff000000 accent3:ffffffff,fffefcfb,fffaf2eb,fff5e6d6,ffedd1b6,ffe2b88d,ffd89e64,ffce853b,ffab6b2b,ff7a4c1f,ff492e12,ff251709,ff000000" ;;
+    red) echo "neutral1:ffffffff,ffffffff,fff4f1f1,ffe8e3e3,ffd1c7c7,ffbaabab,ff9b8585,ff7b6565,ff514343,ff221c1c,ff0d0a0a,ff000000,ff000000 neutral2:ffffffff,ffffffff,fff4f0f0,ffeae1e1,ffd4c4c4,ffbfa6a6,ffa27e7e,ff825e5e,ff563e3e,ff231a1a,ff0d0a0a,ff000000,ff000000 accent1:ffffffff,fffffafa,fffde7e7,fffbd0d0,fff8aaaa,fff47b7b,fff04c4c,ffed1d1d,ffc61010,ff8e0b0b,ff550707,ff2a0303,ff000000 accent2:ffffffff,fffdfcfc,fff7eeee,ffeedddd,ffe1c1c1,ffd19f9f,ffc07c7c,ffaf5a5a,ff914646,ff673232,ff3e1e1e,ff1f0f0f,ff000000 accent3:ffffffff,fffefefb,fffafaeb,fff5f5d6,ffededb6,ffe2e28d,ffd8d864,ffcece3b,ffabab2b,ff7a7a1f,ff494912,ff252509,ff000000" ;;
+    orange) echo "neutral1:ffffffff,ffffffff,fff4f2f1,ffe8e5e3,ffd1ccc7,ffbab2ab,ff9b8f85,ff7b6f65,ff514943,ff221e1c,ff0d0b0a,ff000000,ff000000 neutral2:ffffffff,ffffffff,fff4f2f0,ffeae5e1,ffd4cbc4,ffbfb2a6,ffa28f7e,ff826f5e,ff56493e,ff231e1a,ff0d0b0a,ff000000,ff000000 accent1:ffffffff,fffffcfa,fffdf2e7,fffbe4d0,fff8ceaa,fff4b47b,fff0994c,ffed7e1d,ffc66510,ff8e480b,ff552b07,ff2a1603,ff000000 accent2:ffffffff,fffdfcfc,fff7f2ee,ffeee5dd,ffe1d0c1,ffd1b69f,ffc09c7c,ffaf825a,ff916946,ff674b32,ff3e2d1e,ff1f160f,ff000000 accent3:ffffffff,fffdfefb,fff3faeb,ffe7f5d6,ffd3edb6,ffbae28d,ffa2d864,ff89ce3b,ff6fab2b,ff507a1f,ff304912,ff182509,ff000000" ;;
+    gold) echo "neutral1:ffffffff,ffffffff,fff4f3f1,ffe8e7e3,ffd1cfc7,ffbab6ab,ff9b9685,ff7b7665,ff514e43,ff22201c,ff0d0c0a,ff000000,ff000000 neutral2:ffffffff,ffffffff,fff4f3f0,ffeae8e1,ffd4d0c4,ffbfb9a6,ffa2997e,ff82795e,ff56503e,ff23211a,ff0d0c0a,ff000000,ff000000 accent1:ffffffff,fffffefa,fffdf8e7,fffbf0d0,fff8e5aa,fff4d67b,fff0c74c,ffedb91d,ffc69910,ff8e6d0b,ff554107,ff2a2103,ff000000 accent2:ffffffff,fffdfdfc,fff7f4ee,ffeeeadd,ffe1d9c1,ffd1c49f,ffc0af7c,ffaf9a5a,ff917e46,ff675a32,ff3e361e,ff1f1b0f,ff000000 accent3:ffffffff,fffcfefb,ffeefaeb,ffdef5d6,ffc3edb6,ffa2e28d,ff81d864,ff60ce3b,ff4bab2b,ff367a1f,ff204912,ff102509,ff000000" ;;
+  *) return 1 ;; esac; }
+theme_apply() {
+  t=$1
+  if [ "$t" = material ]; then   # wallpaper colours (Android's own Material You) back
+    for o in $(cmd overlay list android | grep -o 'com.android.shell:oled_[a-z0-9_]*'); do cmd overlay disable $o >/dev/null 2>&1; done
+    echo material > $D/theme; rm -f /data/adb/service.d/thor_oled_theme.sh; log "theme: Material You"; return 0; fi
+  p=$(theme_pal "$t") || return 1
+  for row in $p; do g=${row%%:*}; set -- $(echo "${row#*:}" | tr , ' ')
+    for tn in $TONES; do nm=oled_${g}_$tn
+      cmd overlay fabricate --target android --name $nm android:color/system_${g}_$tn 0x1c 0x$1 >/dev/null 2>&1
+      cmd overlay enable com.android.shell:$nm >/dev/null 2>&1; cmd overlay set-priority com.android.shell:$nm highest >/dev/null 2>&1; shift
+    done; done
+  echo "$t" > $D/theme; rm -f /data/adb/service.d/thor_oled_theme.sh; log "theme: $t"   # the module keeps it from now on
+}
+theme_check() {  # boot: the saved theme still active? (an OTA or overlay reset drops it) else apply again
+  t=$(cat $D/theme 2>/dev/null); [ -n "$t" ] && [ "$t" != material ] || return 0
+  want=$(theme_pal "$t" | tr ' ' '\n' | sed -n 's/^accent1://p' | cut -d, -f8)
+  [ "$(cmd overlay lookup android android:color/system_accent1_500 2>/dev/null)" = "#$want" ] || theme_apply "$t"
+}
+# ---------- system settings page (v5.0)
+sys_get() {
+  printf '{"anim":"%s","timeout":"%s","font":"%s","night":"%s","battpct":"%s","touch":"%s","haptic":"%s","stayon":"%s","rotate":"%s","theme":"%s"}\n' \
+    "$(settings get global window_animation_scale)" "$(settings get system screen_off_timeout)" "$(settings get system font_scale)" \
+    "$(cmd uimode night 2>/dev/null | grep -q yes && echo 1 || echo 0)" "$(settings get system status_bar_show_battery_percent)" \
+    "$(settings get system sound_effects_enabled)" "$(settings get system haptic_feedback_enabled)" "$(settings get global stay_on_while_plugged_in)" \
+    "$(settings get system accelerometer_rotation)" "$(cat $D/theme 2>/dev/null || echo oled)"
+}
+sys_set() {
+  case "$2" in ''|*[!0-9.]*) echo "bad value"; return 1 ;; esac
+  case $1 in
+    anim) for k in window_animation_scale transition_animation_scale animator_duration_scale; do settings put global $k $2; done ;;
+    timeout) settings put system screen_off_timeout $2 ;;
+    font) settings put system font_scale $2 ;;
+    night) cmd uimode night $([ "$2" = 1 ] && echo yes || echo no) >/dev/null ;;
+    battpct) settings put system status_bar_show_battery_percent $2 ;;
+    touch) settings put system sound_effects_enabled $2 ;;
+    haptic) settings put system haptic_feedback_enabled $2 ;;
+    stayon) settings put global stay_on_while_plugged_in $([ "$2" = 1 ] && echo 7 || echo 0) ;;
+    rotate) settings put system accelerometer_rotation $2 ;;
+    *) echo "bad key"; return 1 ;; esac
+  log "system: $1 = $2"; echo ok
+}
+# ---------- gallery (v5.0): Thor Tuner's screenshots and clips; the app reads the files itself (storage permission granted here)
+gal_ok() { case "$1" in /sdcard/Pictures/Screenshots/ThorTuner_*.png|/sdcard/Movies/ThorTuner_*.mp4) case "$1" in *[\'\"\;\$\`\\\ ]*|*..*) return 1 ;; esac; return 0 ;; esac; return 1; }
+gal_uri() { case $1 in *.mp4) b=content://media/external/video/media ;; *) b=content://media/external/images/media ;; esac
+  id=$(content query --uri $b --projection _id --where "_data='$1'" 2>/dev/null | sed -n 's/.*_id=\([0-9]*\).*/\1/p' | head -1); [ -n "$id" ] && echo $b/$id; }
+
 case "$1" in
   boot)
     load; [ -f $D/state ] || { state_set last_clean $(now); state_set last_dexopt $(now); }   # first jobs one interval after install
@@ -328,6 +387,7 @@ case "$1" in
       [ "$speaker" = 1 ] && setprop ctl.restart audioserver     # overlay bound late; make audioserver re-read it
     fi
     apply_all >/dev/null 2>&1; install_app; apply_bottom_keys >/dev/null 2>&1
+    ( theme_check ) >/dev/null 2>&1 &
     rm -f $D/inst.busy; rmdir $D/lock 2>/dev/null
     setsid sh $M/tt.sh _sched </dev/null >/dev/null 2>&1 &
     apply_dexopt_install
@@ -405,5 +465,13 @@ case "$1" in
   glog) tail -n 60 $D/gov.log 2>/dev/null ;;
   rlog) tail -n 60 $RB/dropcache_log.txt 2>/dev/null ;;
   learned) grep -E '@[0-9]+=|\.(bound|oku)=' $D/gov_learn.prop 2>/dev/null ;;  # per-game caps/floors, CPU-GPU bound, held load
-  *) echo "usage: tt.sh boot|status [full]|set k v|fset K v|run clean|dexopt|trim|relearn|list get|set name|bg list|set|log|flog|glog|rlog|learned" ;;
+  theme) if [ -z "$2" ]; then cat $D/theme 2>/dev/null || echo oled; elif theme_apply "$2"; then echo ok; else echo "unknown theme"; fi ;;
+  sys) case $2 in get) sys_get ;; set) sys_set "$3" "$4" ;; *) echo "bad args" ;; esac ;;
+  gallery) pm grant dev.claude.thortuner android.permission.READ_EXTERNAL_STORAGE 2>/dev/null
+    for f in /sdcard/Pictures/Screenshots/ThorTuner_*.png /sdcard/Movies/ThorTuner_*.mp4; do [ -f "$f" ] && stat -c '%Y %s %n' "$f"; done | sort -rn ;;
+  share) gal_ok "$2" || { echo "bad path"; exit 1; }; u=$(gal_uri "$2"); [ -z "$u" ] && { am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$2" >/dev/null 2>&1; echo "not in the media library yet, try again"; exit 0; }
+    case $2 in *.mp4) ty=video/mp4 ;; *) ty=image/png ;; esac
+    am start -a android.intent.action.SEND -t $ty --eu android.intent.extra.STREAM $u --grant-read-uri-permission -f 0x10000000 >/dev/null 2>&1 && echo ok || echo "no app to share with" ;;
+  gdel) gal_ok "$2" || { echo "bad path"; exit 1; }; u=$(gal_uri "$2"); rm -f "$2"; [ -n "$u" ] && content delete --uri $u >/dev/null 2>&1; log "gallery: deleted ${2##*/}"; echo ok ;;
+  *) echo "usage: tt.sh boot|status [full]|set k v|fset K v|run clean|dexopt|trim|relearn|list get|set name|bg list|set|log|flog|glog|rlog|learned|theme [name]|sys get|set k v|gallery|share f|gdel f" ;;
 esac

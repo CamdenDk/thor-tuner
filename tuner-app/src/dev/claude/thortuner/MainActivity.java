@@ -42,7 +42,7 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, String url) { return true; }
         });
-        web.addJavascriptInterface(new Bridge(), "Root");
+        web.addJavascriptInterface(new Bridge(web), "Root");
         setContentView(web);
         new Thread(this::initRoot, "init-root").start();
         web.loadUrl("file:///android_asset/index.html");
@@ -107,17 +107,42 @@ public class MainActivity extends Activity {
     }
 
     // the page polls tt.sh status (a root shell) every 1-4 s: stop its timers whenever the app isn't on screen
-    @Override protected void onPause() { super.onPause(); if (web != null) { web.onPause(); web.pauseTimers(); } }
-    @Override protected void onResume() { super.onResume(); if (web != null) { web.resumeTimers(); web.onResume(); } }
+    @Override protected void onPause() { super.onPause(); hideBottom(); if (web != null) { web.onPause(); web.pauseTimers(); } }
+    @Override protected void onResume() { super.onResume(); if (web != null) { web.resumeTimers(); web.onResume(); } showBottom(); }
+
+    // ---- bottom screen (v5.0, user 2026-12-11 "make the app dual screen"): the same page in its #bottom layout, in a Presentation
+    // on the second display while the app is open: live status, big page buttons that drive the top screen, recent captures.
+    WebView bweb; Object pres;
+    void showBottom() {
+        if (pres != null) return;
+        try {
+            Object dm = getClass().getMethod("getSystemService", String.class).invoke(this, "display");
+            Object[] ds = (Object[]) dm.getClass().getMethod("getDisplays", String.class).invoke(dm, "android.hardware.display.category.PRESENTATION");
+            if (ds == null || ds.length == 0) return;
+            android.app.Presentation p = new android.app.Presentation(this, (android.view.Display) ds[0]);
+            bweb = new WebView(this); bweb.setBackgroundColor(0xFF000000);
+            WebSettings s = bweb.getSettings(); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
+            bweb.setWebViewClient(new WebViewClient() { @Override public boolean shouldOverrideUrlLoading(WebView v, String url) { return true; } });
+            bweb.addJavascriptInterface(new Bridge(bweb), "Root");
+            bweb.loadUrl("file:///android_asset/index.html#bottom");
+            p.setContentView(bweb); p.show(); pres = p;
+        } catch (Throwable t) { pres = null; bweb = null; }
+    }
+    void hideBottom() { try { if (pres != null) ((android.app.Presentation) pres).dismiss(); } catch (Throwable t) { } pres = null; bweb = null; }
 
     class Bridge {
+        final WebView w; // the page that called: results go back to it
+        Bridge(WebView w) { this.w = w; }
+        // bottom screen -> top screen: open a page (or start the tour) up there
+        @JavascriptInterface
+        public void nav(final String page) { if (page.matches("[a-z]+")) web.post(() -> web.evaluateJavascript("go(" + quote(page) + ")", null)); }
         // Runs "tt.sh <args>" as root on a worker thread, then calls window.done(id, output) in the page.
         @JavascriptInterface
         public void tt(final int id, final String args, final String stdin) {
             new Thread(() -> {
                 try { ready.await(); } catch (InterruptedException e) { return; }
                 String out = rootExec(ttCmd + args, stdin);
-                web.post(() -> web.evaluateJavascript("done(" + id + "," + quote(out) + ")", null));
+                w.post(() -> w.evaluateJavascript("done(" + id + "," + quote(out) + ")", null));
             }).start();
         }
         // ---- updates (user 2026-12-11): the page shows a banner when GitHub has a newer release; one tap downloads and installs it.

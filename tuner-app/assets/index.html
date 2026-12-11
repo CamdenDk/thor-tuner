@@ -109,26 +109,85 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;margin-top:4px}
 #upd .btn{padding:10px 20px;font-size:14px;white-space:nowrap}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(10px);background:#fff;color:#000;padding:9px 18px;border-radius:999px;font-weight:650;opacity:0;transition:.22s;pointer-events:none}
 #toast.show{opacity:1;transform:translateX(-50%)}
+/* v5.0 motion: pages slide in, cards stagger, every change answers (haptic tick + "Applied" badge) */
+@keyframes pin{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+#content>*{animation:pin .32s cubic-bezier(.2,.8,.2,1) both}#content>*:nth-child(2){animation-delay:.04s}#content>*:nth-child(3){animation-delay:.08s}#content>*:nth-child(4){animation-delay:.12s}
+.cols>div>.card{animation:pin .34s cubic-bezier(.2,.8,.2,1) both}.cols>div>.card:nth-child(2){animation-delay:.05s}.cols>div>.card:nth-child(3){animation-delay:.1s}
+nav button{transition:background .18s,color .18s,transform .12s}nav button:active,.btn:active,.preset:active,.thumb:active{transform:scale(.97)}
+.btn{transition:transform .12s,opacity .12s}
+.sw::after{transition:.22s cubic-bezier(.3,1.4,.5,1)}
+.row{position:relative;transition:background .3s}.row.ok{background:linear-gradient(90deg,rgba(52,211,153,.10),transparent 70%)}.row.bad{animation:shake .3s}
+@keyframes shake{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+.badge{position:absolute;right:62px;top:50%;transform:translateY(-50%) scale(.8);opacity:0;font:650 11px Inter;color:var(--ok);letter-spacing:.5px;transition:.25s;pointer-events:none}
+.row.ok .badge{opacity:1;transform:translateY(-50%) scale(1)}
+.hero{background:radial-gradient(120% 140% at 0% 0%,#14251f 0%,#0b0b0b 55%);border:1px solid var(--line);border-radius:16px;padding:16px 18px;margin-bottom:12px;display:flex;gap:16px;align-items:center}
+.hero b{font-size:16px}.hero p{color:var(--dim);font-size:13px;margin-top:3px;max-width:76ch}.hero .btn{margin-left:auto;white-space:nowrap}
+.how{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:4px 0 12px}
+.how div{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:12.5px;color:var(--dim)}.how b{display:block;color:var(--text);font-size:13.5px;margin-bottom:2px}
+/* presets (themes, animation speed) */
+.presets{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:10px;padding:8px 0 12px}
+.preset{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:10px;text-align:left;color:var(--text);font:600 13.5px Inter;outline:none;transition:border-color .2s,transform .12s}
+.preset.on{border-color:#fff;box-shadow:0 0 0 1px #fff inset}.preset small{display:block;color:var(--dim);font-weight:400;font-size:11.5px;margin-top:2px}
+.sws{display:flex;gap:4px;margin-bottom:8px}.sws i{flex:1;height:30px;border-radius:7px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;padding:6px 0 10px}.chips button{background:#111;border:1px solid var(--line2);color:var(--text);border-radius:999px;padding:7px 14px;font:600 13px Inter;outline:none;transition:.15s}.chips button.on{background:#fff;color:#000;border-color:#fff}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:28px;background:transparent;outline:none}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,#fff var(--p,50%),#262626 var(--p,50%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:#fff;margin-top:-8px;box-shadow:0 0 0 4px rgba(255,255,255,.12)}
+.slv{font:700 15px var(--mono);min-width:64px;text-align:right}
+/* gallery */
+.ggrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.thumb{position:relative;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:#0b0b0b;border:1px solid var(--line);transition:transform .12s}
+.thumb img,.thumb video{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.thumb .cap{position:absolute;left:0;right:0;bottom:0;padding:16px 9px 6px;background:linear-gradient(transparent,rgba(0,0,0,.85));font-size:11.5px;color:#ddd}
+.thumb .play{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px;border-radius:50%;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center}
+.thumb .play::after{content:"";border-left:14px solid #fff;border-top:9px solid transparent;border-bottom:9px solid transparent;margin-left:4px}
+#viewer{position:fixed;inset:0;background:rgba(0,0,0,.94);display:none;flex-direction:column;z-index:20;opacity:0;transition:opacity .2s}
+#viewer.on{display:flex}#viewer.vis{opacity:1}
+#viewer .stage{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;padding:14px}
+#viewer img,#viewer video{max-width:100%;max-height:100%;border-radius:10px;transform:scale(.96);transition:transform .25s cubic-bezier(.2,.8,.2,1)}#viewer.vis img,#viewer.vis video{transform:none}
+#viewer .bar{display:flex;gap:10px;padding:10px 16px 16px;align-items:center}#viewer .bar .t{flex:1;color:var(--dim);font-size:13px}
+/* tour */
+#tour{position:fixed;inset:0;z-index:30;display:none}#tour.on{display:block}
+#tour .hole{position:fixed;border-radius:12px;box-shadow:0 0 0 9999px rgba(0,0,0,.78);transition:all .35s cubic-bezier(.2,.8,.2,1);pointer-events:none}
+#tour .tip{position:fixed;max-width:380px;background:#fff;color:#000;border-radius:14px;padding:14px 16px;transition:all .35s cubic-bezier(.2,.8,.2,1);box-shadow:0 10px 40px rgba(0,0,0,.5)}
+#tour .tip b{display:block;font-size:16px;margin-bottom:4px}#tour .tip p{font-size:13.5px;color:#333}
+#tour .tip .tb{display:flex;gap:8px;margin-top:12px;align-items:center}#tour .tip .tb span{margin-right:auto;color:#777;font:600 12px var(--mono)}
+#tour .tip button{border:0;border-radius:9px;padding:8px 14px;font:650 13px Inter;background:#000;color:#fff}#tour .tip button.sk{background:#eee;color:#000}
+#busy{position:fixed;inset:0;background:rgba(0,0,0,.7);display:none;align-items:center;justify-content:center;z-index:25;flex-direction:column;gap:14px}#busy.on{display:flex}
+#busy i{width:42px;height:42px;border-radius:50%;border:3px solid #333;border-top-color:#fff;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+body.bot{padding:10px 12px;gap:8px;overflow:hidden;font-size:13px}
+#bh{display:flex;flex-direction:column;gap:6px}#bh .bt{display:flex;align-items:baseline;gap:10px}#bh .bt b{font-size:17px}#bh .bt span{color:var(--dim);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#blive{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}#blive div{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:5px 8px}
+#blive small{display:block;font-size:9.5px;letter-spacing:1px;text-transform:uppercase;color:var(--mute)}#blive b{font:700 19px var(--mono);display:block}#blive i{font-style:normal;font-size:10px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+#bgrid{flex:1;display:grid;grid-template-columns:repeat(4,1fr);gap:6px;min-height:0}
+#bgrid button{background:var(--card);border:1px solid var(--line);border-radius:12px;color:var(--text);font:600 12px Inter;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;outline:none;transition:transform .1s,background .15s}
+#bgrid button span{font-size:17px;opacity:.85}#bgrid button.on{background:#fff;color:#000;border-color:#fff}#bgrid button:active{transform:scale(.95)}
+#bcap{display:flex;gap:6px;height:44px}#bcap img,#bcap video{height:44px;aspect-ratio:16/9;object-fit:cover;border-radius:7px;border:1px solid var(--line)}
 </style></head><body>
 <header>
   <div class="term"><div class="txt mono"><span class="p">&gt;</span><span id="typed"></span><span class="cur" id="cur"></span></div></div>
   <span class="chip" id="c_cpu">CPU <b>-</b></span><span class="chip" id="c_gpu">GPU <b>-</b></span><span class="chip" id="c_bat">Battery <b>-</b></span>
+  <button class="btn sec" id="tourb" style="padding:6px 14px;font-size:13px">Tour</button>
   <button class="btn" id="recb" style="padding:6px 14px;font-size:13px">Recommended settings</button>
 </header>
 <div id="upd"><div class="t"><b id="updT"></b><span id="updS"></span></div><button class="btn" id="updB">Update now</button></div>
 <main><nav id="nav"></nav><div id="content"></div></main>
 <div id="toast"></div>
+<div id="viewer"><div class="stage" id="vst"></div><div class="bar"><span class="t" id="vt"></span><button class="btn sec" id="vprev">‹</button><button class="btn sec" id="vnext">›</button><button class="btn sec" id="vshare">Share</button><button class="btn sec" id="vdel">Delete</button><button class="btn" id="vclose">Close</button></div></div>
+<div id="tour"><div class="hole"></div><div class="tip"><b></b><p></p><div class="tb"><span></span><button class="sk">Skip</button><button class="nx">Next</button></div></div></div>
+<div id="busy"><i></i><div id="busyT"></div></div>
 <script>
 // Row: [kind, key, label, description, extra, opt]  kind t = Thor Tuner key, f = Frosty key; extra: "reboot" | options array | "num"
 // opt {parent:key}: sub-option, hidden while its parent (same kind) is off. Card: [title, rows, buttons, last-run key]
 const CATS=[
- {id:"dash",ic:"◉",name:"Dashboard"},
- {id:"perf",ic:"◎",name:"Performance",sub:"Clocks, cores, refresh rate and heat while you play. Per-game frame rate, resolution and clocks are in Thor Manager (AYN button).",learned:true,cards:[
-  ["Governor",[
-   ["t","gov","Frame-paced clocks","Lowest CPU/GPU clocks that keep every frame on time, learned per game"],
-   ["t","core_park","Park unneeded cores","Pauses spare mid and prime cores while the frame rate holds"],
-   ["t","game_prio","Game priority","Other apps go to the little cores at low priority while a game runs"],
-   ["t","launch_boost","Launch boost","CPU at full clocks while an app or game loads, normal clocks once it runs"],
+ {id:"dash",ic:"◉",name:"Home"},
+ {id:"gallery",ic:"▣",name:"Gallery"},
+ {id:"theme",ic:"◑",name:"System theme"},
+ {id:"system",ic:"⚙",name:"System"},
+ {id:"perf",ic:"◎",name:"Performance",sub:"System-wide. Thor Tuner runs clocks, cores, memory and heat by itself: it learns every game and adapts while you play. To take over one game's CPU, GPU, cores or memory, open Thor Manager (AYN button) > Game settings > Performance.",learned:true,cards:[
+  ["Autopilot",[
+   ["t","gov","Autopilot","Picks the lowest CPU and GPU clocks that keep every frame on time, per game, live. Parks spare cores and puts the game first. Keeps the Thor under the heat limit"],
+   ["t","launch_boost","Fast app launches","Apps and games open at full CPU speed, then drop back to cool clocks"],
    ["t","mem_tune","Memory tuning","Faster page reclaim; closes cached apps if a game runs short of RAM"],
    ["t","ram_boost","RAM boost","Frees cache and GPU-usable RAM for games in the RAM boost list"]]],
   ["Refresh rate",[
@@ -137,7 +196,7 @@ const CATS=[
   ["Fan and heat",[
    ["t","gov_fan","Auto fan","Temperature curve, slow to spin down"],
    ["t","fan_profile","Fan profile","",["quiet","balanced","cool"],{parent:"gov_fan"}],
-   ["t","temp_limit","Temperature limit (°C)","Fan at full 3° below it, clocks step down from 2° below","num"]]],
+   ["t","temp_limit","Temperature limit (°C)","Never above this (85 at most). The fan, screen brightness and clocks come down before it's reached","num"]]],
   ["Kernel and memory",[
    ["f","ENABLE_KERNEL_TWEAKS","Kernel tweaks","Scheduler tuning, no debug or watchdog overhead"],
    ["f","ENABLE_RAM_OPTIMIZER","RAM optimizer","Writeback, cache pressure and watermark tuning"],
@@ -265,17 +324,17 @@ function buildNav(){
   const n=$("#nav");if(!$("#q")){n.innerHTML=`<input id="q" type="search" placeholder="Search settings"><div id="navb"></div>`;
     $("#q").oninput=e=>{query=e.target.value.trim().toLowerCase();cur=query?"search":"dash";buildNav();show()}}
   const b=$("#navb");b.innerHTML="";
-  for(const c of CATS){const x=el(`<button class="${c.id===cur?"on":""}"><span class="ic">${c.ic}</span>${c.name}</button>`);x.onclick=()=>{cur=c.id;query="";$("#q").value="";buildNav();show()};b.appendChild(x)}}
+  for(const c of CATS){const x=el(`<button data-nav="${c.id}" class="${c.id===cur?"on":""}"><span class="ic">${c.ic}</span>${c.name}</button>`);x.onclick=()=>{cur=c.id;query="";$("#q").value="";buildNav();show()};b.appendChild(x)}}
 function control(kind,k,extra){
   if(Array.isArray(extra))return`<select data-kind="${kind}" data-k="${k}">${extra.map(o=>`<option>${o}</option>`).join("")}</select>`;
-  if(extra==="num")return`<input type="number" min="1" max="365" data-kind="${kind}" data-k="${k}">`;
+  if(extra==="num")return`<input type="number" min="${NUMR[k]?NUMR[k][0]:1}" max="${NUMR[k]?NUMR[k][1]:365}" data-kind="${kind}" data-k="${k}">`;
   return`<input type="checkbox" class="sw" data-kind="${kind}" data-k="${k}">`}
 function settingsCard(title,rows,btns,last){
   const card=el(`<div class="card"><h3>${title}</h3></div>`);
   for(const [kind,k,label,desc,ex,opt] of rows){
     const extra=Array.isArray(ex)||ex==="num"?ex:null,rb=ex==="reboot",p=opt&&opt.parent||"";
     const r=REC[k],rt=r===undefined||extra==="num"&&!p?"":r==="0"?'<span class="tag">optional</span>':r==="1"||extra==="num"?'<span class="tag rec">recommended</span>':'<span class="tag rec">rec: '+r+'</span>';
-    card.appendChild(el(`<div class="row${p?" child":""}" data-parent="${p}" data-pkind="${kind}"><div class="t"><div>${label}${rb?'<span class="tag">reboot</span>':""}${rt}</div>${desc?`<small>${desc}</small>`:""}</div>${control(kind,k,extra)}</div>`));
+    card.appendChild(el(`<div class="row${p?" child":""}" data-parent="${p}" data-pkind="${kind}"><span class="badge">APPLIED ✓</span><div class="t"><div>${label}${rb?'<span class="tag">reboot</span>':""}${rt}</div>${desc?`<small>${desc}</small>`:""}</div>${control(kind,k,extra)}</div>`));
   }
   if(btns){const b=el(`<div class="btns"></div>`);for(const [l,a] of btns){const x=el(`<button class="btn sec">${l}</button>`);x.onclick=()=>tt(a).then(()=>{toast(l.endsWith(" now")?l.replace(" now","")+" started":"Done");setTimeout(refresh,1500)});b.appendChild(x)}card.appendChild(b);if(last)card.appendChild(el(`<div class="meta" data-last="${last}"></div>`))}
   return card}
@@ -291,8 +350,12 @@ function listsCard(lists){
 const norm=s=>s.toLowerCase().replace(/[^a-z0-9]/g,""); // "wifi" finds "Wi-Fi"
 function head(C,name,sub){C.appendChild(el(`<div><h2 class="sec">${name}</h2>${sub?`<p class="sub">${sub}</p>`:""}</div>`))}
 function show(){
+  try{localStorage.cur=cur}catch(e){}
   const C=$("#content");C.innerHTML="";C.scrollTop=0;
   if(cur==="dash")return dashboard(C);
+  if(cur==="gallery")return gallery(C);
+  if(cur==="theme")return themePage(C);
+  if(cur==="system")return systemPage(C);
   if(cur==="log")return logs(C);
   if(cur==="bg")return bgApps(C);
   let c=CATS.find(x=>x.id===cur);
@@ -311,13 +374,14 @@ function show(){
 }
 async function setKey(i){
   const v=i.type==="checkbox"?(i.checked?1:0):i.value,f=i.dataset.kind==="f";
-  if(i.type==="number"&&!(v>=1&&v<=365)){toast("1 to 365");return}
-  i.disabled=true;toast("Applying…");
+  const nr=NUMR[i.dataset.k]||[1,365];if(i.type==="number"&&!(+v>=nr[0]&&+v<=nr[1])){toast(nr[0]+" to "+nr[1]);fb(i,false);return}
+  i.disabled=true;
   const o=(await tt(`${f?"fset":"set"} ${i.dataset.k} ${v}`)).trim();i.disabled=false;
-  if(o==="reboot"){reboot=true;const r=$("#rb");r&&(r.style.display="block");toast("Saved · applies after reboot")}else toast(o==="ok"?"Applied":o);
+  if(o==="reboot"){reboot=true;const r=$("#rb");r&&(r.style.display="block");fb(i,true,"Saved");toast("Saved · applies after reboot")}else{fb(i,o==="ok");if(o!=="ok")toast(o)}
   refresh();
 }
 function dashboard(C){
+  C.appendChild(el(`<div class="hero"><div><b>Autopilot is on</b><p>Thor Tuner learns every game, keeps it smooth on the lowest clocks, holds the Thor under ${S.temp_limit||85}°C, puts the game first and speeds up app launches. You don't have to set anything. Press the AYN button in a game for Thor Manager.</p></div><button class="btn sec" onclick="tour(0)">How it works</button></div>`));
   C.appendChild(el(`<div class="note" id="perf"></div>`));
   const g=el(`<div class="grid"></div>`);C.appendChild(g);
   g.appendChild(liveCard());
@@ -451,7 +515,120 @@ async function refresh(full){try{const n=JSON.parse(await tt("status"+(full?" fu
     clearTimeout(arm);arm=0;rb.textContent="Applying...";rb.disabled=true;
     tt("recommended").then(o=>{o=(o||"").trim();rb.disabled=false;rb.textContent=lbl;
       if(o==="reboot"){reboot=true;const r=$("#rb");r&&(r.style.display="block");toast("Recommended applied · some need a reboot")}else toast(o==="ok"?"Recommended settings applied":o);setTimeout(refresh,800)})}}
-buildNav();show();refresh(true);(function loop(){if(!document.hidden)refresh();setTimeout(loop,cur==="dash"?1000:4000)})();
+// ---- v5.0 helpers: feedback on every change (haptic tick, row glow + badge; a shake if it failed)
+const NUMR={temp_limit:[60,85],bottom_delay:[1,30],standby_s:[5,600],clean_days:[1,365]};
+function buzz(ms){try{navigator.vibrate&&navigator.vibrate(ms||12)}catch(e){}}
+function fb(i,ok,txt){const r=i&&i.closest?i.closest(".row"):null;buzz(ok?12:[30,40,30]);if(!r)return;
+  if(ok){const b=r.querySelector(".badge");if(b&&txt)b.textContent=txt.toUpperCase()+" ✓";r.classList.remove("ok");void r.offsetWidth;r.classList.add("ok");clearTimeout(r._t);r._t=setTimeout(()=>r.classList.remove("ok"),1600)}
+  else{r.classList.remove("bad");void r.offsetWidth;r.classList.add("bad")}}
+function busy(t){$("#busyT").textContent=t||"";$("#busy").classList.toggle("on",!!t)}
+function slider(el0,v,lo,hi){el0.style.setProperty("--p",((v-lo)/(hi-lo)*100)+"%")}
+
+// ---- System theme: Android's colour palette (quick settings, settings, notifications, keyboard, every Material You app) + animation speed
+const THEMES=[["oled","OLED","Pure black, white accents",["#000","#1f1f1f","#fff","#9e9e9e"]],["blue","Blue","Black with blue",["#000","#0a0b0d","#2f7ff0","#9dc2f7"]],
+ ["cyan","Cyan","Black with cyan",["#000","#0a0c0d","#1fc2e0","#94e6f3"]],["green","Green","Black with green",["#000","#0a0d0b","#20d27a","#93f0c1"]],
+ ["purple","Purple","Black with purple",["#000","#0b0a0d","#8a3ff0","#c59df7"]],["pink","Pink","Black with pink",["#000","#0d0a0b","#f03fa0","#f79dcd"]],
+ ["red","Red","Black with red",["#000","#0d0a0a","#f03f3f","#f79d9d"]],["orange","Orange","Black with orange",["#000","#0d0b0a","#f0802f","#f7c29d"]],
+ ["gold","Gold","Black with gold",["#000","#0d0c0a","#f0c02f","#f7e29d"]],["material","Material You","Colours from your wallpaper",["#1c1b1f","#49454f","#d0bcff","#ccc2dc"]]];
+const ANIMS=[["0","Off","Instant"],["0.5","Fast","Snappy, still smooth"],["0.75","Balanced","A little softer"],["1","Normal","Android default"],["1.5","Relaxed","Slow and showy"]];
+async function themePage(C){
+  head(C,"System theme","Colours for the whole Thor: quick settings, Settings, notifications, the keyboard and apps that follow your system colours. OLED keeps blacks truly off (no glow, least battery).");
+  const c=el(`<div class="card"><h3>Theme</h3><div class="presets" id="thp"></div><div class="meta">Takes about 20 seconds. Apps already open pick it up when you reopen them.</div></div>`);C.appendChild(c);
+  const a=el(`<div class="card" style="margin-top:12px"><h3>Animation speed</h3><div class="chips" id="anp"></div>
+    <div class="row" style="border-top:0"><div class="t"><div>Speed</div><small>Window, transition and animator scale together (also Cocoon's animations). Lower = faster</small></div><span class="slv" id="anv">-</span></div>
+    <input type="range" id="anr" min="0" max="1.5" step="0.05"></div>`);C.appendChild(a);
+  const sy=JSON.parse((await tt("sys get"))||"{}");let curT=sy.theme||"oled",an=parseFloat(sy.anim);if(isNaN(an))an=1;
+  const tp=$("#thp");
+  for(const [id,n,d,sw] of THEMES){const b=el(`<button class="preset${id===curT?" on":""}"><div class="sws">${sw.map(x=>`<i style="background:${x};${x==="#000"?"box-shadow:0 0 0 1px #2a2a2a inset":""}"></i>`).join("")}</div>${n}<small>${d}</small></button>`);
+    b.onclick=async()=>{if(id===curT)return;buzz();busy("Applying "+n+"…");const o=(await tt("theme "+id)).trim();busy("");
+      if(o==="ok"){curT=id;tp.querySelectorAll(".preset").forEach(x=>x.classList.remove("on"));b.classList.add("on");buzz(20);toast(n+" theme applied")}else toast(o)};tp.appendChild(b)}
+  const r=$("#anr"),v=$("#anv"),ch=$("#anp"),show=x=>{v.textContent=x==0?"Off":x+"×";r.value=x;slider(r,x,0,1.5);ch.querySelectorAll("button").forEach(b=>b.classList.toggle("on",+b.dataset.v===+x))};
+  const set=async x=>{show(x);const o=(await tt("sys set anim "+x)).trim();buzz();toast(o==="ok"?"Animation speed "+(x==0?"off":x+"×"):o)};
+  for(const [x,n] of ANIMS){const b=el(`<button data-v="${x}">${n}</button>`);b.onclick=()=>set(x);ch.appendChild(b)}
+  r.oninput=()=>show(r.value);r.onchange=()=>set(r.value);show(an);
+}
+// ---- System: everyday Android settings in one place
+const SYSR=[["timeout","Screen timeout","How long the screen stays on without input",[["15000","15 s"],["30000","30 s"],["60000","1 min"],["120000","2 min"],["300000","5 min"],["600000","10 min"],["1800000","30 min"]]],
+ ["font","Text size","Size of text across Android","range",0.85,1.3,0.05],["night","Dark mode","Android's dark theme for apps that support it"],["battpct","Battery percentage","Shown in the status bar"],
+ ["touch","Touch sounds","Click on taps"],["haptic","Touch vibration","Small buzz on long-press and keyboard"],["stayon","Stay awake while charging","Screen never sleeps on the charger"],["rotate","Auto-rotate","Turn with the Thor"]];
+async function systemPage(C){
+  head(C,"System","Everyday Android settings, without digging through Settings. Applied instantly.");
+  const c=el(`<div class="card"><h3>Screen and sound</h3></div>`);C.appendChild(c);
+  const sy=JSON.parse((await tt("sys get"))||"{}");
+  for(const [k,l,d,x,lo,hi,st] of SYSR){let ctl;
+    if(Array.isArray(x)){ctl=`<select data-s="${k}">${x.map(([v,n])=>`<option value="${v}"${String(sy[k])===v?" selected":""}>${n}</option>`).join("")}</select>`}
+    else if(x==="range"){ctl=`<span class="slv" id="sv_${k}"></span>`}
+    else ctl=`<input type="checkbox" class="sw" data-s="${k}"${sy[k]==="1"||(k==="stayon"&&+sy[k]>0)?" checked":""}>`;
+    const r=el(`<div class="row"><span class="badge">APPLIED ✓</span><div class="t"><div>${l}</div><small>${d}</small></div>${ctl}</div>`);c.appendChild(r);
+    if(x==="range"){const s=el(`<input type="range" min="${lo}" max="${hi}" step="${st}" data-s="${k}">`);c.appendChild(s);let v=parseFloat(sy[k])||1;const lab=$("#sv_"+k);
+      const sh=z=>{lab.textContent=Math.round(z*100)+"%";s.value=z;slider(s,z,lo,hi)};sh(v);s.oninput=()=>sh(s.value)}}
+  c.querySelectorAll("[data-s]").forEach(i=>i.onchange=async()=>{const v=i.type==="checkbox"?(i.checked?1:0):i.value;const o=(await tt(`sys set ${i.dataset.s} ${v}`)).trim();fb(i.type==="range"?c.querySelector("#sv_"+i.dataset.s):i,o==="ok");if(o!=="ok")toast(o)});
+}
+// ---- Gallery: every screenshot and clip Thor Tuner saved, by game; view, share, delete
+let GAL=[],gsel="",gidx=-1;
+function galName(p){return p.split("/").pop().replace(/^ThorTuner_/,"").replace(/_\d{8}_\d{6}.*$/,"")}
+function galWhen(t){return new Date(t*1000).toLocaleString([], {day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})}
+async function gallery(C){
+  head(C,"Gallery","Screenshots and clips from Thor Manager (AYN button > Screenshot / Save clip). In a game, Thor Manager's own Gallery shows just that game.");
+  const ch=el(`<div class="chips"></div>`),g=el(`<div class="ggrid"></div>`);C.appendChild(ch);C.appendChild(g);g.innerHTML=`<div class="meta">Loading…</div>`;
+  GAL=(await tt("gallery")).trim().split(/\n/).filter(Boolean).map(l=>{const m=l.match(/^(\d+) (\d+) (.+)$/);return m&&{t:+m[1],s:+m[2],p:m[3],v:m[3].endsWith(".mp4"),g:galName(m[3])}}).filter(Boolean);
+  const games=[...new Set(GAL.map(x=>x.g))];
+  const draw=()=>{ch.innerHTML="";for(const n of ["",...games]){const b=el(`<button class="${n===gsel?"on":""}">${n||"All"} <span style="opacity:.6">${(n?GAL.filter(x=>x.g===n):GAL).length}</span></button>`);b.onclick=()=>{gsel=n;buzz(8);draw()};ch.appendChild(b)}
+    const L=GAL.filter(x=>!gsel||x.g===gsel);g.innerHTML=L.length?"":`<div class="meta">Nothing saved yet. In a game press the AYN button, then Screenshot, or turn on Instant replay and tap Save clip.</div>`;
+    L.forEach(x=>{const t=el(`<div class="thumb">${x.v?`<video src="file://${x.p}#t=1" preload="metadata" muted></video><div class="play"></div>`:`<img loading="lazy" src="file://${x.p}">`}<div class="cap">${x.g} · ${galWhen(x.t)}</div></div>`);t.onclick=()=>view(GAL.indexOf(x));g.appendChild(t)})};
+  draw();
+}
+function view(i){const x=GAL[i];if(!x)return;gidx=i;const V=$("#viewer"),st=$("#vst");buzz(8);
+  st.innerHTML=x.v?`<video src="file://${x.p}" controls autoplay playsinline></video>`:`<img src="file://${x.p}">`;
+  $("#vt").textContent=`${x.g} · ${galWhen(x.t)} · ${(x.s/1048576).toFixed(1)} MB · ${x.p.replace("/sdcard/","")}`;
+  V.classList.add("on");requestAnimationFrame(()=>V.classList.add("vis"));const d=$("#vdel");d.textContent="Delete";d._arm=0}
+function closeView(){const V=$("#viewer");V.classList.remove("vis");setTimeout(()=>{V.classList.remove("on");$("#vst").innerHTML=""},200)}
+$("#vclose").onclick=closeView;$("#vprev").onclick=()=>view(Math.max(0,gidx-1));$("#vnext").onclick=()=>view(Math.min(GAL.length-1,gidx+1));
+$("#vshare").onclick=async()=>{const o=(await tt("share "+GAL[gidx].p)).trim();if(o!=="ok")toast(o);else closeView()};
+$("#vdel").onclick=async()=>{const d=$("#vdel");if(!d._arm){d._arm=1;d.textContent="Tap again to delete";buzz(20);return}
+  const o=(await tt("gdel "+GAL[gidx].p)).trim();if(o==="ok"){toast("Deleted");closeView();if(cur==="gallery")show()}else toast(o)};
+
+// ---- Tour: a short walk through what Thor Tuner does; first launch, and the Tour button
+const TOUR=[["#nav","Everything runs by itself","Thor Tuner learns every game and keeps it smooth on the lowest clocks, under the heat limit. These pages are for system-wide changes; you never have to touch them."],
+ [null,"Thor Manager","In a game, press the AYN button. The bottom screen shows live fps, temperature and clocks, Pause, Screenshot and Save clip. Game settings (the game pauses while you're in them) has Autopilot rows for CPU, GPU, cores and memory: leave them on Auto."],
+ ["[data-nav=gallery]","Gallery","Your screenshots and clips by game. Tap one to watch, share or delete it."],
+ ["[data-nav=theme]","System theme","Colour presets for the whole Thor, OLED black by default, and animation speed."],
+ ["[data-nav=system]","System","Screen timeout, text size, dark mode, sounds and more, in one place."],
+ ["[data-nav=perf]","Performance","Autopilot, fan and the temperature limit (85°C at most). The Thor stays under it: fan, screen brightness, then clocks come down before it's reached."],
+ ["#recb","Recommended settings","One tap sets everything the way the developer uses it."]];
+function tour(i){const T=$("#tour"),tip=T.querySelector(".tip"),hole=T.querySelector(".hole");if(i>=TOUR.length){T.classList.remove("on");localStorage.tour=5;return}
+  const [sel,ti,tx]=TOUR[i],e=sel&&$(sel);T.classList.add("on");tip.querySelector("b").textContent=ti;tip.querySelector("p").textContent=tx;tip.querySelector("span").textContent=(i+1)+" / "+TOUR.length;
+  tip.querySelector(".nx").textContent=i===TOUR.length-1?"Done":"Next";
+  if(e){const r=e.getBoundingClientRect();Object.assign(hole.style,{left:r.left-6+"px",top:r.top-6+"px",width:r.width+12+"px",height:r.height+12+"px"});
+    const below=r.bottom+180<innerHeight;Object.assign(tip.style,{left:Math.min(innerWidth-400,Math.max(12,r.left))+"px",top:(below?r.bottom+14:Math.max(12,r.top-170))+"px"})}
+  else{Object.assign(hole.style,{left:innerWidth/2+"px",top:innerHeight/2+"px",width:"0px",height:"0px"});Object.assign(tip.style,{left:innerWidth/2-190+"px",top:innerHeight/2-90+"px"})}
+  tip.querySelector(".nx").onclick=()=>{buzz(8);tour(i+1)};tip.querySelector(".sk").onclick=()=>tour(TOUR.length)}
+$("#tourb").onclick=()=>tour(0);
+
+// the bottom screen asks the top to open a page (Root.nav -> go)
+function go(p){if(p==="tour"){tour(0);return}if(p==="rec"){$("#recb").click();return}cur=p;query="";const q=$("#q");if(q)q.value="";buildNav();show();buzz(8)}
+// ---- bottom screen (v5.0): while the app is open, the second screen is its remote + live status: big page buttons that open
+// pages on the top screen, live temperature / fps / power / fan, the latest captures. Same page, #bottom layout, polled every 2 s.
+function bottomMode(){
+  document.body.className="bot";document.body.innerHTML=`<div id="bh"><div class="bt"><b>Thor Tuner</b><span id="bst">Autopilot on</span></div><div class="bl" id="blive"></div></div>
+   <div id="bgrid"></div><div id="bcap"></div><div id="toast"></div>`;
+  const g=$("#bgrid"),sel=c=>g.querySelectorAll("button").forEach(b=>b.classList.toggle("on",b.dataset.p===c));
+  for(const c of [...CATS,{id:"tour",ic:"?",name:"Tour"},{id:"rec",ic:"★",name:"Recommended"}]){const b=el(`<button data-p="${c.id}"><span>${c.ic}</span>${c.name}</button>`);
+    b.onclick=()=>{buzz(10);Root.nav(c.id);if(c.id!=="tour"&&c.id!=="rec"){localStorage.cur=c.id;sel(c.id)}};g.appendChild(b)}
+  sel(localStorage.cur||"dash");addEventListener("storage",e=>{if(e.key==="cur")sel(e.newValue)}); // the top screen's own nav taps
+  const tile=(k,v,s,col)=>`<div><small>${k}</small><b style="${col?"color:"+col:""}">${v}</b><i>${s||""}</i></div>`;
+  async function upd(){try{const n=JSON.parse(await tt("status"));S=n}catch(e){return}const L=S.gov_live||{},lim=L.lim||85;
+    $("#blive").innerHTML=tile("Temp",L.t!=null?L.t+"°":"-",L.t>=lim-2?"cooling":"limit "+lim+"°",L.t!=null?heatCol(L.t,lim-20,lim-10,lim-2):"")+
+      tile("FPS",L.pkg?L.fps:"-",L.pkg?(appNames[L.pkg]||"in game"):"no game")+tile("Power",L.w!=null?(L.chg?"+":"−")+L.w+"W":"-",S.bat!=null?S.bat+"%":"")+tile("Fan",L.duty>=0?L.duty+"%":"Odin",L.rpm>0?L.rpm+" rpm":"");
+    if(L.pkg&&!appNames[L.pkg])labelsFor([L.pkg]);$("#bst").textContent=S.gov==="1"?(L.pkg?"Autopilot: "+(appNames[L.pkg]||L.pkg):"Autopilot on · no game"):"Autopilot off"}
+  async function caps(){const l=(await tt("gallery")).trim().split(/\n/).filter(Boolean).slice(0,4).map(x=>x.replace(/^\d+ \d+ /,""));
+    $("#bcap").innerHTML=l.length?l.map(p=>p.endsWith(".mp4")?`<video src="file://${p}#t=1" preload="metadata" muted></video>`:`<img src="file://${p}">`).join(""):"";
+    $("#bcap").onclick=()=>{buzz(10);Root.nav("gallery");localStorage.cur="gallery";sel("gallery")}}
+  upd();caps();(function loop(){if(!document.hidden)upd();setTimeout(loop,2000)})();setInterval(caps,30000);
+}
+const BOT=location.hash==="#bottom";
+if(BOT)bottomMode();
+else{buildNav();show();refresh(true);if(+localStorage.tour!==5)setTimeout(()=>tour(0),900);(function loop(){if(!document.hidden)refresh();setTimeout(loop,cur==="dash"?1000:4000)})()}
 
 // Updates (user 2026-12-11): banner when GitHub has a newer release than the installed module; one tap downloads + installs the right file
 // (Magisk zip or No-Magisk APK). Checked at launch, at most every 6 h (GitHub allows 60 unauthenticated checks an hour).
@@ -478,5 +655,5 @@ buildNav();show();refresh(true);(function loop(){if(!document.hidden)refresh();s
   if(rr==="reboot"){localStorage.updAt=0;T.textContent="Update installed";S2.textContent="Reboot to finish. Your settings are kept.";B.textContent="Reboot now";B.dataset.reboot=1}
   else if(rr==="restart"){T.textContent="Installing…";S2.textContent="Thor Tuner closes and opens again by itself in a few seconds.";B.textContent="Installing…";B.disabled=true}
   else{toast(rr.replace(/^ERROR /,""));B.textContent="Try again"}};
- setTimeout(()=>check(false),2500)}
+ if(!BOT)setTimeout(()=>check(false),2500)}
 </script></body></html>

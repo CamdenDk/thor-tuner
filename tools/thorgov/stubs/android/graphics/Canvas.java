@@ -8,4 +8,5 @@ public class Canvas {
   public void drawRoundRect(float l, float t, float r, float b, float rx, float ry, Paint p) {}
   public void drawCircle(float x, float y, float r, Paint p) {}
   public void drawText(String s, float x, float y, Paint p) {}
+  public void drawBitmap(Bitmap b, Rect src, RectF dst, Paint p) {} public void drawRoundRect(RectF r, float rx, float ry, Paint p) {} public void drawArc(RectF o, float s, float sw, boolean c, Paint p) {} public void drawLine(float a, float b, float c, float d, Paint p) {} public void rotate(float d, float x, float y) {}
 }
