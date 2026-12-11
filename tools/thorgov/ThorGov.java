@@ -1817,7 +1817,9 @@ public class ThorGov {
     static void pauseLoop() {
         while (true) try {
             boolean w; String why;
-            synchronized (pauseLock) { while (wantPause == paused) pauseLock.wait(); w = wantPause; why = pauseWhy; }
+            boolean guard = false; // outside pauseLock: requestPause (UI thread) takes it, and the guard can take up to 2 s
+            synchronized (pauseLock) { while (wantPause == paused) { if (!paused) pauseLock.wait(); else { pauseLock.wait(1000); if (wantPause == paused) { guard = true; break; } } } w = wantPause; why = pauseWhy; }
+            if (guard) { pauseGuard(); continue; }
             pauseBusy = true; Dash d = dash; if (d != null) d.kick();
             try { log((w ? "pause: " : "resume: ") + why); pauseGame(w); } finally { pauseBusy = false; }
             synchronized (pauseLock) { if (paused != w && wantPause == w) wantPause = paused; } // couldn't (no game, window refused): stop retrying
@@ -1844,6 +1846,8 @@ public class ThorGov {
             boolean up = false; try { up = l.await(6, java.util.concurrent.TimeUnit.SECONDS); Thread.sleep(250); } catch (InterruptedException e) { } // the game handles its focus-lost event first
             // the window add can wait seconds while a heavy game (Roblox) handles losing focus: 2 s gave up, the game ran on and the screen came up late
             if (!up || pauseView == null) { log("pause: the pause screen didn't open in " + (up ? "time" : "6 s") + ", not paused"); ui.post(() -> pauseWindow(false)); note("Couldn't pause " + appName(pkg)); return; }
+            long w0 = System.currentTimeMillis(); while (inputPending(pkg) && System.currentTimeMillis() - w0 < 4000) try { Thread.sleep(50); } catch (InterruptedException e) { } // frozen with a focus event unanswered = Android's "isn't responding" 5 s later
+            long wq = System.currentTimeMillis() - w0; if (wq > 100) log("pause: waited " + wq + " ms for " + appName(pkg) + " to take its focus change");
             pausedPids = pidsOf(pkg); if (!pausedPids.isEmpty()) { state.setProperty("paused", pausedPids); save(state, D + "/gov.state"); signal(pausedPids, 19); }
             paused = true; log(pkg + " paused (" + pausedPids + ")"); if (!autoPause) note(appName(pkg) + " paused");
         } else {
@@ -1852,9 +1856,26 @@ public class ThorGov {
             ui.post(() -> pauseWindow(false)); log("resumed " + sPkg); if (sPkg != null) note(appName(sPkg) + " resumed");
         }
     }
+    // Android ANRs a window that leaves any input event (a focus change included) unanswered for 5 s, frozen or not. True while the
+    // game has events queued or waiting on any of its windows (dumpsys input ~80 ms)
+    static boolean inputPending(String pkg) {
+        String d = sh("dumpsys input"); int cut = d.indexOf("State at time of last ANR"); if (cut > 0) d = d.substring(0, cut); // the stale copy kept the last ANR's queue forever
+        String[] l = d.split("\n");
+        for (int i = 0; i + 2 < l.length; i++) { String x = l[i]; if (!x.contains("channelName='") || x.contains("Not Responding") || !(x.contains(" " + pkg + "/") || x.contains(" " + pkg + " (server)'"))) continue; // its activity windows and its own windows (bottom-screen presentation); not Android's ANR dialog about it
+            if (!l[i + 1].contains("<empty>") || !l[i + 2].contains("<empty>")) return true; }
+        return false;
+    }
+    // while paused (pause worker, ~1 s): something sent the frozen game an event (focus moved, a touch on its bottom-screen window):
+    // thaw it just long enough to answer, then freeze it again, so Android never shows "isn't responding"
+    static void pauseGuard() {
+        synchronized (pauseGameLock) { String pkg = sPkg, pids = pausedPids; if (!paused || pkg == null || pids.isEmpty() || !inputPending(pkg)) return;
+            long t0 = System.currentTimeMillis(); signal(pids, 18);
+            while (inputPending(pkg) && System.currentTimeMillis() - t0 < 2000) try { Thread.sleep(40); } catch (InterruptedException e) { }
+            if (paused) signal(pids, 19); log("pause: thawed " + appName(pkg) + " " + (System.currentTimeMillis() - t0) + " ms to answer Android"); }
+    }
     static void pauseWindow(boolean on) { // UI thread
         if (!on) { final View v = pauseView; pauseView = null; if (v == null) return; final WindowManager wm = pauseWm;
-            try { WindowManager.LayoutParams lp = (WindowManager.LayoutParams) v.getLayoutParams(); lp.flags |= 8 | 16; wm.updateViewLayout(v, lp); } catch (Throwable t) { } // input goes back to the game at once
+            try { WindowManager.LayoutParams lp = (WindowManager.LayoutParams) v.getLayoutParams(); lp.flags = (lp.flags | 8 | 16) & ~0x20000; wm.updateViewLayout(v, lp); } catch (Throwable t) { } // input goes back to the game at once
             if (v instanceof PauseView) ((PauseView) v).out(); ui.postDelayed(() -> { try { wm.removeView(v); } catch (Throwable t) { } }, 300); return; }
         if (pauseView != null) return;
         try { fonts(); // before any text: drawing first and loading the font map later aborts the process
@@ -1863,9 +1884,12 @@ public class ThorGov {
             PauseView v = new PauseView((android.content.Context) dw[0], light, game);
             v.setFocusable(true); v.setFocusableInTouchMode(true);
             for (int type : new int[]{2024, 2015}) try { // focusable + touchable: takes the game's input (2038 is refused for this process)
-                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, type, 256 | 512, -3);
+                // ALT_FOCUSABLE_IM 0x20000: focusable but never an input-method target. Without it the window's focus changes ran
+                // InputMethodManager -> AutofillManager -> DeviceConfig on our thread, which needs an Application app_process doesn't
+                // have: NullPointerException (or SecurityException) on the UI thread = the daemon SIGKILLed itself on pause/resume
+                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, type, 256 | 512 | 0x20000, -3);
                 lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerPause"); /* NOT hwAccel: the flags change on resume (updateViewLayout) killed the whole daemon (SIGKILL) mid fade when hardware drawn */ wm.addView(v, lp); pauseWm = wm; pauseView = v; v.requestFocus(); v.in(); break;
-            } catch (Throwable t) { log("pause window " + type + ": " + t); }
+            } catch (Throwable t) { java.io.StringWriter sw = new java.io.StringWriter(); t.printStackTrace(new java.io.PrintWriter(sw)); log("pause window " + type + ": " + sw); if (pauseView == v) break; } // added already (a later call threw): don't add it twice
         } catch (Throwable t) { log("pause window: " + t); }
     }
     // pause screen (v5.0): scrim eases in, the badge pops (overshoot) while its ring draws round, the two bars grow, "Paused" and the game
@@ -1916,10 +1940,8 @@ public class ThorGov {
     } catch (Throwable t) { log("flash: " + t); } }); }
     // screenshot animation (v5.0): quick white flash, then the shot shrinks into the bottom-right corner with a white frame and fades.
     // Not focusable or touchable; drawn after the capture, so it's never in the picture.
-    static void shotAnim(String f) { ui.post(() -> { try {
-        Object[] dw = displayWin(0); WindowManager wm = (WindowManager) dw[1];
-        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options(); o.inSampleSize = 3;
-        final android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeFile(f, o); final float[] t = {0};
+    static void shotAnim(final android.graphics.Bitmap bm) { ui.post(() -> { try {
+        Object[] dw = displayWin(0); WindowManager wm = (WindowManager) dw[1]; final float[] t = {0};
         final android.graphics.Paint pt = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
         final android.graphics.Path clip = new android.graphics.Path(); final android.graphics.RectF rf = new android.graphics.RectF();
         View v = new View((android.content.Context) dw[0]) { protected void onDraw(android.graphics.Canvas c) {
@@ -1937,14 +1959,44 @@ public class ThorGov {
         wm.addView(v, lp);
         android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(0, 1); va.setDuration(1500); va.setInterpolator(new android.view.animation.LinearInterpolator());
         va.addUpdateListener(an -> { t[0] = (Float) an.getAnimatedValue(); v.invalidate(); });
-        va.addListener(new android.animation.AnimatorListenerAdapter() { public void onAnimationEnd(android.animation.Animator an) { try { wm.removeView(v); } catch (Throwable x) { } if (bm != null) bm.recycle(); } });
+        va.addListener(new android.animation.AnimatorListenerAdapter() { public void onAnimationEnd(android.animation.Animator an) { try { wm.removeView(v); } catch (Throwable x) { } } }); // no recycle: a frame still queued drew it after (UI error); the GC frees it
         va.start();
     } catch (Throwable t) { log("shot anim: " + t); flash(); } }); }
     static void scan(String f) { sh("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://" + f + " >/dev/null 2>&1"); }
+    static volatile boolean shotBusy;
+    // in-process capture (SurfaceControl, ~30 ms) shown at once; the PNG is written after (screencap through a shell + decoding the file again
+    // took 3-7 s). The pause screen is hidden for the capture: shots from Game settings (game auto-paused) came out as the pause screen
     static void screenshot() {
-        String id = topSf(), f = "/sdcard/Pictures/Screenshots/ThorTuner_" + stamp(sPkg != null ? sPkg : vis[0]) + ".png";
-        sh("mkdir -p /sdcard/Pictures/Screenshots; screencap " + (id.isEmpty() ? "" : "-d " + id + " ") + "-p " + f);
-        if (new File(f).length() > 0) { shotAnim(f); scan(f); lastSaved = "Screenshot " + new File(f).getName(); note("Screenshot saved to Pictures/Screenshots"); log("screenshot " + f); } else note("Screenshot failed");
+        if (shotBusy) return; shotBusy = true; long t0 = System.currentTimeMillis();
+        try {
+            String f = "/sdcard/Pictures/Screenshots/ThorTuner_" + stamp(sPkg != null ? sPkg : vis[0]) + ".png";
+            android.graphics.Bitmap bm = null; final View pv = pauseView;
+            try {
+                if (pv != null) { java.util.concurrent.CountDownLatch l = new java.util.concurrent.CountDownLatch(1); ui.post(() -> { pv.setVisibility(4); l.countDown(); }); l.await(500, java.util.concurrent.TimeUnit.MILLISECONDS); Thread.sleep(50); }
+                long c0 = System.currentTimeMillis(); bm = captureBitmap(); log("screenshot: captured in " + (System.currentTimeMillis() - c0) + " ms");
+            } catch (Throwable t) { log("screenshot capture: " + t); }
+            finally { if (pv != null) ui.post(() -> { if (pauseView == pv) pv.setVisibility(0); }); }
+            if (bm == null) { // fallback: the old shell path
+                String id = topSf(); sh("mkdir -p /sdcard/Pictures/Screenshots; screencap " + (id.isEmpty() ? "" : "-d " + id + " ") + "-p " + f);
+                if (new File(f).length() > 0) { android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options(); o.inSampleSize = 3; shotAnim(android.graphics.BitmapFactory.decodeFile(f, o)); shotDone(f, t0); } else note("Screenshot failed");
+                return; }
+            shotAnim(android.graphics.Bitmap.createScaledBitmap(bm, bm.getWidth() / 3, bm.getHeight() / 3, true));
+            new File("/sdcard/Pictures/Screenshots").mkdirs();
+            try (java.io.FileOutputStream o = new java.io.FileOutputStream(f)) { bm.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, o); } catch (Throwable t) { log("screenshot save: " + t); new File(f).delete(); }
+            bm.recycle();
+            if (new File(f).length() > 0) shotDone(f, t0); else note("Screenshot failed");
+        } finally { shotBusy = false; }
+    }
+    static void shotDone(String f, long t0) { scan(f); lastSaved = "Screenshot " + new File(f).getName(); note("Screenshot saved to Pictures/Screenshots"); log("screenshot " + f + " (" + (System.currentTimeMillis() - t0) + " ms)"); }
+    static android.graphics.Bitmap captureBitmap() throws Exception { // top screen at full size, software ARGB copy
+        Class<?> sc = Class.forName("android.view.SurfaceControl");
+        if (capTok == null) capTok = sc.getMethod("getInternalDisplayToken").invoke(null);
+        Class<?> b = Class.forName("android.view.SurfaceControl$DisplayCaptureArgs$Builder");
+        Object args = b.getMethod("build").invoke(b.getConstructor(Class.forName("android.os.IBinder")).newInstance(capTok));
+        Object shot = sc.getMethod("captureDisplay", args.getClass()).invoke(null, args); if (shot == null) return null;
+        android.graphics.Bitmap hw = (android.graphics.Bitmap) shot.getClass().getMethod("asBitmap").invoke(shot), bm = hw == null ? null : hw.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
+        try { Object hb = shot.getClass().getMethod("getHardwareBuffer").invoke(shot); hb.getClass().getMethod("close").invoke(hb); } catch (Throwable t) { }
+        if (hw != null) hw.recycle(); return bm;
     }
     // the two ring parts as one MP4: video samples copied as they are (no re-encode), the second part's timestamps moved after the first. Returns length in us, -1 on failure
     static long joinClips(String[] srcs, String dst) {
@@ -3146,7 +3198,7 @@ public class ThorGov {
             if (b == 268 || b == 270) { List<String> g = galFiles; int i = g.indexOf(galView), j = i + (b == 270 ? 1 : -1); while (j >= 0 && j < g.size() && g.get(j).endsWith(".mp4")) j += b == 270 ? 1 : -1;
                 if (i >= 0 && j >= 0 && j < g.size()) { galView = g.get(j); galLoad(galView); } return; }
             if (b == 4) { boolean w = !wantPause; if (w) autoPause = false; requestPause(w, w ? "Pause button" : "Resume button"); return; }
-            if (b == 5) { reqShot = true; return; }
+            if (b == 5) { new Thread(ThorGov::screenshot, "shot").start(); return; } // straight away, not on the next governor tick
             if (b == 6) { if ("on".equals(user.getProperty("replay", "off"))) clipSave = true; else reqQ.add(new String[]{null, "replay", "on"}); return; }
             if (b == 134) { reqFan = -1; return; } // fan back to Automatic (works without a game too)
             String pkg = sPkg != null ? sPkg : vis[0]; if (pkg == null || isHome(pkg)) return;
@@ -3734,6 +3786,7 @@ public class ThorGov {
             if (ms - odinAt > 5000) { odinAt = ms; odinDashSync(); } // follows the ayn_dash setting
             if (slow && (new File("/dev/tt_trim").delete() || sPkg == null && !dashOn && !standby && ms - trimAt > 300000)) trimMem(true); // `touch /dev/tt_trim` = trim now (logs PSS)
             if (slow && sPkg != null) { String tf = read("/dev/tt_flt"); if (tf != null && new File("/dev/tt_flt").delete()) reqFlt = new String[]{sPkg, tf.trim()}; } // `echo crt > /dev/tt_flt` = set this game's filter (tests)
+            if (slow && new File("/dev/tt_shot").delete()) new Thread(ThorGov::screenshot, "shot").start(); // `touch /dev/tt_shot` = Screenshot (tests)
             if (slow && new File("/dev/tt_pause").delete()) requestPause(!wantPause, "tt_pause"); // `touch /dev/tt_pause` = Pause/Resume (mappable)
             if (slow && new File("/dev/tt_dashtab").exists()) { String v = String.valueOf(read("/dev/tt_dashtab")).trim(); new File("/dev/tt_dashtab").delete(); Dash d = dash; // `echo "1 3" > /dev/tt_dashtab` = Thor Manager page (tab, sub): screenshots/tests (injected taps don't reach it)
                 if (d != null) { String[] a = v.split(" "); d.tab = (int) num(a[0], 0); if (a.length > 1) d.sub = (int) num(a[1], 0); d.kick(); } }
