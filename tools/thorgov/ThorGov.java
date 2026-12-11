@@ -2591,7 +2591,7 @@ public class ThorGov {
     static void standbyOff() {
         trimMem(false);
         sbPower(false); if (ledsOff) new Thread(() -> ledsEnable(true), "leds").start();
-        for (Object[] x : sbWins) { Face v = (Face) x[1]; v.gone = true; ui.removeCallbacks(v); try { ((WindowManager) x[0]).removeView(v); } catch (Throwable t) { } }
+        for (Object[] x : sbWins) { Face v = (Face) x[1]; v.gone = true; ui.removeCallbacks(v); v.outro(() -> { try { ((WindowManager) x[0]).removeView(v); } catch (Throwable t) { } }); } // fades out 220 ms
         if (!sbWins.isEmpty()) log("standby off"); sbWins.clear();
         if (fltView != null) fltView.setVisibility(0);
     }
@@ -2617,11 +2617,17 @@ public class ThorGov {
     // Standby face. OLED burn-in: the whole block drifts 10 px/s (5 px per 500 ms redraw) on a bouncing path over the full screen (never still, never the
     // same route: the angle shifts at every bounce) and dims to 45% over 10 min after the first 2.
     static class Face extends View implements Runnable {
-        final boolean top; final Object icon; final String name; final int accent; final long born = System.currentTimeMillis(); String sub = ""; float blk = 1; // blk: block fade/rise 0..1 (intro)
-        // intro (v5.0): the screen fades to black (0.45 s), then the block rises 36 px into place while fading in (ease-out)
-        void intro() { blk = 0; android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(0, 1); va.setDuration(1000); va.setInterpolator(new android.view.animation.LinearInterpolator());
-            va.addUpdateListener(an -> { float t = (Float) an.getAnimatedValue(); setAlpha(Math.min(1, t / 0.45f)); float b = Math.max(0, Math.min(1, (t - 0.3f) / 0.7f)); blk = 1 - (1 - b) * (1 - b) * (1 - b); invalidate(); });
+        final boolean top; final Object icon; final String name; final int accent; final long born = System.currentTimeMillis(); String sub = "";
+        // intro (v5.0): the screen eases to black (0.5 s), then each part arrives in turn (drawn live, not from the cache, while ip < 1):
+        // clock scales in, date rises, battery bar fills to the charge; bottom: glow blooms, icon pops (slight overshoot), name/hint rise
+        float ip = 1, fa = 1; // ip intro progress 0..1, fa = current element's fade (multiplies dim)
+        void intro() { ip = 0; android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(0, 1); float ds = android.animation.ValueAnimator.getDurationScale(); va.setDuration((long) (1800 / (ds > 0.05f ? ds : 1))); // 1.8 s whatever the system animation speed (0.5x made it a blink) va.setInterpolator(new android.view.animation.LinearInterpolator());
+            va.addUpdateListener(an -> { float t = (Float) an.getAnimatedValue(); float a = Math.min(1, t / 0.32f); setAlpha(a * a * (3 - 2 * a)); ip = t; invalidate(); });
             va.start(); }
+        static float seg(float t, float a, float b) { float v = Math.max(0, Math.min(1, (t - a) / (b - a))); return 1 - (1 - v) * (1 - v) * (1 - v); } // ease-out cubic on [a,b]
+        static float back(float t, float a, float b) { float v = Math.max(0, Math.min(1, (t - a) / (b - a))) - 1; return 1 + v * v * (2.4f * v + 1.4f); } // ease-out back (overshoot)
+        void outro(Runnable then) { android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(1, 0); va.setDuration(220);
+            va.addUpdateListener(an -> setAlpha((Float) an.getAnimatedValue())); va.start(); ui.postDelayed(then, 240); }
         final android.graphics.Paint p = new android.graphics.Paint(); final android.graphics.Path clip = new android.graphics.Path(); boolean gone;
         float x = -1, y, ang = (float) (Math.random() * 2 * Math.PI), dim = 1;
         final float hw, up, down; // block extent around (x, y)
@@ -2645,7 +2651,7 @@ public class ThorGov {
             ui.postDelayed(this, 1000);
         }
         int col(int c) { // dims on black (no alpha needed)
-            int r = (int) ((c >> 16 & 255) * dim), g = (int) ((c >> 8 & 255) * dim), b = (int) ((c & 255) * dim); return (c & 0xFF000000) | r << 16 | g << 8 | b;
+            float k = dim * fa; int r = (int) ((c >> 16 & 255) * k), g = (int) ((c >> 8 & 255) * k), b = (int) ((c & 255) * k); return (c & 0xFF000000) | r << 16 | g << 8 | b;
         }
         float text(android.graphics.Canvas c, String t, float cx, float by, float size, int col, android.graphics.Typeface tf, float ls) {
             p.setTypeface(tf); p.setTextSize(size); p.setLetterSpacing(ls); p.setColor(col(col)); float w = p.measureText(t); c.drawText(t, cx - w / 2, by, p); p.setLetterSpacing(0); return w;
@@ -2659,10 +2665,10 @@ public class ThorGov {
             String k = key();
             if (cache == null || !k.equals(cacheKey)) {
                 if (cache == null) cache = android.graphics.Bitmap.createBitmap((int) (2 * BX), (int) (BY + down + 8), android.graphics.Bitmap.Config.ARGB_8888); else cache.eraseColor(0);
-                float sx = x, sy = y; x = BX; y = BY; block(new android.graphics.Canvas(cache)); x = sx; y = sy; cacheKey = k;
+                float sx = x, sy = y, si = ip; x = BX; y = BY; ip = 1; block(new android.graphics.Canvas(cache)); x = sx; y = sy; ip = si; cacheKey = k; // cached = the finished look
             }
-            if (blk >= 1) c.drawBitmap(cache, x - BX, y - BY, null);
-            else { p.setAlpha((int) (255 * blk)); c.drawBitmap(cache, x - BX, y - BY + (1 - blk) * 36, p); p.setAlpha(255); }
+            if (ip >= 1) c.drawBitmap(cache, x - BX, y - BY, null);
+            else { block(c); fa = 1; }
         }
         void block(android.graphics.Canvas c) {
             p.setStyle(android.graphics.Paint.Style.FILL);
@@ -2670,37 +2676,43 @@ public class ThorGov {
                 Date d = new Date(); String pat = ((java.text.SimpleDateFormat) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)).toPattern();
                 boolean h12 = pat.contains("a"); String t = new java.text.SimpleDateFormat(h12 ? "h:mm" : "HH:mm").format(d);
                 p.setTypeface(thin); p.setTextSize(240); float tw = p.measureText(t);
+                float ck = seg(ip, 0.22f, 0.75f), sc = 0.92f + 0.08f * ck; fa = ck; c.save(); c.scale(sc, sc, x, y - 40);
                 text(c, t, x, y + 40, 240, 0xFFF2F2F2, thin, 0);
                 if (h12) { p.setTypeface(reg); p.setTextSize(34); p.setLetterSpacing(0.1f); p.setColor(col(0xFF8A8A8A)); c.drawText(new java.text.SimpleDateFormat("a").format(d).toUpperCase(), x + tw / 2 + 14, y - 100, p); p.setLetterSpacing(0); }
-                text(c, new java.text.SimpleDateFormat("EEEE  ·  MMMM d").format(d).toUpperCase(), x, y + 120, 30, 0xFF8A8A8A, reg, 0.22f);
+                c.restore(); float dk = seg(ip, 0.42f, 0.88f); fa = dk;
+                text(c, new java.text.SimpleDateFormat("EEEE  ·  MMMM d").format(d).toUpperCase(), x, y + 120 + (1 - dk) * 18, 30, 0xFF8A8A8A, reg, 0.22f);
                 String b = "/sys/class/power_supply/battery/", st = String.valueOf(read(b + "status")).trim(); int pct = (int) num(String.valueOf(read(b + "capacity")), 0);
                 boolean chg = st.equals("Charging") || st.equals("Full");
                 String left = System.currentTimeMillis() - lastLeftAt < 600000 ? lastLeft.replace(" \u00b7 ", "").toUpperCase() : "";
                 String lbl = pct + "%" + (st.equals("Charging") ? "  ·  CHARGING" : st.equals("Full") ? "  ·  FULL" : "") + (left.isEmpty() || st.equals("Full") ? "" : "  ·  " + left);
                 p.setTypeface(reg); p.setTextSize(28); p.setLetterSpacing(0.12f); float lw = p.measureText(lbl); p.setLetterSpacing(0);
-                float bw = 58, bh = 28, gap = 16, l = x - (bw + 6 + gap + lw) / 2, by = y + 200, bt = by - 22;
+                float bk = seg(ip, 0.55f, 0.95f); fa = bk;
+                float bw = 58, bh = 28, gap = 16, l = x - (bw + 6 + gap + lw) / 2, by = y + 200 + (1 - bk) * 18, bt = by - 22;
                 p.setStyle(android.graphics.Paint.Style.STROKE); p.setStrokeWidth(2.5f); p.setColor(col(0xFF6A6A6A)); c.drawRoundRect(l, bt, l + bw, bt + bh, 9, 9, p);
                 p.setStyle(android.graphics.Paint.Style.FILL); c.drawRoundRect(l + bw + 2, bt + 9, l + bw + 6, bt + bh - 9, 2, 2, p);
-                p.setColor(col(chg ? 0xFF34D399 : pct <= 15 ? 0xFFFF453A : accent)); c.drawRoundRect(l + 5, bt + 5, l + 5 + (bw - 10) * Math.max(4, pct) / 100f, bt + bh - 5, 5, 5, p);
+                p.setColor(col(chg ? 0xFF34D399 : pct <= 15 ? 0xFFFF453A : accent)); c.drawRoundRect(l + 5, bt + 5, l + 5 + (bw - 10) * Math.max(4, pct) / 100f * seg(ip, 0.62f, 1f), bt + bh - 5, 5, 5, p);
                 p.setTypeface(reg); p.setTextSize(28); p.setLetterSpacing(0.12f); p.setColor(col(0xFF8A8A8A)); c.drawText(lbl, l + bw + 6 + gap, by, p); p.setLetterSpacing(0);
             } else {
                 float sz = 240, icx = x, icy = y - 130;
-                int a = (int) (0x60 * dim) << 24, rgb = accent & 0xFFFFFF; // soft glow in the game's colour
-                p.setShader(new android.graphics.RadialGradient(icx, icy, 330, new int[]{a | rgb, (a >>> 1 & 0xFF000000) | rgb, rgb}, new float[]{0, 0.45f, 1}, android.graphics.Shader.TileMode.CLAMP));
-                c.drawCircle(icx, icy, 330, p); p.setShader(null);
+                float gk = seg(ip, 0.15f, 0.85f), gr = 330 * (0.55f + 0.45f * gk);
+                int a = (int) (0x60 * dim * gk) << 24, rgb = accent & 0xFFFFFF; // soft glow in the game's colour, blooming in
+                p.setShader(new android.graphics.RadialGradient(icx, icy, gr, new int[]{a | rgb, (a >>> 1 & 0xFF000000) | rgb, rgb}, new float[]{0, 0.45f, 1}, android.graphics.Shader.TileMode.CLAMP));
+                c.drawCircle(icx, icy, gr, p); p.setShader(null);
+                float ik = back(ip, 0.25f, 0.7f); fa = seg(ip, 0.25f, 0.55f); c.save(); c.scale(0.8f + 0.2f * ik, 0.8f + 0.2f * ik, icx, icy);
                 int l = (int) (icx - sz / 2), t = (int) (icy - sz / 2);
                 if (icon != null) try {
                     c.save(); clip.reset(); clip.addRoundRect(l, t, l + sz, t + sz, 58, 58, android.graphics.Path.Direction.CW); c.clipPath(clip);
                     icon.getClass().getMethod("setBounds", int.class, int.class, int.class, int.class).invoke(icon, l, t, l + (int) sz, t + (int) sz);
-                    icon.getClass().getMethod("setAlpha", int.class).invoke(icon, (int) (255 * dim));
+                    icon.getClass().getMethod("setAlpha", int.class).invoke(icon, (int) (255 * dim * fa));
                     icon.getClass().getMethod("draw", android.graphics.Canvas.class).invoke(icon, c);
                     c.restore();
                 } catch (Throwable e) { c.restore(); log("standby icon draw: " + (e instanceof InvocationTargetException ? e.getCause() : e)); }
                 else { p.setColor(col(0xFF1C1C1E)); c.drawRoundRect(l, t, l + sz, t + sz, 58, 58, p); text(c, name.isEmpty() ? "?" : name.substring(0, 1).toUpperCase(), icx, icy + 40, 120, accent, light, 0); }
+                c.restore(); float nk = seg(ip, 0.45f, 0.85f), rise = (1 - nk) * 20; fa = nk; y += rise;
                 float ns = 54; p.setTypeface(reg); p.setTextSize(ns); while (ns > 30 && p.measureText(name) > 2 * hw) p.setTextSize(--ns); // long names shrink to fit
                 text(c, name, x, y + 60, ns, 0xFFF2F2F2, reg, 0);
-                if (!sub.isEmpty()) text(c, sub, x, y + 112, 28, 0xFF8A8A8A, reg, 0);
-                text(c, "PRESS ANY BUTTON TO WAKE", x, y + (sub.isEmpty() ? 140 : 168), 24, 0xFF6A6A6A, reg, 0.22f);
+                fa = seg(ip, 0.55f, 0.92f); if (!sub.isEmpty()) text(c, sub, x, y + 112, 28, 0xFF8A8A8A, reg, 0);
+                fa = seg(ip, 0.7f, 1f); text(c, "PRESS ANY BUTTON TO WAKE", x, y + (sub.isEmpty() ? 140 : 168), 24, 0xFF6A6A6A, reg, 0.22f); y -= rise; fa = 1;
             }
         }
     }
@@ -2965,7 +2977,12 @@ public class ThorGov {
         final float[][] hits = new float[160][]; int hn; // touch targets laid out by the last onDraw: l, t, r, b, id
         float ty; // current draw offset (translate) so touch targets match what is drawn
         int drag = -1, briShown = -1, volShown = -1, satShown = -1, volMaxV = 15; float slL, slW; long dragAt; // sliders: 130 brightness, 131 volume, 132 saturation
-        void reg(float l, float t, float r, float b, int id) { if (hn < hits.length) hits[hn++] = new float[]{l, t + ty, r, b + ty, id}; }
+        void reg(float l, float t, float r, float b, int id) { if (hn < hits.length) hits[hn++] = new float[]{l, t + ty, r, b + ty, id};
+            long fa = System.currentTimeMillis() - flashAt; // v5.0: the tapped control flashes white and fades (every control registers here, so all get it)
+            if (id == flashId && fa < 420 && cv != null) { float k = 1 - fa / 420f; p.setColor((int) (0x70 * k * k) << 24 | 0xFFFFFF); float g = (1 - k) * 6 * s; cv.drawRoundRect(l - g, t - g, r + g, b + g, 16 * s, 16 * s, p); } }
+        android.graphics.Canvas cv; int flashId = -1; long flashAt, pageAt; int lastTab = -9, lastSub = -9, pageDir = 1; // press flash, page transition
+        static void tick(Object ctx0) { new Thread(() -> { try { Object v = ctx0.getClass().getMethod("getSystemService", String.class).invoke(ctx0, "vibrator"); Class<?> ve = Class.forName("android.os.VibrationEffect");
+            v.getClass().getMethod("vibrate", ve).invoke(v, ve.getMethod("createPredefined", int.class).invoke(null, 2)); } catch (Throwable t) { } }, "haptic").start(); } // EFFECT_TICK: a light click
         final long[] cur = new long[4], capK = new long[4]; String batt = "", watt = "", ram = "", ddr = ""; long btemp; double ramUse;
         final float[] barA = new float[4], capA = new float[4], numA = new float[4]; long animUntil, openAt; // bars and numbers ease to new values over 300 ms (60 fps only then)
         final android.graphics.Path path = new android.graphics.Path(); // reused: no allocation per frame
@@ -3011,6 +3028,7 @@ public class ThorGov {
         // 0 Close, 1 Hide, 2 tab, 3 Restart, 100-102 Auto/60/120 Hz, 110-113 resolution, 120-122 clocks, 4-7 Pause/Screenshot/Clip/Guide, 130-133 brightness/volume/saturation/fan cards (drag), 134 fan Automatic, 135 power limit (drag), 136 power limit Off, 140-143 FPS cap, 170-195 controls + speaker sound, 200-219 screen filters, 150-153 game settings pages, 160-163 Adaptive HDR
         int hit(float x, float y) { for (int i = 0; i < hn; i++) { float[] h = hits[i]; if (x >= h[0] && x <= h[2] && y >= h[1] && y <= h[3]) return (int) h[4]; } return -1; }
         void press(int b) {
+            flashId = b; flashAt = System.currentTimeMillis(); animUntil = flashAt + 440; if (ctx != null) tick(ctx);
             if (b < 2) { dashButton(b == 0); return; }
             if (b == 2) { tab ^= 1; // Game settings pause the game while open (user 2026-12-11) and resume it when you go back
                 if (tab == 1 && sPkg != null && !paused && !pauseBusy) { autoPause = true; reqPause = 1; } else if (tab == 0 && autoPause) { autoPause = false; if (paused) reqPause = -1; }
@@ -3487,7 +3505,7 @@ public class ThorGov {
             else c.drawCircle(cx, cy, h * 0.35f, p);
         }
         @Override protected void onDraw(android.graphics.Canvas c) {
-            s = Math.min(getWidth() / 1240f, getHeight() / 1080f); hn = 0;
+            s = Math.min(getWidth() / 1240f, getHeight() / 1080f); hn = 0; cv = c;
             float L = 36 * s, R = getWidth() - 36 * s, mid = getWidth() / 2f, split = L + 668 * s; long ms = System.currentTimeMillis();
             c.drawColor(0xFF000000);
             float rise = Math.max(0, 1 - (ms - openAt) / 450f); rise = rise * rise * rise; c.save(); c.translate(0, rise * 48 * s);
@@ -3498,8 +3516,12 @@ public class ThorGov {
             x = chip(c, x - 10 * s, 50 * s, "Battery", batt, WHITE, 22);
             if (replayWanted()) x = chip(c, x - 10 * s, 50 * s, "", ((ms / 1000) % 2 == 0 ? "\u25CF" : "\u25CB") + " Live", HOT, 22); // instant replay recording (blinks with the 1 s redraw)
             tx(c, fit(game ? gameTitle(pkg) : "No game open", 36, R7, x - L - 24 * s), L, 54 * s, 36, WHITE, R7);
+            if (tab != lastTab || sub != lastSub) { if (lastTab != -9) { pageAt = ms; pageDir = tab != lastTab ? (tab == 1 ? 1 : -1) : sub > lastSub ? 1 : -1; animUntil = ms + 300; } lastTab = tab; lastSub = sub; }
+            float pk = Math.min(1, (ms - pageAt) / 280f), pe = 1 - (1 - pk) * (1 - pk) * (1 - pk); boolean anim = pk < 1; // v5.0: pages slide 40 px and fade in
+            if (anim) { c.saveLayerAlpha(0, 70 * s, getWidth(), 870 * s, (int) (255 * pe)); c.translate(pageDir * (1 - pe) * 40 * s, 0); }
             if (tab == 1) gameTab(c, L, R, pkg, game);
             else monitor(c, L, R, ms);
+            if (anim) c.restore();
             // buttons: Close <game> (red outline) and Hide (white, like the app's buttons); pressed = dimmed
             // per-game choices: refresh rate (live) and resolution (next launch); white = this game's setting
             float sT = 874 * s, sB = 946 * s, sy = (sT + sB) / 2 + 8 * s;
@@ -3527,9 +3549,12 @@ public class ThorGov {
             rr(c, mid + 8 * s, bt, R, bb, 16, pressed == 1 ? 0xFFBDBDBD : WHITE, 0); reg(mid + 8 * s, bt, R, bb, 1);
             tx(c, "Hide", (mid + 8 * s + R) / 2 - tw("Hide", 30, R7) / 2, cy, 30, 0xFF000000, R7);
             String ts = toast; long ta = System.currentTimeMillis() - toastAt;
-            if (ts != null && ta < 3000) { // confirmation banner over the page, just above the buttons
+            if (ts != null && ta < 3000) { // confirmation banner over the page, just above the buttons: pops up (slight overshoot), fades out
+                if (ta < 260 || ta > 2740) animUntil = ms + 40;
+                float in = Math.min(1, ta / 260f) - 1, sc = 1 + in * in * (2.4f * in + 1.4f), out = Math.min(1, (3000 - ta) / 260f);
                 String t = fit(ts, 24, R6, R - L - 80 * s); float w = tw(t, 24, R6) + 64 * s, l = (L + R) / 2 - w / 2, t0 = 792 * s, b0 = 856 * s;
-                rr(c, l, t0, l + w, b0, 32, WHITE, 0); tx(c, t, l + 32 * s, (t0 + b0) / 2 + 8 * s, 24, 0xFF000000, R6);
+                c.saveLayerAlpha(l - 20 * s, t0 - 20 * s, l + w + 20 * s, b0 + 20 * s, (int) (255 * Math.min(1, Math.max(0, out)))); c.scale(sc, sc, (L + R) / 2, (t0 + b0) / 2);
+                rr(c, l, t0, l + w, b0, 32, WHITE, 0); tx(c, t, l + 32 * s, (t0 + b0) / 2 + 8 * s, 24, 0xFF000000, R6); c.restore();
             }
             c.restore();
         }

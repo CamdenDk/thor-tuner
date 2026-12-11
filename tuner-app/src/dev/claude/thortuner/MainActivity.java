@@ -125,10 +125,11 @@ public class MainActivity extends Activity {
             bweb.setWebViewClient(new WebViewClient() { @Override public boolean shouldOverrideUrlLoading(WebView v, String url) { return true; } });
             bweb.addJavascriptInterface(new Bridge(bweb), "Root");
             bweb.loadUrl("file:///android_asset/index.html#bottom");
-            p.setContentView(bweb); p.show(); pres = p;
+            p.setContentView(bweb); p.show(); pres = p; dual(true);
         } catch (Throwable t) { pres = null; bweb = null; }
     }
-    void hideBottom() { try { if (pres != null) ((android.app.Presentation) pres).dismiss(); } catch (Throwable t) { } pres = null; bweb = null; }
+    void hideBottom() { try { if (pres != null) ((android.app.Presentation) pres).dismiss(); } catch (Throwable t) { } pres = null; bweb = null; dual(false); }
+    void dual(boolean on) { if (web != null) web.post(() -> web.evaluateJavascript("window.setDual&&setDual(" + on + ")", null)); } // top page: no sidebar while the bottom screen is its remote
 
     class Bridge {
         final WebView w; // the page that called: results go back to it
@@ -136,6 +137,11 @@ public class MainActivity extends Activity {
         // bottom screen -> top screen: open a page (or start the tour) up there
         @JavascriptInterface
         public void nav(final String page) { if (page.matches("[a-z]+")) web.post(() -> web.evaluateJavascript("go(" + quote(page) + ")", null)); }
+        // top screen -> bottom screen: highlight the page now open
+        @JavascriptInterface
+        public void cur(final String page) { final WebView b = bweb; if (b != null && page.matches("[a-z]+")) b.post(() -> b.evaluateJavascript("window.sel&&sel(" + quote(page) + ")", null)); }
+        @JavascriptInterface
+        public boolean dual() { return pres != null; }
         // Runs "tt.sh <args>" as root on a worker thread, then calls window.done(id, output) in the page.
         @JavascriptInterface
         public void tt(final int id, final String args, final String stdin) {
