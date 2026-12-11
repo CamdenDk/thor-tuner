@@ -623,21 +623,62 @@ public class ThorGov {
     static void fltSet(String f) { // tick thread
         if (f == null || fltMat(f) == null && !fltHasPattern(f)) f = "off";
         float[] mx = fltMat(f);
-        if (mx != null || !"off".equals(fltOn)) { fltSbColour = false; if (sbWins.isEmpty()) fltColour(mx); else { fltColour(null); fltSbColour = mx != null; } if (mx != null) state.setProperty("flt", f); else state.remove("flt"); save(state, D + "/gov.state"); }
-        fltOn = f; final String ff = f; if (ui != null) ui.post(() -> fltOverlay(ff));
+        fltOn = f; colourApply(); final String ff = f; if (ui != null) ui.post(() -> fltOverlay(ff));
     }
     // bottom screen: the pattern only while nothing of ours is there (Thor Manager, Thor Keys, standby), i.e. over the game's own bottom
     // screen (DS games) or the black blank; never over Thor Manager. Checked every tick.
     static boolean fltBotWanted() { return fltBot != null && sbWins.isEmpty() && dash == null && !kbUp; }
     // standby face (both screens): no pattern and no filter colour on it; everything comes back on wake. Checked every tick.
-    static boolean fltTopVis = true, fltSbColour;
+    static boolean fltTopVis = true, colourSet, lastSb; static double colourEff = 1;
     static void fltSync() {
         boolean sb = !sbWins.isEmpty(), top = !sb;
         if (top != fltTopVis) { fltTopVis = top; ui.post(() -> { if (fltView != null) fltView.setVisibility(sbWins.isEmpty() ? 0 : 4); }); }
-        float[] mx = fltMat(fltOn);
-        if (sb && mx != null && !fltSbColour) { fltColour(null); fltSbColour = true; }
-        else if ((!sb || mx == null) && fltSbColour) { fltSbColour = false; if (mx != null) fltColour(mx); }
+        if (sb != lastSb) { lastSb = sb; colourApply(); }
         fltBotSync();
+    }
+    // the matrix on SurfaceFlinger = HDR curve after the filter's colour; nothing of ours in standby. Identity is only sent to undo our own
+    // (it would also wipe Android's night light). gov.state flt = ours is on (cleared on daemon start).
+    static synchronized void colourApply() {
+        float[] mx = sbWins.isEmpty() && !standby ? colourNow() : null; colourEff = hdrEff;
+        if (mx == null && !colourSet) return;
+        fltColour(mx); boolean was = colourSet; colourSet = mx != null;
+        if (was != colourSet) { if (colourSet) state.setProperty("flt", "1"); else state.remove("flt"); save(state, D + "/gov.state"); }
+    }
+    static float[] colourNow() { float[] f = fltMat(fltOn), h = hdrMat(hdrEff); return h == null ? f : f == null ? h : m(h, f); }
+
+    // ---------------- HDR boost (user 2026-12-11), per game gov_user.prop <pkg>.hdr = off|low|med|high, Thor Manager > Picture.
+    // SDR games made to look HDR: the top panel's brightness goes up by g (headroom = 4095 / your brightness) while the colour matrix maps
+    // v -> a*v - b, pinned at a shadow pivot (v = 0.18 keeps its light). Qualcomm's PCC (the stage KCAL uses) works on gamma-encoded values,
+    // so with L = bl * v^2.2: deep shadows get darker, midtones ~+50%, highlights the full g: the inverse tone map shape of Auto HDR.
+    // Scene adaptive from a 16x9 capture at 4 Hz: dark scenes with bright spots get the full boost, bright scenes about a quarter (real HDR
+    // panels limit full-screen brightness too; saves battery). Eased so it never pumps; off when hot, in standby and outside the game.
+    static final String[] HDRN = {"off", "low", "med", "high"}, HDRL = {"Off", "Low", "Medium", "High"}; static final double[] HDRG = {1, 1.35, 1.7, 2.2};
+    static final double HP = 0.18; static volatile String hdrOn = "off"; static volatile double hdrTgt = 1, hdrApl = -1; static double hdrG = 1, hdrEff = 1; static long hdrAt;
+    static volatile String[] reqHdr;
+    static float[] hdrMat(double g) { if (g <= 1.003) return null; float a = (float) ((1 - HP / Math.pow(g, 1 / 2.2)) / (1 - HP)); return diag(a, a, a, 1 - a); }
+    static double hdrScene(double apl, double peak, double gMax) { // apl = mean linear light 0-1, peak = brightest cells (encoded 0-1)
+        double k = Math.max(0.25, Math.min(1, (0.4 - apl) / 0.3)); if (peak < 0.55) k *= 0.6; // no highlights: little to brighten
+        return 1 + (gMax - 1) * k;
+    }
+    static void hdrStep(long ms, boolean screen) { // tick: ease g toward the scene target; dimPanel(0) applies it with the backlight
+        boolean act = screen && sPkg != null && !"off".equals(hdrOn) && !standby && sbWins.isEmpty() && heatDim >= 1 && temp < ci("temp_limit", 80) - 8;
+        if (!act) { hdrG = sPkg == null || standby || !screen ? 1 : Math.max(1, hdrG - 0.07); return; }
+        if (ms - hdrAt < 200) return; hdrAt = ms;
+        double t = hdrTgt, st = t > hdrG ? 0.03 : 0.06; // up ~0.15/s, down twice as fast (no glare lingering)
+        hdrG = Math.abs(t - hdrG) <= st ? t : hdrG + Math.signum(t - hdrG) * st;
+    }
+    static void hdrLoop() {
+        while (true) try {
+            int i = Arrays.asList(HDRN).indexOf(hdrOn);
+            if (ctx == null || !scrOn || standby || sPkg == null || i <= 0) { hdrTgt = 1; hdrApl = -1; Thread.sleep(500); continue; }
+            Thread.sleep(250);
+            android.graphics.Bitmap bm = capture(); if (bm == null) continue;
+            double sum = 0; int n = 0; double[] pk = new double[144];
+            for (int y = 0; y < 9; y++) for (int x = 0; x < 16; x++) { int c = bm.getPixel(x, y); double r = (c >> 16 & 255) / 255.0, g = (c >> 8 & 255) / 255.0, b = (c & 255) / 255.0;
+                sum += .2126 * Math.pow(r, 2.2) + .7152 * Math.pow(g, 2.2) + .0722 * Math.pow(b, 2.2); pk[n++] = Math.max(r, Math.max(g, b)); }
+            bm.recycle(); Arrays.sort(pk);
+            double apl = sum / n; hdrApl = apl; hdrTgt = hdrScene(apl, pk[n - 3], HDRG[i]); // 3rd brightest cell: one stray pixel isn't a highlight
+        } catch (Throwable t) { log("hdr: " + (t instanceof InvocationTargetException ? t.getCause() : t)); try { Thread.sleep(30000); } catch (InterruptedException e) { } }
     }
     static void fltBotSync() { boolean w = fltBotWanted(); if (w != fltBotVis && fltBot != null) { fltBotVis = w; ui.post(() -> { if (fltBot != null) fltBot.setVisibility(fltBotWanted() ? 0 : 4); }); } }
     static void fltOverlay(String f) { // UI thread: replace the pattern windows (top screen, bottom screen)
@@ -827,7 +868,7 @@ public class ThorGov {
         autoReset(sStart);
         initCaps(sKey, hz); launchedCfg.put(pkg, cfgStr(pkg)); apiFor = null; perfMax = false;
         try { slStart(pkg); } catch (Throwable t) { log("screen/sound: " + t); }
-        fltSet(user.getProperty(pkg + ".flt", "off"));
+        hdrOn = user.getProperty(pkg + ".hdr", "off"); fltSet(user.getProperty(pkg + ".flt", "off"));
         bound = num(learn.getProperty(sKey + ".bound"), 0) / 100.0; boundStr = boundName();
         String[] ok = learn.getProperty(sKey + ".oku", "").split(","), ht = learn.getProperty(sKey + ".heat", "").split(",");
         for (int i = 0; i < doms.size(); i++) {
@@ -993,7 +1034,7 @@ public class ThorGov {
         saveCaps(); save(learn, D + "/gov_learn.prop"); // bound/okU/heat kept even when hot caps aren't
         log("end " + sPkg + " (" + why + ") caps=" + capStr() + " " + boundStr);
         try { slEnd(sPkg); } catch (Throwable t) { log("screen/sound: " + t); }
-        fltSet("off");
+        hdrOn = "off"; hdrG = 1; fltSet("off");
         sPkg = sKey = sLayer = null; hzMode = "base"; wifiLow(false);
         for (Dom d : doms) { d.cap = d.top; d.park = 0; }
         markDirty();
@@ -1401,6 +1442,7 @@ public class ThorGov {
     // thumbstick LEDs: the same setting the quick settings slider writes (Settings.System float 0-1, applied live by Odin)
     static final String LED = "led_light_brightness_percent"; static double ledW = -1, ledB = -1;
     static void dimLeds() {
+        if (quiet) return; // self-test: never the real stick LEDs (each test run used to leave them 60% dimmer)
         double cur; try { cur = Double.parseDouble(getSys(LED)); } catch (Exception e) { return; }
         if (ledW < 0 || Math.abs(cur - ledW) > 0.001) ledB = cur; // not our value: your brightness
         if (heatDim < 1) {
@@ -1421,12 +1463,12 @@ public class ThorGov {
         while (true) try {
             boolean act = ctx != null && scrOn && !standby && on("led_ambient");
             if (!act) { if (ambOn) { ambOn = false; if (!standby) restoreLedColour(); } Thread.sleep(1000); continue; }
-            Thread.sleep(200); long ms = System.currentTimeMillis();
-            if (ms - capAt >= 500) { capAt = ms; if (!ambSample()) { if (++ambFails >= 3) { log("ambient leds: capture failing, retry in 30 s"); ambFails = 0; Thread.sleep(30000); } continue; } ambFails = 0; ambOn = true; try { bri = Double.parseDouble(getSys(LED)); } catch (Exception e) { } }
+            Thread.sleep(100); long ms = System.currentTimeMillis(); // writes at 10 Hz, eased, so colour glides instead of stepping
+            if (ms - capAt >= 250) { capAt = ms; if (!ambSample()) { if (++ambFails >= 3) { log("ambient leds: capture failing, retry in 30 s"); ambFails = 0; Thread.sleep(30000); } continue; } ambFails = 0; ambOn = true; try { bri = Double.parseDouble(getSys(LED)); } catch (Exception e) { } }
             boolean force = ms - wroteAt > 5000; // Odin rewrites its picker colour on its own events
             for (int k = 0; k < 2; k++) {
                 int[] o = new int[3]; boolean moved = false;
-                for (int j = 0; j < 3; j++) { ambCur[k][j] += (ambTgt[k][j] - ambCur[k][j]) * 0.35f; o[j] = (int) Math.min(255, ambCur[k][j] * bri); if (Math.abs(o[j] - ambW[k][j]) >= 2) moved = true; }
+                for (int j = 0; j < 3; j++) { ambCur[k][j] += (ambTgt[k][j] - ambCur[k][j]) * 0.18f; o[j] = (int) Math.min(255, ambCur[k][j] * bri); if (Math.abs(o[j] - ambW[k][j]) >= 2) moved = true; }
                 if (moved || force) { write0(LEDF[k] + "brightness", "1-" + o[0] + ":" + o[1] + ":" + o[2]); ambW[k] = o; }
             }
             if (force) wroteAt = ms;
@@ -1434,6 +1476,12 @@ public class ThorGov {
     }
     static Object capTok; static Object capArgs;
     static boolean ambSample() throws Exception {
+        android.graphics.Bitmap bm = capture(); if (bm == null) return false;
+        for (int k = 0; k < 2; k++) ambColour(bm, k * 8, k * 8 + 8, ambTgt[k]);
+        bm.recycle(); return true;
+    }
+    // 16x9 software copy of the top screen (what apps draw, before our colour matrix and backlight); shared by the stick LEDs and HDR
+    static synchronized android.graphics.Bitmap capture() throws Exception {
         Class<?> sc = Class.forName("android.view.SurfaceControl");
         if (capArgs == null) {
             capTok = sc.getMethod("getInternalDisplayToken").invoke(null); // the top (internal) display
@@ -1442,14 +1490,14 @@ public class ThorGov {
             b.getMethod("setSize", int.class, int.class).invoke(bl, 16, 9);
             capArgs = b.getMethod("build").invoke(bl);
         }
-        Object shot = sc.getMethod("captureDisplay", capArgs.getClass()).invoke(null, capArgs); if (shot == null) return false;
+        Object shot = sc.getMethod("captureDisplay", capArgs.getClass()).invoke(null, capArgs); if (shot == null) return null;
         android.graphics.Bitmap hw = (android.graphics.Bitmap) shot.getClass().getMethod("asBitmap").invoke(shot), bm = hw == null ? null : hw.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
         try { Object hb = shot.getClass().getMethod("getHardwareBuffer").invoke(shot); hb.getClass().getMethod("close").invoke(hb); } catch (Throwable t) { }
-        if (bm == null) return false;
-        for (int k = 0; k < 2; k++) ambColour(bm, k * 8, k * 8 + 8, ambTgt[k]);
-        bm.recycle(); hw.recycle(); return true;
+        if (hw != null) hw.recycle();
+        return bm;
     }
-    // vivid pixels win (weight sat^2 x value), shown at full saturation; a grey/dark half gives dim white; level follows how bright the half is
+    // vivid pixels win (weight sat^2 x value), shown at full saturation, blended smoothly toward white as the half gets greyer (the old
+    // hard colour/white switch flickered on mixed scenes); level never below 40 % (dark games left the sticks almost off)
     static void ambColour(android.graphics.Bitmap bm, int x0, int x1, float[] out) {
         double r = 0, g = 0, b = 0, w = 0, v = 0; int n = 0;
         for (int y = 0; y < 9; y++) for (int x = x0; x < x1; x++) {
@@ -1457,9 +1505,9 @@ public class ThorGov {
             double sat = mx == 0 ? 0 : (mx - mn) / (double) mx, k = sat * sat * mx / 255.0;
             r += cr * k; g += cg * k; b += cb * k; w += k; v += mx / 255.0; n++;
         }
-        double lvl = Math.max(0.15, Math.min(1, v / n * 1.6));
-        if (w > 1.5) { double m = Math.max(r, Math.max(g, b)); out[0] = (float) (r / m * 255 * lvl); out[1] = (float) (g / m * 255 * lvl); out[2] = (float) (b / m * 255 * lvl); }
-        else { float gr = (float) (200 * lvl); out[0] = out[1] = out[2] = gr; }
+        double lvl = 0.4 + 0.6 * Math.sqrt(Math.min(1, v / n * 1.4)), mix = Math.max(0, Math.min(1, (w / n - 0.02) / 0.1)), m = Math.max(r, Math.max(g, b));
+        double[] col = m > 0 ? new double[]{r / m, g / m, b / m} : new double[]{1, 1, 1};
+        for (int j = 0; j < 3; j++) out[j] = (float) ((col[j] * mix + 0.85 * (1 - mix)) * 255 * lvl);
     }
     static void restoreLedColour() { // Odin's picker colour back (what its tile set)
         try {
@@ -1482,14 +1530,15 @@ public class ThorGov {
         // bottom at Thor Manager's own dim level (or below): that's its brightness, leave it (it restores bl1 itself)
         if (i == 1 && (cur <= BL_LOW || dash != null && dash.dim)) return; // our last write is kept: Thor Manager puts that value back, so it still reads as ours
         if (blW[i] < 0 || cur != blW[i]) blB[i] = cur; // not our value: the brightness you (or auto brightness) set
-        if (heatDim < 1) {
+        double gain = heatDim * (i == 0 ? hdrG : 1); // top panel: HDR boost on top of your brightness (never together with heat dimming)
+        if (Math.abs(gain - 1) > 0.002) {
             if (blW[i] < 0) { state.setProperty(key, String.valueOf(blB[i])); save(state, D + "/gov.state"); }
-            long want = Math.max(i == 1 ? BL_LOW + 1 : 1, Math.round(blB[i] * heatDim));
+            long want = Math.min(4095, Math.max(i == 1 ? BL_LOW + 1 : 1, Math.round(blB[i] * gain)));
             if (cur != want) write(path, want);
-            blW[i] = want;
-        } else if (blW[i] >= 0) { // cooled: back to the brightness it had
-            write(path, blB[i]); blW[i] = -1; state.remove(key); save(state, D + "/gov.state");
-        }
+            blW[i] = want; if (i == 0) hdrEff = gain > 1 ? Math.max(1, want / (double) blB[i]) : 1;
+        } else if (blW[i] >= 0) { // cooled / boost off: back to the brightness it had
+            write(path, blB[i]); blW[i] = -1; state.remove(key); save(state, D + "/gov.state"); if (i == 0) hdrEff = 1;
+        } else if (i == 0) hdrEff = 1;
     }
 
     // ---------------- fan
@@ -2212,7 +2261,7 @@ public class ThorGov {
             else if (id == 131) { int v = Math.round(f * volMaxV); if (v != volShown) { volShown = v; reqVol = v; } }
             else { int v = Math.round(f * 40) * 5; if (v != satShown) { satShown = v; reqSat = v; } } // 0-200 % in 5 % steps
         }
-        // 0 Close, 1 Hide, 2 tab, 3 Restart, 100-102 Auto/60/120 Hz, 110-113 resolution, 120-122 clocks, 130-132 brightness/volume/saturation cards (drag), 140-149 screen filters, 150-152 game settings pages
+        // 0 Close, 1 Hide, 2 tab, 3 Restart, 100-102 Auto/60/120 Hz, 110-113 resolution, 120-122 clocks, 130-132 brightness/volume/saturation cards (drag), 140-149 screen filters, 150-152 game settings pages, 160-163 HDR boost
         int hit(float x, float y) { for (int i = 0; i < hn; i++) { float[] h = hits[i]; if (x >= h[0] && x <= h[2] && y >= h[1] && y <= h[3]) return (int) h[4]; } return -1; }
         void press(int b) {
             if (b < 2) { dashButton(b == 0); return; }
@@ -2221,6 +2270,7 @@ public class ThorGov {
             String pkg = sPkg != null ? sPkg : vis[0]; if (pkg == null || isHome(pkg)) return;
             if (b == 3) reqRestart = pkg;
             else if (b >= 140 && b < 140 + FN.length) reqFlt = new String[]{pkg, FN[b - 140]};
+            else if (b >= 160 && b < 164) reqHdr = new String[]{pkg, HDRN[b - 160]};
             else if (b >= 100) { int r = (b - 100) / 10, o = (b - 100) % 10;
                 if (r == 0) { if (sPkg != null) reqHz = o == 0 ? AUTO : Integer.parseInt(SV[0][o]); else reqCfg = new String[]{pkg, "hz", SV[0][o]}; }
                 else reqCfg = new String[]{pkg, SK[r], SV[r][o]}; }
@@ -2292,7 +2342,7 @@ public class ThorGov {
         // GAME SETTINGS (redesign 2026-12-11): three pages behind a segmented control, every target at least ~100 px (6 mm on the 420 ppi
         // bottom screen; the old 44-58 px rows were hard to hit). Performance + Filter need a game; Screen & sound works without one.
         int sub = -1; // 0 performance, 1 filter, 2 screen & sound; -1 = pick on first draw
-        static final String[] SUBS = {"Performance", "Filter", "Screen & sound"};
+        static final String[] SUBS = {"Performance", "Picture", "Screen & sound"};
         static final String[][] SUBL = {{"60 or 120 by game", "60 fps cap", "120 fps cap"}, {"Native", "Faster", "Much faster", "Fastest"}, {"Lowest smooth", "Full power", "Odin decides"}};
         static final String[] FD = {"No filter", "Stronger colour and a touch more contrast", "Scanlines, slot mask and vignette, colour boosted to make up for the lines",
             "Sharp scanlines only", "Handheld pixel grid, slightly softer colour", "Original Game Boy green with a dot-matrix grid", "Warm, soft contrast, darker edges",
@@ -2305,7 +2355,7 @@ public class ThorGov {
                 rr(c, l, t, l + sw, b, 22, on ? (down ? 0xFFBDBDBD : WHITE) : down ? 0xFF1A1A1A : 0xFF0B0B0B, on ? 0 : LINE);
                 float tw0 = tw(SUBS[i], 26, R7); tx(c, SUBS[i], l + sw / 2 - tw0 / 2, (t + b) / 2 + 9 * s, 26, on ? 0xFF000000 : WHITE, R7); reg(l, t, l + sw, b, 150 + i);
             }
-            if (sub < 2 && !game) { String m = sub == 0 ? "Open a game to set its performance" : "Open a game to pick its filter"; tx(c, m, (L + R) / 2 - tw(m, 28, R6) / 2, 500 * s, 28, MUTE, R6); return; }
+            if (sub < 2 && !game) { String m = sub == 0 ? "Open a game to set its performance" : "Open a game to set its filter and HDR"; tx(c, m, (L + R) / 2 - tw(m, 28, R6) / 2, 500 * s, 28, MUTE, R6); return; }
             if (sub == 0) perfPage(c, L, R, pkg); else if (sub == 1) filterPage(c, L, R, pkg); else soundPage(c, L, R);
         }
         void rowHead(android.graphics.Canvas c, float L, float R, float y, String title, String hint, int hc) { tx(c, title, L + 4 * s, y, 26, WHITE, R7); txR(c, hint, R - 4 * s, y, 19, hc, R4); }
@@ -2330,17 +2380,26 @@ public class ThorGov {
         void filterPage(android.graphics.Canvas c, float L, float R, String pkg) {
             String v = user.getProperty(pkg + ".flt", "off"); int sel = Math.max(0, Arrays.asList(FN).indexOf(v));
             rowHead(c, L, R, 234 * s, "Screen filter", pkg.equals(sPkg) ? "Saved for this game, applied live" : "Saved for this game", OK);
-            float tw0 = (R - L - 4 * 12 * s) / 5, th = 196 * s;
+            float tw0 = (R - L - 4 * 12 * s) / 5, th = 176 * s;
             for (int o = 0; o < FN.length; o++) {
-                float l = L + o % 5 * (tw0 + 12 * s), t = (258 + o / 5 * 210) * s, r = l + tw0, b = t + th; boolean on = o == sel, down = pressed == 140 + o;
+                float l = L + o % 5 * (tw0 + 12 * s), t = (252 + o / 5 * 188) * s, r = l + tw0, b = t + th; boolean on = o == sel, down = pressed == 140 + o;
                 rr(c, l, t, r, b, 20, down ? 0xFF1A1A1A : 0xFF0B0B0B, on ? 0 : LINE);
-                preview(c, FN[o], l + 12 * s, t + 12 * s, r - 12 * s, t + 124 * s);
+                preview(c, FN[o], l + 12 * s, t + 12 * s, r - 12 * s, t + 108 * s);
                 String nm = fit(FL[o], 24, R7, tw0 - 16 * s); tx(c, nm, (l + r) / 2 - tw(nm, 24, R7) / 2, b - 26 * s, 24, WHITE, R7);
                 if (on) { st.setColor(WHITE); st.setStrokeWidth(4 * s); c.drawRoundRect(l, t, r, b, 20 * s, 20 * s, st); }
                 reg(l, t, r, b, 140 + o);
             }
-            String d = FD[sel]; tx(c, fit(d, 22, R6, R - L - 8 * s), L + 4 * s, 720 * s, 22, WHITE, R6);
-            tx(c, "Colour applies to both screens. Patterns cover the top screen, and the bottom while Thor Manager is hidden.", L + 4 * s, 756 * s, 18, DIM, R4);
+            tx(c, fit(FD[sel], 20, R4, R - L - 8 * s), L + 4 * s, 656 * s, 20, DIM, R4);
+            // HDR boost: 4 big segments
+            String hv = user.getProperty(pkg + ".hdr", "off"); int hs = Math.max(0, Arrays.asList(HDRN).indexOf(hv));
+            String hh = hs == 0 ? "Brighter highlights, deeper shadows" : !pkg.equals(sPkg) ? "Saved for this game" : hdrEff > 1.01 ? String.format("Boosting x%.2f now", hdrEff) : blB[0] >= 4095 ? "No headroom: lower the brightness a little" : "Waiting for a bright moment";
+            rowHead(c, L, R, 712 * s, "HDR boost", hh, hs > 0 && blB[0] >= 4095 && pkg.equals(sPkg) ? ORANGE : OK);
+            float bw = (R - L - 3 * 12 * s) / 4;
+            for (int o = 0; o < 4; o++) {
+                float l = L + o * (bw + 12 * s), t = 730 * s, b = 836 * s; int id = 160 + o; boolean on = o == hs, down = pressed == id;
+                rr(c, l, t, l + bw, b, 20, on ? (down ? 0xFFBDBDBD : WHITE) : down ? 0xFF1A1A1A : 0xFF0B0B0B, on ? 0 : LINE);
+                tx(c, HDRL[o], l + bw / 2 - tw(HDRL[o], 28, R7) / 2, (t + b) / 2 + 10 * s, 28, on ? 0xFF000000 : WHITE, R7); reg(l, t, l + bw, b, id);
+            }
         }
         // a strip of colours run through the filter's matrix, with its pattern drawn at 2x so it reads at tile size
         static final int[] PV = {0xFFFF3B30, 0xFFFF9500, 0xFFFFCC00, 0xFF34C759, 0xFF32ADE6, 0xFF007AFF, 0xFFAF52DE, 0xFF000000, 0xFF555555, 0xFFAAAAAA, 0xFFFFFFFF};
@@ -2551,7 +2610,8 @@ public class ThorGov {
         int[] rq = {reqBri, reqVol, reqSat}; reqBri = reqVol = reqSat = -1;
         for (int i = 0; i < 3; i++) if (rq[i] >= 0) try { slApply(i, rq[i]); slKeep(i, rq[i]); } catch (Throwable t) { log(SLK[i] + " slider: " + t); }
         String[] rf = reqFlt; if (rf != null) { reqFlt = null; user.setProperty(rf[0] + ".flt", rf[1]); save(user, D + "/gov_user.prop"); log(rf[0] + " filter " + rf[1]); osd(appName(rf[0]) + ": " + FL[Arrays.asList(FN).indexOf(rf[1])] + " filter (saved for this game)"); if (rf[0].equals(sPkg)) fltSet(rf[1]); }
-        if (ticks % 20 == 11 && fltMat(fltOn) != null && !fltSbColour) fltColour(fltMat(fltOn));
+        if (ticks % 20 == 11 && colourSet) fltColour(colourNow()); // Android's colour settings (night light) rewrite the same matrix
+        String[] rh = reqHdr; if (rh != null) { reqHdr = null; user.setProperty(rh[0] + ".hdr", rh[1]); save(user, D + "/gov_user.prop"); log(rh[0] + " hdr " + rh[1]); osd(appName(rh[0]) + ": HDR boost " + HDRL[Arrays.asList(HDRN).indexOf(rh[1])] + " (saved for this game)"); if (rh[0].equals(sPkg)) hdrOn = rh[1]; }
         fltSync(); // Android's colour settings (night light) rewrite the same matrix
         if (ticks % 20 == 7 && ci("bottom_keys", 1) == 1) keysGuard(); // ~5 s in a game, ~20 s idle
         if (sPkg != null && !sPkg.equals(apiFor) && ms - sStart > 15000 && ticks % 4 == 2) {
@@ -2611,7 +2671,8 @@ public class ThorGov {
             if (slow) dimGuard();
             if (sPkg != null && on("game_prio")) prio(true, ms); else if (!demoted.isEmpty()) prio(false, ms);
         }
-        thermalGuard(ms, limit); topDim(ms, screen, limit);
+        thermalGuard(ms, limit); hdrStep(ms, screen); topDim(ms, screen, limit);
+        if (Math.abs(hdrEff - colourEff) > 0.004) colourApply(); // the curve follows the backlight that was actually written
         if (ms - dndAt > 300000) { dndAt = ms; new Thread(ThorGov::dndOn, "dnd").start(); }
         if (clocksOwned) applyCaps(false);
         if (slow) status(screen);
@@ -2853,6 +2914,10 @@ public class ThorGov {
                   if (!ok) throw new RuntimeException("filters"); System.out.println("filters ok"); }
                 { curEma = -1; curDir = ""; String d1 = battLeft("Discharging", 4000000, 5769000, 1000000), c1 = battLeft("Charging", 2769000, 5769000, 1500000), i1 = battLeft("Full", 5769000, 5769000, 200000);
                   if (!" \u00b7 4h 0m left".equals(d1) || !" \u00b7 full in 2h 0m".equals(c1) || !"".equals(i1)) throw new RuntimeException("battery left: " + d1 + "|" + c1 + "|" + i1); System.out.println("battery left ok"); }
+                { float[] h = hdrMat(1.7); double ha = h[0], off = h[3], piv = 1.7 * Math.pow(ha * HP + off, 2.2), wht = 1.7 * Math.pow(ha + off, 2.2), mid = 1.7 * Math.pow(ha * .5 + off, 2.2) / Math.pow(.5, 2.2);
+                  boolean ok = hdrMat(1) == null && Math.abs(piv - Math.pow(HP, 2.2)) < 1e-4 && Math.abs(wht - 1.7) < 1e-3 && mid > 1.3 && mid < 1.7 && ha * .02 + off < 0.01
+                    && hdrScene(0.05, 0.9, 1.7) > 1.69 && hdrScene(0.6, 0.9, 1.7) < 1.2 && hdrScene(0.05, 0.3, 1.7) < hdrScene(0.05, 0.9, 1.7);
+                  if (!ok) throw new RuntimeException("hdr " + piv + " " + wht + " " + mid); System.out.println("hdr ok"); }
             }
             if (v[0] != null) System.out.println("uses bottom: " + usesOtherDisplay(v[0]));
             return;
@@ -2884,6 +2949,7 @@ public class ThorGov {
         }, "ctl");
         ctl.start();
         Thread amb = new Thread(ThorGov::ambientLoop, "ambient"); amb.setDaemon(true); amb.setPriority(Thread.MIN_PRIORITY); amb.start();
+        Thread hdr = new Thread(ThorGov::hdrLoop, "hdr"); hdr.setDaemon(true); hdr.setPriority(Thread.MIN_PRIORITY); hdr.start();
         // watchdog: a stuck binder dump must not freeze the clocks; tt.sh _gov restarts us
         ui.postDelayed(new Runnable() { public void run() {
             if (lastTick > 0 && System.nanoTime() / 1000000 - lastTick > 30000) { log("watchdog: control loop stuck, exiting"); System.exit(2); }
