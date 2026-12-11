@@ -7,6 +7,6 @@ public class View {
   public void setVisibility(int v) {}
   public void setAlpha(float a) {}
   public final void measure(int w, int h) {} public void layout(int l, int t, int r, int b) {} public void invalidate() {}
-  protected void onDraw(android.graphics.Canvas c) {}
+  protected void onDraw(android.graphics.Canvas c) {} public boolean dispatchKeyEvent(KeyEvent e) { return false; } public boolean onTouchEvent(MotionEvent e) { return false; }
   public final int getWidth() { return 0; } public final int getHeight() { return 0; }
 }

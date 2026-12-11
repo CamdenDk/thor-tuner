@@ -13,8 +13,12 @@ import java.util.List;
 public class ThorDsp {
     // Gain follows media volume (fixed +21 dB = low volumes too loud; 6..21 dB = bottom and top too quiet).
     // Mid band net level vs a flat path: step 1 about -4 dB, step 7 +17 dB, step 15 +30 dB; the compressors keep it clean.
-    static float inputGain(float v) { return 14 + 13 * v; }  // v = media volume 0..1
-    static float bassPost(float v) { return 3 + 4 * (1 - v); } // loudness compensation: more bass at low volume, where ears lose it first
+    // Speaker sound per game (Thor Tuner writes Settings.System thor_dsp_preset): std | bass (+4 dB low end) | voice (mids +3, bass -2)
+    // | night (5 dB quieter in, mids compressed harder, bass -3: loud parts tamed, speech kept)
+    static volatile String preset = "std";
+    static float inputGain(float v) { return 14 + 13 * v - (preset.equals("night") ? 5 : 0); }  // v = media volume 0..1
+    static float bassPost(float v) { return 3 + 4 * (1 - v) + (preset.equals("bass") ? 4 : preset.equals("voice") ? -2 : preset.equals("night") ? -3 : 0); }
+    static MbcBand mid() { boolean n = preset.equals("night"); return new MbcBand(true, 4000, 5, 150, n ? 5f : 3f, n ? -24 : -18, 6, -90, 1, 0, preset.equals("voice") ? 6 : 3); } // loudness compensation: more bass at low volume, where ears lose it first
     // Wayfinder speaker correction curve (Hz, dB), interpolated on log frequency.
     static final float[][] CURVE = {{70,-32},{110,-4.5f},{120,-4},{200,-4},{300,-5},{444,-9},{600,-13.5f},{700,-17},{850,-17},{1200,-18.5f},
         {1860,-20},{2800,-19.5f},{3800,-21.5f},{5000,-13},{7000,-6},{9050,-0.5f},{11000,0.5f},{12000,-0.5f},{16000,-3}};
@@ -43,7 +47,7 @@ public class ThorDsp {
         Mbc mbc = new Mbc(true, true, 3);
         //                          cut  att  rel  ratio thr  knee gate exp pre post
         mbc.setBand(0, bass(1)); // bass: slow attack = no waveform distortion
-        mbc.setBand(1, new MbcBand(true, 4000,  5,  150, 3f, -18, 6, -90, 1, 0, 3));
+        mbc.setBand(1, mid());
         mbc.setBand(2, new MbcBand(true, 20000, 2,  100, 3f, -18, 6, -90, 1, 0, 2)); // close to mids: treble over bass = tinny
         cfg.setMbcAllChannelsTo(mbc);
         cfg.setLimiterAllChannelsTo(new Limiter(true, true, 0, 1f, 150, 50, -1.0f, 0)); // near brick-wall, 1 dB headroom; 150 ms release = no bass-waveform distortion
@@ -58,6 +62,7 @@ public class ThorDsp {
     static void tune(DynamicsProcessing dp, float v) {
         dp.setInputGainAllChannelsTo(inputGain(v));
         dp.setMbcBandAllChannelsTo(0, bass(v));
+        dp.setMbcBandAllChannelsTo(1, mid());
     }
 
     static boolean onSpeaker(AudioManager am) {
@@ -70,6 +75,8 @@ public class ThorDsp {
             if (Math.abs(gainAt(200) + 4) > 0.01 || Math.abs(gainAt(10) + 32) > 0.01 || Math.abs(gainAt(20000) + 3) > 0.01
                     || gainAt(1000) > -17 || gainAt(1000) < -18.5) throw new AssertionError("curve " + gainAt(1000));
             if (inputGain(0) != 14 || inputGain(1) != 27 || bassPost(0) != 7 || bassPost(1) != 3) throw new AssertionError("volume tracking");
+            preset = "bass"; if (bassPost(1) != 7) throw new AssertionError("bass preset");
+            preset = "night"; if (inputGain(1) != 22 || bassPost(1) != 0) throw new AssertionError("night preset"); preset = "std";
             System.out.println("ok"); return;
         }
         android.os.Looper.prepareMainLooper();
@@ -80,8 +87,12 @@ public class ThorDsp {
         android.content.Context ctx = (android.content.Context) at.getMethod("getSystemContext").invoke(thread);
         AudioManager am = (AudioManager) ctx.getSystemService("audio");
         DynamicsProcessing dp = null;
-        int lastVol = -1;
+        int lastVol = -1, tick = 0;
+        Class<?> sys = Class.forName("android.provider.Settings$System"); Object cr = ctx.getClass().getMethod("getContentResolver").invoke(ctx);
+        java.lang.reflect.Method gs = sys.getMethod("getString", Class.forName("android.content.ContentResolver"), String.class);
         while (true) {
+            if (tick++ % 3 == 0) try { String ps = (String) gs.invoke(null, cr, "thor_dsp_preset"); if (ps == null || !Arrays.asList("bass", "voice", "night").contains(ps)) ps = "std";
+                if (!ps.equals(preset)) { preset = ps; lastVol = -1; System.out.println("preset " + ps); } } catch (Throwable t) { }
             boolean want = onSpeaker(am), ok = false;
             if (dp != null) try { ok = dp.getEnabled() && dp.hasControl(); } catch (Throwable t) {}
             if (want && !ok) { // first start, audioserver restart, or another app took the effect
