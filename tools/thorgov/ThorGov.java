@@ -1201,7 +1201,8 @@ public class ThorGov {
             // lowering comes first: a raise that didn't lift fps (menu, loading, network, a core busy at any clock) is taken back
             if (!raised.isEmpty() && !jankRaise && ms - lastRaisedAt < 12000 && fps <= fpsAtRaise + 2) { // (a raise for hitches can't lift fps: judged by hitches)
                 StringBuilder n = new StringBuilder(); for (Dom d : raised) { d.okU = okClamp(d.okU + 0.02); n.append(n.length() > 0 ? "+" : "").append(d.name); }
-                undo(raised); raiseHold = ms + 20000; markDirty(); settle = 4;
+                noHelp.addAll(raised); noHelpAt = ms; // next lag tries another domain first
+                undo(raised); raiseHold = ms + 6000; markDirty(); settle = 4; // short wait: the next try is a different domain
                 log(sKey + " raising " + n + " didn't help (" + fpsAtRaise + " -> " + fps + " fps): back to " + capStr());
                 appLimited(); return;
             }
@@ -1210,16 +1211,20 @@ public class ThorGov {
             }
             if (ms < raiseHold) { appLimited(); return; } // clocks didn't help just now: wait 20 s before trying again
             // every saturated domain (CPU cluster and/or GPU) goes up together: raising only one leaves the other limiting fps
-            boolean big = fps < target * 0.8;
-            raised.clear(); for (Dom d : doms) if (d.util >= 0.85 && canRaise(d)) raised.add(d);
+            boolean big = fps < target * 0.8; int extra = 0;
+            if (ms - noHelpAt > 120000) noHelp.clear(); // 2 min on: everything may be tried again
+            raised.clear(); for (Dom d : doms) if (d.util >= 0.85 && canRaise(d) && !noHelp.contains(d)) raised.add(d);
             // lag with a working cluster below a parked one: the heavy thread can only speed up on the faster cluster, so wake it at its top
             // (lowering finds its clock later). RotMG under FEX: thread spread over mid (56-77%), prime parked, 42-49 fps; prime on = 60 fps
             List<Dom> woke = new ArrayList<>();
             for (Dom b : doms) if (!b.gpu && b.util >= 0.5) {
-                for (Dom d : doms) if (!d.gpu && d.cpus[0] > b.cpus[0] && d.parkEff() > 0 && !woke.contains(d)) { woke.add(d); if (!raised.contains(d)) raised.add(d); } }
+                for (Dom d : doms) if (!d.gpu && d.cpus[0] > b.cpus[0] && d.parkEff() > 0 && !woke.contains(d) && !noHelp.contains(d)) { woke.add(d); if (!raised.contains(d)) raised.add(d); } }
             Dom up = raised.isEmpty() ? null : raised.get(0);
-            if (up == null && bn != null && bn.util >= 0.5 && canRaise(bn)) up = bn; // no clear busiest: the game's learned bottleneck
-            if (up == null && hottest.util >= 0.6 && canRaise(hottest)) up = hottest;
+            if (up == null && bn != null && bn.util >= 0.5 && canRaise(bn) && !noHelp.contains(bn)) up = bn; // no clear busiest: the game's learned bottleneck
+            if (up == null && hottest.util >= 0.6 && canRaise(hottest) && !noHelp.contains(hottest)) up = hottest;
+            // the usual pick didn't lift fps: the next busiest domain, down to 25% load. A translated PC game (RotMG under Wine/DXVK)
+            // waits on each GPU frame: GPU at 124 MHz showed 40% busy yet held it at 48-57; stock clocks (GPU 615) gave a solid 60
+            if (up == null && deficit && !noHelp.isEmpty()) { for (Dom d : doms) if (!noHelp.contains(d) && d.util >= 0.25 && canRaise(d) && (up == null || d.util > up.util)) up = d; if (up != null) extra = 1; }
             // hitches at the target rate with nothing busy: a single heavy frame needs burst headroom the averaged load can't show;
             // only the busiest domain steps (measured on Warframe: raising every working domain pinned mid near max, same 4-7 hitches/min)
             if (up == null && burst && !deficit && hottest.util >= 0.5 && canRaise(hottest)) up = hottest; // at low load the hitch is the game/emulator, not the clock
@@ -1244,7 +1249,7 @@ public class ThorGov {
             // hitch raises < 12 s apart: the step wasn't enough, the next goes 2 then 3 steps (Dolphin climbed 1 step / 10 s from
             // too low, ~80 late frames in 2 min; Warframe's raises are > 20 s apart, so its single steps are unchanged)
             if (jankRaise) { jankStreak = ms - lastJankAt < 12000 ? jankStreak + 1 : 1; lastJankAt = ms; }
-            int extra = jankRaise ? Math.min(2, jankStreak - 1) : 0;
+            extra = Math.max(extra, jankRaise ? Math.min(2, jankStreak - 1) : 0);
             for (Dom d : raised) {
                 d.undoCap = d.cap; d.undoPark = d.park;
                 if (woke.contains(d)) { d.park = 0; d.cap = Math.min(d.top, d.ceil()); }
@@ -1344,7 +1349,7 @@ public class ThorGov {
         simTicks(6, 100); if (mid.cap != mid.top) throw new AssertionError("raise on lag: " + mid.cap);
         simTicks(30, 100); if (mid.cap != mid.top - 1) throw new AssertionError("useless raise undone: " + mid.cap);
         simTicks(40, 100); if (mid.cap > mid.top - 1) throw new AssertionError("no raise while held: " + mid.cap); // (100 of 120 held: app-limited may lower it)
-        noGain = 0; mid.cap = mid.top - 1; mid.floorLvl = 2; mid.failLvl = Integer.MIN_VALUE; mid.floorRetry = Long.MAX_VALUE; lastLowered = null; lowAlso.clear(); holdUntil = soloUntil = 0; settle = good = defTicks = 0; raiseHold = lastRaisedAt = 0; raised.clear(); simTicks(6, 100); simTicks(30, 120); if (mid.cap != mid.top) throw new AssertionError("helpful raise kept: " + mid.cap);
+        noHelp.clear(); noHelpAt = 0; noGain = 0; mid.cap = mid.top - 1; mid.floorLvl = 2; mid.failLvl = Integer.MIN_VALUE; mid.floorRetry = Long.MAX_VALUE; lastLowered = null; lowAlso.clear(); holdUntil = soloUntil = 0; settle = good = defTicks = 0; raiseHold = lastRaisedAt = 0; raised.clear(); simTicks(6, 100); simTicks(30, 120); if (mid.cap != mid.top) throw new AssertionError("helpful raise kept: " + mid.cap);
         mid.util = 0.5; mid.cap = mid.floorLvl = 2; Dom g = gpuDom; g.cap = g.top; g.floorLvl = Integer.MIN_VALUE; holdUntil = 0; lastLowered = null;
         for (int lag = 1; lag <= 2; lag++) {
             for (int i = 0; g.cap == g.top && i < 400; i++) simTicks(1, 120);
@@ -1373,7 +1378,7 @@ public class ThorGov {
         simTicks(10, 90); if (g.cap != g.top || g.floorLvl != Integer.MIN_VALUE || g.failLvl != Integer.MIN_VALUE && g.failLvl == g.top) throw new AssertionError("light jump undone: " + g.cap + " floor " + g.floorLvl);
         // clocks all at top, still lagging: memory floor up one step; no fps gain in 3 s: back to scaling and blocked
         for (Dom d : doms) { d.cap = d.floorLvl = d.top; d.park = 0; d.util = 1.0; d.heavyLvl = Integer.MIN_VALUE; }
-        noGain = 0; raised.clear(); raiseHold = lastRaisedAt = 0; lastLowered = null; ddrLvl = 0; ddrUp = false; ddrBlock = ddrAt = 0; settle = good = defTicks = 0;
+        noHelp.clear(); noHelpAt = 0; noGain = 0; raised.clear(); raiseHold = lastRaisedAt = 0; lastLowered = null; ddrLvl = 0; ddrUp = false; ddrBlock = ddrAt = 0; settle = good = defTicks = 0;
         simTicks(2, 90); if (ddrLvl != 1) throw new AssertionError("ddr up: " + ddrLvl);
         simTicks(20, 90); if (ddrLvl != 0 || ddrBlock <= testMs) throw new AssertionError("ddr back: " + ddrLvl);
         ddrBlock = 0;
@@ -1434,6 +1439,7 @@ public class ThorGov {
     }
     static double okClamp(double u) { return Math.max(0.6, Math.min(0.95, u)); }
     // lowest step where this domain's current work (util x clock) would sit at its learned okU
+    static final Set<Dom> noHelp = new HashSet<>(); static long noHelpAt; // domains whose raise didn't lift fps just now
     static int needIdx(Dom d) { return needIdx(d, 1); }
     static int needIdx(Dom d, double cap) { double w = d.util * d.f[d.effCap()], u = Math.min(d.okU, cap); for (int i = 0; i <= d.top; i++) if (w / d.f[i] <= u) return i; return d.top; }
     // CPU- vs GPU-bound, learned per game (gov_learn.prop <key>.bound, -100 CPU .. +100 GPU): only ticks where exactly one
