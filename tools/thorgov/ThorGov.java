@@ -678,13 +678,15 @@ public class ThorGov {
             wm.addView(v, lp); hdrWm = wm; hdrView = v;
         } catch (Throwable t) { log("hdr overlay: " + t); hdrBroken = true; }
     }
+    static volatile Handler hdrUi; // the mask window has its own looper: never queued behind Thor Manager's drawing on the main one
     static void hdrLoop() {
-        float[] gc = new float[MW * MH], tg = new float[MW * MH]; Arrays.fill(gc, 1);
+        Thread lt = new Thread(() -> { Looper.prepare(); hdrUi = new Handler(Looper.myLooper()); Looper.loop(); }, "hdrui"); lt.setDaemon(true); lt.start();
+        float[] tg = new float[MW * MH];
         while (true) try {
             int i = Arrays.asList(HDRN).indexOf(hdrOn);
             boolean act = ctx != null && scrOn && !standby && sbWins.isEmpty() && sPkg != null && i > 0 && !hdrBroken && heatDim >= 1 && temp < ci("temp_limit", 80) - 8;
-            if (!act && hdrT <= 0) { if (hdrView != null) ui.post(() -> hdrWindow(false)); if (hdrP != 0) { hdrP = 0; colourApply(); } Arrays.fill(hdrA, 0); Arrays.fill(gc, 1); hdrR = 1; Thread.sleep(300); continue; }
-            if (hdrView == null) { if (act) ui.post(() -> hdrWindow(true)); else hdrT = 0; Thread.sleep(150); continue; }
+            if (!act && hdrT <= 0) { if (hdrView != null && hdrUi != null) hdrUi.post(() -> hdrWindow(false)); if (hdrP != 0) { hdrP = 0; colourApply(); } Arrays.fill(hdrA, 0); hdrR = 1; Thread.sleep(300); continue; }
+            if (hdrView == null) { if (act && hdrUi != null) hdrUi.post(() -> hdrWindow(true)); else hdrT = 0; Thread.sleep(150); continue; }
             long t0 = System.currentTimeMillis();
             hdrT = act ? Math.min(1, hdrT + 0.08) : Math.max(0, hdrT - 0.2); // ~1 s in, ~0.4 s out; panel and mask move together in small steps
             double base = blB[0] > 0 ? blB[0] : num(read(BL0), 2000); if (base <= 0) { Thread.sleep(300); continue; }
@@ -700,11 +702,11 @@ public class ThorGov {
             int[] out = new int[MW * MH];
             for (int y = 0; y < MH; y++) for (int x = 0; x < MW; x++) {
                 int c = y * MW + x; // 15 px cells, bilinear between them: follows the highlight's own shape, no glow around it
-                double want = 1 + (R - 1) * abl * tg[c]; gc[c] += (want - gc[c]) * (want > gc[c] ? 0.85f : 0.5f); // 20 Hz: on in ~50 ms, off in ~100 ms
-                double a = maskA(gc[c], w, rho); hdrA[c] = (float) a; out[c] = (int) Math.round(a * 255) << 24;
+                double a = maskA(1 + (R - 1) * abl * tg[c], w, rho); // no easing: a highlight that moved leaves no trailing glow hdrA[c] = (float) a; out[c] = (int) Math.round(a * 255) << 24;
             }
-            ui.post(() -> { View v = hdrView; if (v != null && hdrBm != null) { hdrBm.setPixels(out, 0, MW, 0, 0, MW, MH); v.invalidate(); } });
-            Thread.sleep(Math.max(5, 50 - (System.currentTimeMillis() - t0)));
+            hdrUi.post(() -> { View v = hdrView; if (v != null && hdrBm != null) { hdrBm.setPixels(out, 0, MW, 0, 0, MW, MH); v.invalidate(); } });
+            // 30 Hz while there are highlights to follow, 8 Hz while there are none (or ramping out): light when nothing needs it
+            Thread.sleep(Math.max(2, (area > 0.05 && act ? 33 : 125) - (System.currentTimeMillis() - t0)));
         } catch (Throwable t) { log("hdr: " + (t instanceof InvocationTargetException ? t.getCause() : t)); try { Thread.sleep(30000); } catch (InterruptedException e) { } }
     }
     static void fltBotSync() { boolean w = fltBotWanted(); if (w != fltBotVis && fltBot != null) { fltBotVis = w; ui.post(() -> { if (fltBot != null) fltBot.setVisibility(fltBotWanted() ? 0 : 4); }); } }
