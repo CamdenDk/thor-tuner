@@ -632,7 +632,7 @@ public class ThorGov {
         } catch (Throwable t) { log("filter colour: " + t); }
     }
     // overlay darkness (0-255, black) at a screen pixel
-    static int fltPx(String f, int x, int y, int w, int h) {
+    static float[] fltAV(String f, int x, int y) { // {pattern darkness 0-1 at this pixel, vignette strength}
         float a = 0, v = 0;
         switch (f) {
             case "crt": a = y % 4 == 3 ? .55f : y % 4 == 2 ? .2f : 0; if (x % 3 == 2) a = 1 - (1 - a) * .78f; v = .35f; break; // scanlines + slot mask
@@ -647,9 +647,34 @@ public class ThorGov {
             case "dot": a = x % 4 == 3 || y % 4 == 3 ? .5f : x % 4 == 0 && y % 4 == 0 ? .12f : 0; break; // round-ish dots, wide gaps
             case "pocket": case "gblight": a = x % 4 == 3 || y % 4 == 3 ? .22f : 0; break;
         }
+        return new float[]{a, v};
+    }
+    static int fltPx(String f, int x, int y, int w, int h) { float[] av = fltAV(f, x, y); float a = av[0], v = av[1];
         if (v > 0) { float nx = (x - w / 2f) / (w / 2f), ny = (y - h / 2f) / (h / 2f), d = (float) Math.sqrt((nx * nx + ny * ny) / 2), t = Math.max(0, Math.min(1, (d - .45f) / .55f)); a = 1 - (1 - a) * (1 - v * t * t); }
         return Math.round(a * 255);
     }
+    // the pattern as drawing, not a screen-sized bitmap: a 12x12 tile repeated (every pattern's period divides 12) + the vignette as a
+    // radial gradient (same maths as fltPx: black layers multiply). Hardware drawn, so the buffer comes out pre-rotated for the portrait
+    // panel and the display hardware composites it; the old 1920x1080 software bitmap needed a 90 degree turn the HWC can't do, so the
+    // GPU composited it every frame (CRT tanked Roblox) and building it took ~0.5 s on the UI thread (Thor Manager froze).
+    static class FltView extends View {
+        volatile String f; final int w, h;
+        FltView(android.content.Context c, String f, int w, int h) { super(c); this.f = f; this.w = w; this.h = h; }
+        void set(String nf) { if (!nf.equals(f)) { f = nf; invalidate(); } }
+        protected void onDraw(android.graphics.Canvas c) {
+            String f = this.f; int[] t = new int[144]; boolean any = false; float v = 0;
+            for (int y = 0; y < 12; y++) for (int x = 0; x < 12; x++) { float[] av = fltAV(f, x, y); v = av[1]; int a = Math.round(av[0] * 255); t[y * 12 + x] = a << 24; any |= a > 0; }
+            android.graphics.Paint p = new android.graphics.Paint();
+            if (any) { android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(12, 12, android.graphics.Bitmap.Config.ARGB_8888); b.setPixels(t, 0, 12, 0, 0, 12, 12);
+                p.setShader(new android.graphics.BitmapShader(b, android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT)); c.drawRect(0, 0, w, h, p); }
+            if (v > 0) { int[] col = new int[10]; float[] pos = new float[10]; // d = 0, .45 (clear) then t^2 up to the corners (d = 1)
+                for (int k = 1; k < 10; k++) { float tk = (k - 1) / 8f; pos[k] = .45f + .55f * tk; col[k] = Math.round(v * tk * tk * 255) << 24; }
+                p.setShader(new android.graphics.RadialGradient(0, 0, (float) Math.sqrt(2), col, pos, android.graphics.Shader.TileMode.CLAMP));
+                c.save(); c.translate(w / 2f, h / 2f); c.scale(w / 2f, h / 2f); c.drawRect(-1, -1, 1, 1, p); c.restore(); }
+        }
+    }
+    static void hwAccel(WindowManager.LayoutParams lp) { // hardware drawn: pre-rotated buffer, composited by the display hardware (software windows on the rotated Thor panels go to the GPU every frame)
+        lp.flags |= 0x01000000; try { lp.privateFlags |= WindowManager.LayoutParams.class.getField("PRIVATE_FLAG_FORCE_HARDWARE_ACCELERATED").getInt(null); } catch (Throwable t) { } }
     static boolean fltHasPattern(String f) { for (int y = 0; y < 6; y++) for (int x = 0; x < 6; x++) if (fltPx(f, x, y, 9999, 9999) > 0) return true; return "film".equals(f); } // film: vignette only
     static void fltSet(String f) { // tick thread
         if (f == null || fltMat(f) == null && !fltHasPattern(f)) f = "off";
@@ -658,7 +683,7 @@ public class ThorGov {
     }
     // bottom screen: the pattern only while nothing of ours is there (Thor Manager, Thor Keys, standby), i.e. over the game's own bottom
     // screen (DS games) or the black blank; never over Thor Manager. Checked every tick.
-    static boolean fltBotWanted() { return fltBot != null && sbWins.isEmpty() && dash == null && !kbUp; }
+    static boolean fltBotWanted() { return fltBot != null && sbWins.isEmpty() && dash == null && !kbUp && usesBottom(sPkg); } // only over a game's own bottom screen (DS): over the black blank it was an invisible full-screen layer
     // standby face (both screens): no pattern and no filter colour on it; everything comes back on wake. Checked every tick.
     static boolean fltTopVis = true, colourSet, lastSb;
     static void fltSync() {
@@ -713,7 +738,7 @@ public class ThorGov {
             final android.graphics.Paint p = new android.graphics.Paint(2); final float sx = w / (float) MW, sy = h / (float) MH; // 2 = FILTER_BITMAP_FLAG: smooth mask
             View v = new View((android.content.Context) dw[0]) { protected void onDraw(android.graphics.Canvas c) { c.scale(sx, sy); c.drawBitmap(bm, 0, 0, p); } };
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, 2015, 8 | 16 | 256 | 512, -3);
-            lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerHDR");
+            lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerHDR"); hwAccel(lp);
             wm.addView(v, lp); hdrWm = wm; hdrView = v;
         } catch (Throwable t) { log("hdr overlay: " + t); hdrBroken = true; }
     }
@@ -754,10 +779,13 @@ public class ThorGov {
         } catch (Throwable t) { log("hdr: " + (t instanceof InvocationTargetException ? t.getCause() : t)); try { Thread.sleep(30000); } catch (InterruptedException e) { } }
     }
     static void fltBotSync() { boolean w = fltBotWanted(); if (w != fltBotVis && fltBot != null) { fltBotVis = w; ui.post(() -> { if (fltBot != null) fltBot.setVisibility(fltBotWanted() ? 0 : 4); }); } }
-    static void fltOverlay(String f) { // UI thread: replace the pattern windows (top screen, bottom screen)
-        if (fltView != null) { try { fltWm.removeView(fltView); } catch (Throwable t) { } fltView = null; }
-        if (fltBot != null) { try { fltBotWm.removeView(fltBot); } catch (Throwable t) { } fltBot = null; fltBotVis = false; }
-        if (!fltHasPattern(f)) return;
+    static void fltOverlay(String f) { long t0 = System.currentTimeMillis(); try { fltOverlay0(f); } finally { log("filter overlay " + f + ": " + (System.currentTimeMillis() - t0) + " ms on the UI thread"); } }
+    static void fltOverlay0(String f) { // UI thread: pattern windows (top screen, bottom screen); a change of pattern just redraws them
+        if (!fltHasPattern(f)) {
+            if (fltView != null) { try { fltWm.removeView(fltView); } catch (Throwable t) { } fltView = null; }
+            if (fltBot != null) { try { fltBotWm.removeView(fltBot); } catch (Throwable t) { } fltBot = null; fltBotVis = false; }
+            return; }
+        if (fltView instanceof FltView) { ((FltView) fltView).set(f); if (fltBot instanceof FltView) ((FltView) fltBot).set(f); return; }
         View v = fltWindow(f, 0); if (v != null) { fltView = v; fltWm = fltLastWm; fltTopVis = sbWins.isEmpty(); v.setVisibility(fltTopVis ? 0 : 4); }
         int bd = bottomDisplay(); if (bd > 0) { v = fltWindow(f, bd); if (v != null) { fltBot = v; fltBotWm = fltLastWm; fltBotVis = fltBotWanted(); v.setVisibility(fltBotVis ? 0 : 4); } }
     }
@@ -765,12 +793,10 @@ public class ThorGov {
     static View fltWindow(String f, int disp) {
         try {
             Object[] dw = displayWin(disp); WindowManager wm = (WindowManager) dw[1]; int w = (Integer) dw[2], h = (Integer) dw[3];
-            int[] px = new int[w * h]; for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) px[y * w + x] = fltPx(f, x, y, w, h) << 24;
-            final android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888); bm.setPixels(px, 0, w, 0, 0, w, h);
-            View v = new View((android.content.Context) dw[0]) { protected void onDraw(android.graphics.Canvas c) { c.drawBitmap(bm, 0, 0, null); } };
+            View v = new FltView((android.content.Context) dw[0], f, w, h);
             // secure system overlay (above apps and bars) + trusted: touches go through to the game; not touchable, not focusable
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, 2015, 8 | 16 | 256 | 512, -3);
-            lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerFilter" + disp);
+            lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerFilter" + disp); hwAccel(lp);
             v.setVisibility(4); wm.addView(v, lp); fltLastWm = wm; return v;
         } catch (Throwable t) { log("filter overlay on display " + disp + ": " + t); return null; }
     }
@@ -1159,11 +1185,14 @@ public class ThorGov {
         });
     }
     static long testMs; static long[] testFrames; // self-test: simulated clock and frames
+    static long sampledAt; // FPS/frame times are measured every tick, not only when control runs (launch boost, standby and pause skip it: the tile sat on "waiting for frames")
+    static void sample(long now) {
+        long[] pr = testFrames != null ? testFrames : presents(sLayer); frames = pr; lats = pr != null ? Arrays.copyOf(latTmp, latN) : null; // also Thor Manager's frame time graph
+        int[] w = window(pr, now, target); fps = w[0]; jank = w[1]; sampledAt = now;
+    }
     static void control0(long now) {
         long ms = testMs > 0 ? testMs : System.currentTimeMillis();
-        long[] pr = testFrames != null ? testFrames : presents(sLayer); frames = pr; lats = pr != null ? Arrays.copyOf(latTmp, latN) : null; // also Thor Manager's frame time graph
-        int[] w = window(pr, now, target);
-        fps = w[0]; jank = w[1];
+        sample(now);
         if (fps < 5 && held(sKey, sPkg) && testFrames == null) return; // still menu of a held game: show it, change no clocks
         fpsHist.addLast(fps); while (fpsHist.size() > 32) fpsHist.removeFirst();
         if (ms - savedAt > 60000) saveCaps();
@@ -1835,7 +1864,7 @@ public class ThorGov {
             v.setFocusable(true); v.setFocusableInTouchMode(true);
             for (int type : new int[]{2024, 2015}) try { // focusable + touchable: takes the game's input (2038 is refused for this process)
                 WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, type, 256 | 512, -3);
-                lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerPause"); wm.addView(v, lp); pauseWm = wm; pauseView = v; v.requestFocus(); v.in(); break;
+                lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerPause"); hwAccel(lp); wm.addView(v, lp); pauseWm = wm; pauseView = v; v.requestFocus(); v.in(); break;
             } catch (Throwable t) { log("pause window " + type + ": " + t); }
         } catch (Throwable t) { log("pause window: " + t); }
     }
@@ -1882,7 +1911,7 @@ public class ThorGov {
     static volatile String lastSaved;
     static void flash() { ui.post(() -> { try {
         Object[] dw = displayWin(0); WindowManager wm = (WindowManager) dw[1]; View v = new View((android.content.Context) dw[0]); v.setBackgroundColor(0x88FFFFFF);
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams((Integer) dw[2], (Integer) dw[3], 2015, 8 | 16 | 256 | 512, -3); lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerFlash");
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams((Integer) dw[2], (Integer) dw[3], 2015, 8 | 16 | 256 | 512, -3); lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerFlash"); hwAccel(lp);
         wm.addView(v, lp); ui.postDelayed(() -> { try { wm.removeView(v); } catch (Throwable t) { } }, 160);
     } catch (Throwable t) { log("flash: " + t); } }); }
     // screenshot animation (v5.0): quick white flash, then the shot shrinks into the bottom-right corner with a white frame and fades.
@@ -1904,7 +1933,7 @@ public class ThorGov {
             pt.setAlpha(a); c.save(); c.clipPath(clip); c.drawBitmap(bm, null, rf, pt); c.restore();
             pt.setStyle(android.graphics.Paint.Style.STROKE); pt.setStrokeWidth(5 * k); pt.setColor(0xFFFFFF | (a << 24)); c.drawRoundRect(rf, rad, rad, pt); pt.setStyle(android.graphics.Paint.Style.FILL);
         } };
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams((Integer) dw[2], (Integer) dw[3], 2015, 8 | 16 | 256 | 512, -3); lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerShot");
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams((Integer) dw[2], (Integer) dw[3], 2015, 8 | 16 | 256 | 512, -3); lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerShot"); hwAccel(lp);
         wm.addView(v, lp);
         android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(0, 1); va.setDuration(1500); va.setInterpolator(new android.view.animation.LinearInterpolator());
         va.addUpdateListener(an -> { t[0] = (Float) an.getAnimatedValue(); v.invalidate(); });
@@ -2023,7 +2052,7 @@ public class ThorGov {
                         else if (w.equals("cross")) { c.drawRect(m - 3 - o, m - 22 - o, m + 3 + o, m - 7 + o, pt); c.drawRect(m - 3 - o, m + 7 - o, m + 3 + o, m + 22 + o, pt); c.drawRect(m - 22 - o, m - 3 - o, m - 7 + o, m + 3 + o, pt); c.drawRect(m + 7 - o, m - 3 - o, m + 22 + o, m + 3 + o, pt); }
                         else { pt.setStyle(android.graphics.Paint.Style.STROKE); pt.setStrokeWidth(4 + 2 * o); c.drawCircle(m, m, 16, pt); pt.setStyle(android.graphics.Paint.Style.FILL); c.drawCircle(m, m, 3 + o / 2, pt); }
                     } } };
-                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(64, 64, 2015, 8 | 16 | 256 | 512, -3); lp.gravity = 17; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerCrosshair");
+                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(64, 64, 2015, 8 | 16 | 256 | 512, -3); lp.gravity = 17; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerCrosshair"); hwAccel(lp);
                 wm.addView(v, lp); xhWm = wm; xhView = v;
             } catch (Throwable t) { log("crosshair: " + t); }
         });
@@ -2467,7 +2496,7 @@ public class ThorGov {
                 });
                 v.measure(w | 0x40000000, h | 0x40000000); v.layout(0, 0, w, h);
                 WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, type, 8 | 256 | 512, -1); // LAYOUT_IN_SCREEN|NO_LIMITS, OPAQUE
-                lp.gravity = 48 | 3; lp.setTitle("ThorTunerBlank");
+                lp.gravity = 48 | 3; lp.setTitle("ThorTunerBlank"); hwAccel(lp);
                 try { blankWm.addView(v, lp); blankView = v; if (type != 2024) log("bottom overlay fell back to type " + type); return; }
                 catch (Throwable t) { try { blankWm.removeView(v); } catch (Throwable t2) {} }
             }
@@ -2604,7 +2633,7 @@ public class ThorGov {
                 v.setOnTouchListener((vv, e) -> { input(); return true; }); // swallow: the waking tap must not reach the app
                 v.measure(w | 0x40000000, h | 0x40000000); v.layout(0, 0, w, h);
                 WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, 2024, 8 | 256 | 512, -3); // nav-bar panel: above apps and bars, touchable; NOT_FOCUSABLE: the app keeps focus; translucent for the fade-in
-                lp.gravity = 48 | 3; lp.setTitle("ThorTunerStandby");
+                lp.gravity = 48 | 3; lp.setTitle("ThorTunerStandby"); hwAccel(lp);
                 v.setAlpha(0); wm.addView(v, lp); sbWins.add(new Object[]{wm, v}); ui.post(v); v.intro(); if (fltView != null) fltView.setVisibility(4); if (fltBot != null) fltBot.setVisibility(4); // no scanlines over the standby face
             } catch (Throwable t) { log("standby window on display " + id + " failed: " + t); }
         }
@@ -2953,7 +2982,7 @@ public class ThorGov {
             Dash v = new Dash((android.content.Context) bw[0], wm);
             // NOT_FOCUSABLE|IN_SCREEN|NO_LIMITS|HARDWARE_ACCELERATED, OPAQUE
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, 2024, 8 | 256 | 512 | 0x01000000, -1);
-            lp.gravity = 48 | 3; lp.setTitle("ThorManager");
+            lp.gravity = 48 | 3; lp.setTitle("ThorManager"); hwAccel(lp);
             v.setAlpha(0f); wm.addView(v, lp); dash = v; v.kick(); log("Thor Manager shown");
         } catch (Throwable t) { dashOn = false; log("Thor Manager failed: " + t); }
     }
@@ -3321,7 +3350,7 @@ public class ThorGov {
                 if (on) { st.setColor(WHITE); st.setStrokeWidth(4 * s); c.drawRoundRect(l, t, r, b, 16 * s, 16 * s, st); }
                 reg(l, t, r, b, 200 + o);
             }
-            tx(c, fit(FL[sel] + ": " + fd(FN[sel]) + (fltHasPattern(FN[sel]) ? ". Pattern overlay: a little GPU work" : sel > 0 ? ". Colour only: free" : ""), 20, R4, R - L - 8 * s), L + 4 * s, 802 * s, 20, DIM, R4);
+            tx(c, fit(FL[sel] + ": " + fd(FN[sel]) + (fltHasPattern(FN[sel]) ? ". Pattern overlay: composited by the display, no FPS cost" : sel > 0 ? ". Colour only: free" : ""), 20, R4, R - L - 8 * s), L + 4 * s, 802 * s, 20, DIM, R4);
         }
         // a strip of colours run through the filter's matrix, with its pattern drawn at 2x so it reads at tile size
         static final int[] PV = {0xFFFF3B30, 0xFFFF9500, 0xFFFFCC00, 0xFF34C759, 0xFF32ADE6, 0xFF007AFF, 0xFFAF52DE, 0xFF000000, 0xFF555555, 0xFFAAAAAA, 0xFFFFFFFF};
@@ -3699,6 +3728,7 @@ public class ThorGov {
             if (slow) { vis = visibleTop(); pad(vis[0]); if (kbObs == null) kbWatch(); standbyTick(ms, true); }
             if (ms - odinAt > 5000) { odinAt = ms; odinDashSync(); } // follows the ayn_dash setting
             if (slow && (new File("/dev/tt_trim").delete() || sPkg == null && !dashOn && !standby && ms - trimAt > 300000)) trimMem(true); // `touch /dev/tt_trim` = trim now (logs PSS)
+            if (slow && sPkg != null) { String tf = read("/dev/tt_flt"); if (tf != null && new File("/dev/tt_flt").delete()) reqFlt = new String[]{sPkg, tf.trim()}; } // `echo crt > /dev/tt_flt` = set this game's filter (tests)
             if (slow && new File("/dev/tt_pause").delete()) requestPause(!wantPause, "tt_pause"); // `touch /dev/tt_pause` = Pause/Resume (mappable)
             if (slow && new File("/dev/tt_dashtab").exists()) { String v = String.valueOf(read("/dev/tt_dashtab")).trim(); new File("/dev/tt_dashtab").delete(); Dash d = dash; // `echo "1 3" > /dev/tt_dashtab` = Thor Manager page (tab, sub): screenshots/tests (injected taps don't reach it)
                 if (d != null) { String[] a = v.split(" "); d.tab = (int) num(a[0], 0); if (a.length > 1) d.sub = (int) num(a[1], 0); d.kick(); } }
@@ -3721,8 +3751,9 @@ public class ThorGov {
             } else {
                 hzRestoreAt = 0;
                 if (standby && govOn && ms >= sbReadyAt) standbyCaps(); else if (!standby) { if (sbCaps != null) standbyRestore(); if (boosting() && govOn && !sysClocks()) boostCaps(); else if (!paused) control(now); } // paused: clocks stay put; loading: full CPU clocks
+                if (sampledAt != now) sample(now);
                 if (fps < 5 && slow) { String bl = null; int bf2 = 19; for (String l : layersOf(Collections.singleton(sPkg))) { int f = window(presents(l), now, 60)[0]; if (f > bf2) { bf2 = f; bl = l; } } if (bl != null && !bl.equals(sLayer)) { log(sPkg + " frames now in " + bl); sLayer = bl; } } // e.g. menu -> game layer
-                if (fps < 5) { if (held(sKey, sPkg) || paused) lowFpsTicks = 0; else if (++lowFpsTicks >= 16) { lowFpsTicks = 0; endSession("stopped rendering"); } } else lowFpsTicks = 0;
+                if (fps < 5) { if (held(sKey, sPkg) || paused || standby) lowFpsTicks = 0; else if (++lowFpsTicks >= 16) { lowFpsTicks = 0; endSession("stopped rendering"); } } else lowFpsTicks = 0;
             }
             if (slow) bottom(top, bot, true, ms);
             if (slow) { dimGuard(); bgAudioGuard(ms); }
