@@ -629,7 +629,7 @@ public class ThorGov {
     // screen (DS games) or the black blank; never over Thor Manager. Checked every tick.
     static boolean fltBotWanted() { return fltBot != null && sbWins.isEmpty() && dash == null && !kbUp; }
     // standby face (both screens): no pattern and no filter colour on it; everything comes back on wake. Checked every tick.
-    static boolean fltTopVis = true, colourSet, lastSb; static double colourEff = 1;
+    static boolean fltTopVis = true, colourSet, lastSb;
     static void fltSync() {
         boolean sb = !sbWins.isEmpty(), top = !sb;
         if (top != fltTopVis) { fltTopVis = top; ui.post(() -> { if (fltView != null) fltView.setVisibility(sbWins.isEmpty() ? 0 : 4); }); }
@@ -639,45 +639,70 @@ public class ThorGov {
     // the matrix on SurfaceFlinger = HDR curve after the filter's colour; nothing of ours in standby. Identity is only sent to undo our own
     // (it would also wipe Android's night light). gov.state flt = ours is on (cleared on daemon start).
     static synchronized void colourApply() {
-        float[] mx = sbWins.isEmpty() && !standby ? colourNow() : null; colourEff = hdrEff;
+        float[] mx = sbWins.isEmpty() && !standby ? colourNow() : null;
         if (mx == null && !colourSet) return;
         fltColour(mx); boolean was = colourSet; colourSet = mx != null;
         if (was != colourSet) { if (colourSet) state.setProperty("flt", "1"); else state.remove("flt"); save(state, D + "/gov.state"); }
     }
-    static float[] colourNow() { float[] f = fltMat(fltOn), h = hdrMat(hdrEff); return h == null ? f : f == null ? h : m(h, f); }
+    static float[] colourNow() { return fltMat(fltOn); }
 
     // ---------------- HDR boost (user 2026-12-11), per game gov_user.prop <pkg>.hdr = off|low|med|high, Thor Manager > Picture.
-    // SDR games made to look HDR: the top panel's brightness goes up by g (headroom = 4095 / your brightness) while the colour matrix maps
-    // v -> a*v - b, pinned at a shadow pivot (v = 0.18 keeps its light). Qualcomm's PCC (the stage KCAL uses) works on gamma-encoded values,
-    // so with L = bl * v^2.2: deep shadows get darker, midtones ~+50%, highlights the full g: the inverse tone map shape of Auto HDR.
-    // Scene adaptive from a 16x9 capture at 4 Hz: dark scenes with bright spots get the full boost, bright scenes about a quarter (real HDR
-    // panels limit full-screen brightness too; saves battery). Eased so it never pumps; off when hot, in standby and outside the game.
-    static final String[] HDRN = {"off", "low", "med", "high"}, HDRL = {"Off", "Low", "Medium", "High"}; static final double[] HDRG = {1, 1.35, 1.7, 2.2};
-    static final double HP = 0.18; static volatile String hdrOn = "off"; static volatile double hdrTgt = 1, hdrApl = -1; static double hdrG = 1, hdrEff = 1; static long hdrAt;
-    static volatile String[] reqHdr;
-    static float[] hdrMat(double g) { if (g <= 1.003) return null; float a = (float) ((1 - HP / Math.pow(g, 1 / 2.2)) / (1 - HP)); return diag(a, a, a, 1 - a); }
-    static double hdrScene(double apl, double peak, double gMax) { // apl = mean linear light 0-1, peak = brightest cells (encoded 0-1)
-        double k = Math.max(0.25, Math.min(1, (0.4 - apl) / 0.3)); if (peak < 0.55) k *= 0.6; // no highlights: little to brighten
-        return 1 + (gMax - 1) * k;
+    // Local "inverse dimming" on the AMOLED top screen: the panel is driven up to R x your brightness (auto headroom: if you are already
+    // near max, the game's normal picture is brought down a little instead) and a smooth 32x18 black mask (bilinear-scaled overlay,
+    // composited by the display hardware) takes every normal area back down to your brightness. Areas holding highlights (fire,
+    // lights, sky, sparks) lose their mask, so they really are up to R x brighter: per-area, not a whole-screen curve.
+    // 12 Hz: capture 64x36 -> per cell peak -> gain, attack ~0.1 s, release ~0.3 s. Big bright areas are limited (like ABL on real HDR
+    // screens). The panel level only ramps (~1 s) when HDR starts/stops, so nothing pumps. Off when hot, in standby, outside the game.
+    static final String[] HDRN = {"off", "low", "med", "high"}, HDRL = {"Off", "Low", "Medium", "High"}; static final double[] HDRG = {1, 1.6, 2.2, 3.0};
+    static final int MW = 32, MH = 18; static final double MG = 2.2; // shortcut: MG assumes the overlay blends in gamma-encoded space (HWC); tune if midtones shift
+    static volatile String hdrOn = "off"; static volatile String[] reqHdr; static volatile double hdrRho = 1, hdrEff = 1, hdrR = 1;
+    static double hdrT; static final float[] hdrA = new float[MW * MH]; static volatile View hdrView; static WindowManager hdrWm; static android.graphics.Bitmap hdrBm; static boolean hdrBroken;
+    static double[] hdrPlan(double base, double rMax) { // {panel / your brightness, game white / your brightness} at full effect
+        double w = Math.min(base, 4095 / (1 + (rMax - 1) * 0.6)), pn = Math.min(4095, w * rMax); // keep at least 60% of the headroom
+        return new double[]{pn / base, w / base};
     }
-    static void hdrStep(long ms, boolean screen) { // tick: ease g toward the scene target; dimPanel(0) applies it with the backlight
-        boolean act = screen && sPkg != null && !"off".equals(hdrOn) && !standby && sbWins.isEmpty() && heatDim >= 1 && temp < ci("temp_limit", 80) - 8;
-        if (!act) { hdrG = sPkg == null || standby || !screen ? 1 : Math.max(1, hdrG - 0.07); return; }
-        if (ms - hdrAt < 200) return; hdrAt = ms;
-        double t = hdrTgt, st = t > hdrG ? 0.03 : 0.06; // up ~0.15/s, down twice as fast (no glare lingering)
-        hdrG = Math.abs(t - hdrG) <= st ? t : hdrG + Math.signum(t - hdrG) * st;
+    static double maskA(double g, double w, double rho) { return 1 - Math.pow(Math.min(1, g * w / rho), 1 / MG); } // light = panel x (1-a)^MG
+    static double hiliteW(double peak) { double t = Math.max(0, Math.min(1, (peak - 0.6) / 0.32)); return t * t * (3 - 2 * t); } // cell peak (0-1) -> 0..1
+    static void hdrWindow(boolean on) { // UI thread
+        if (!on) { if (hdrView != null) { try { hdrWm.removeView(hdrView); } catch (Throwable t) { } hdrView = null; } return; }
+        if (hdrView != null) return;
+        try {
+            Object[] dw = displayWin(0); WindowManager wm = (WindowManager) dw[1]; int w = (Integer) dw[2], h = (Integer) dw[3];
+            final android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(MW, MH, android.graphics.Bitmap.Config.ARGB_8888); hdrBm = bm;
+            final android.graphics.Paint p = new android.graphics.Paint(2); final float sx = w / (float) MW, sy = h / (float) MH; // 2 = FILTER_BITMAP_FLAG: smooth mask
+            View v = new View((android.content.Context) dw[0]) { protected void onDraw(android.graphics.Canvas c) { c.scale(sx, sy); c.drawBitmap(bm, 0, 0, p); } };
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, 2015, 8 | 16 | 256 | 512, -3);
+            lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerHDR");
+            wm.addView(v, lp); hdrWm = wm; hdrView = v;
+        } catch (Throwable t) { log("hdr overlay: " + t); hdrBroken = true; }
     }
     static void hdrLoop() {
+        float[] gc = new float[MW * MH], tg = new float[MW * MH]; Arrays.fill(gc, 1);
         while (true) try {
             int i = Arrays.asList(HDRN).indexOf(hdrOn);
-            if (ctx == null || !scrOn || standby || sPkg == null || i <= 0) { hdrTgt = 1; hdrApl = -1; Thread.sleep(500); continue; }
-            Thread.sleep(250);
-            android.graphics.Bitmap bm = capture(); if (bm == null) continue;
-            double sum = 0; int n = 0; double[] pk = new double[144];
-            for (int y = 0; y < 9; y++) for (int x = 0; x < 16; x++) { int c = bm.getPixel(x, y); double r = (c >> 16 & 255) / 255.0, g = (c >> 8 & 255) / 255.0, b = (c & 255) / 255.0;
-                sum += .2126 * Math.pow(r, 2.2) + .7152 * Math.pow(g, 2.2) + .0722 * Math.pow(b, 2.2); pk[n++] = Math.max(r, Math.max(g, b)); }
-            bm.recycle(); Arrays.sort(pk);
-            double apl = sum / n; hdrApl = apl; hdrTgt = hdrScene(apl, pk[n - 3], HDRG[i]); // 3rd brightest cell: one stray pixel isn't a highlight
+            boolean act = ctx != null && scrOn && !standby && sbWins.isEmpty() && sPkg != null && i > 0 && !hdrBroken && heatDim >= 1 && temp < ci("temp_limit", 80) - 8;
+            if (!act && hdrT <= 0) { if (hdrView != null) ui.post(() -> hdrWindow(false)); Arrays.fill(hdrA, 0); Arrays.fill(gc, 1); hdrR = 1; Thread.sleep(300); continue; }
+            if (hdrView == null) { if (act) ui.post(() -> hdrWindow(true)); else hdrT = 0; Thread.sleep(150); continue; }
+            long t0 = System.currentTimeMillis();
+            hdrT = act ? Math.min(1, hdrT + 0.08) : Math.max(0, hdrT - 0.2); // ~1 s in, ~0.4 s out; panel and mask move together in small steps
+            double base = blB[0] > 0 ? blB[0] : num(read(BL0), 2000); if (base <= 0) { Thread.sleep(300); continue; }
+            double[] pl = hdrPlan(base, HDRG[Math.max(1, i)]); double w = 1 + (pl[1] - 1) * hdrT;
+            hdrRho = 1 + (pl[0] - 1) * hdrT; dimPanel(0, BL0); double rho = hdrEff, R = rho / w; hdrR = R; // rho as written (rounding, 4095)
+            int[] px = act ? capture(0) : null; double area = 0;
+            for (int c = 0; c < MW * MH; c++) {
+                double pk = 0; if (px != null) for (int d = 0; d < 4; d++) { int q = px[(c / MW * 2 + d / 2) * MW * 2 + c % MW * 2 + d % 2]; pk = Math.max(pk, Math.max(q >> 16 & 255, Math.max(q >> 8 & 255, q & 255)) / 255.0); }
+                tg[c] = (float) hiliteW(pk); area += tg[c];
+            }
+            double abl = Math.max(0.3, Math.min(1, (0.45 - area / (MW * MH)) / 0.35)); // much of the screen bright: less boost each
+            int[] out = new int[MW * MH];
+            for (int y = 0; y < MH; y++) for (int x = 0; x < MW; x++) {
+                int c = y * MW + x; double d = tg[c]; // a highlight lights its neighbours a little too: no hard cell edges
+                for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) { int yy = y + dy, xx = x + dx; if (yy >= 0 && yy < MH && xx >= 0 && xx < MW) d = Math.max(d, tg[yy * MW + xx] * 0.8); }
+                double want = 1 + (R - 1) * abl * d; gc[c] += (want - gc[c]) * (want > gc[c] ? 0.65f : 0.3f);
+                double a = maskA(gc[c], w, rho); hdrA[c] = (float) a; out[c] = (int) Math.round(a * 255) << 24;
+            }
+            ui.post(() -> { View v = hdrView; if (v != null && hdrBm != null) { hdrBm.setPixels(out, 0, MW, 0, 0, MW, MH); v.invalidate(); } });
+            Thread.sleep(Math.max(10, 80 - (System.currentTimeMillis() - t0)));
         } catch (Throwable t) { log("hdr: " + (t instanceof InvocationTargetException ? t.getCause() : t)); try { Thread.sleep(30000); } catch (InterruptedException e) { } }
     }
     static void fltBotSync() { boolean w = fltBotWanted(); if (w != fltBotVis && fltBot != null) { fltBotVis = w; ui.post(() -> { if (fltBot != null) fltBot.setVisibility(fltBotWanted() ? 0 : 4); }); } }
@@ -1034,7 +1059,7 @@ public class ThorGov {
         saveCaps(); save(learn, D + "/gov_learn.prop"); // bound/okU/heat kept even when hot caps aren't
         log("end " + sPkg + " (" + why + ") caps=" + capStr() + " " + boundStr);
         try { slEnd(sPkg); } catch (Throwable t) { log("screen/sound: " + t); }
-        hdrOn = "off"; hdrG = 1; fltSet("off");
+        hdrOn = "off"; fltSet("off");
         sPkg = sKey = sLayer = null; hzMode = "base"; wifiLow(false);
         for (Dom d : doms) { d.cap = d.top; d.park = 0; }
         markDirty();
@@ -1476,32 +1501,40 @@ public class ThorGov {
     }
     static Object capTok; static Object capArgs;
     static boolean ambSample() throws Exception {
-        android.graphics.Bitmap bm = capture(); if (bm == null) return false;
-        for (int k = 0; k < 2; k++) ambColour(bm, k * 8, k * 8 + 8, ambTgt[k]);
-        bm.recycle(); return true;
+        int[] px = capture(300); if (px == null) return false;
+        for (int k = 0; k < 2; k++) ambColour(px, CW, CH, k * CW / 2, (k + 1) * CW / 2, ambTgt[k]);
+        return true;
     }
-    // 16x9 software copy of the top screen (what apps draw, before our colour matrix and backlight); shared by the stick LEDs and HDR
-    static synchronized android.graphics.Bitmap capture() throws Exception {
+    // 64x36 pixels of the top screen (what apps draw, before our colour matrix); the HDR mask's darkening is divided back out.
+    // Shared by the stick LEDs and HDR: a frame younger than maxAge ms is reused.
+    static final int CW = 64, CH = 36; static int[] capPx; static long capAt;
+    static synchronized int[] capture(long maxAge) throws Exception {
+        long now = System.currentTimeMillis(); if (capPx != null && now - capAt <= maxAge) return capPx;
         Class<?> sc = Class.forName("android.view.SurfaceControl");
         if (capArgs == null) {
             capTok = sc.getMethod("getInternalDisplayToken").invoke(null); // the top (internal) display
             Class<?> b = Class.forName("android.view.SurfaceControl$DisplayCaptureArgs$Builder");
             Object bl = b.getConstructor(Class.forName("android.os.IBinder")).newInstance(capTok);
-            b.getMethod("setSize", int.class, int.class).invoke(bl, 16, 9);
+            b.getMethod("setSize", int.class, int.class).invoke(bl, CW, CH);
             capArgs = b.getMethod("build").invoke(bl);
         }
         Object shot = sc.getMethod("captureDisplay", capArgs.getClass()).invoke(null, capArgs); if (shot == null) return null;
         android.graphics.Bitmap hw = (android.graphics.Bitmap) shot.getClass().getMethod("asBitmap").invoke(shot), bm = hw == null ? null : hw.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
         try { Object hb = shot.getClass().getMethod("getHardwareBuffer").invoke(shot); hb.getClass().getMethod("close").invoke(hb); } catch (Throwable t) { }
-        if (hw != null) hw.recycle();
-        return bm;
+        if (hw != null) hw.recycle(); if (bm == null) return null;
+        int[] px = new int[CW * CH]; bm.getPixels(px, 0, CW, 0, 0, CW, CH); bm.recycle();
+        if (hdrView != null) for (int k = 0; k < px.length; k++) { // undo the HDR mask (2x2 capture pixels per cell)
+            float a = hdrA[k / CW / 2 * MW + k % CW / 2]; if (a <= 0.004f) continue; double f = 1 / (1.0 - a);
+            px[k] = 0xFF000000 | (int) Math.min(255, (px[k] >> 16 & 255) * f) << 16 | (int) Math.min(255, (px[k] >> 8 & 255) * f) << 8 | (int) Math.min(255, (px[k] & 255) * f);
+        }
+        capPx = px; capAt = now; return px;
     }
     // vivid pixels win (weight sat^2 x value), shown at full saturation, blended smoothly toward white as the half gets greyer (the old
     // hard colour/white switch flickered on mixed scenes); level never below 40 % (dark games left the sticks almost off)
-    static void ambColour(android.graphics.Bitmap bm, int x0, int x1, float[] out) {
+    static void ambColour(int[] px, int pw, int ph, int x0, int x1, float[] out) {
         double r = 0, g = 0, b = 0, w = 0, v = 0; int n = 0;
-        for (int y = 0; y < 9; y++) for (int x = x0; x < x1; x++) {
-            int c = bm.getPixel(x, y), cr = c >> 16 & 255, cg = c >> 8 & 255, cb = c & 255, mx = Math.max(cr, Math.max(cg, cb)), mn = Math.min(cr, Math.min(cg, cb));
+        for (int y = 0; y < ph; y++) for (int x = x0; x < x1; x++) {
+            int c = px[y * pw + x], cr = c >> 16 & 255, cg = c >> 8 & 255, cb = c & 255, mx = Math.max(cr, Math.max(cg, cb)), mn = Math.min(cr, Math.min(cg, cb));
             double sat = mx == 0 ? 0 : (mx - mn) / (double) mx, k = sat * sat * mx / 255.0;
             r += cr * k; g += cg * k; b += cb * k; w += k; v += mx / 255.0; n++;
         }
@@ -1524,18 +1557,18 @@ public class ThorGov {
         for (int k = 0; k < 2; k++) write0(LEDF[k] + "enable", onNow ? (k < en.length ? en[k].trim() : "1") : "0");
         ledsOff = !onNow; if (onNow) for (int k = 0; k < 2; k++) ambW[k] = new int[]{-1, -1, -1};
     }
-    static void dimPanel(int i, String path) {
+    static synchronized void dimPanel(int i, String path) { // tick (heat) and the HDR thread (12 Hz)
         String key = i == 0 ? "bl0" : "blh1";
         long cur = num(read(path), -1); if (cur <= 0) return;
         // bottom at Thor Manager's own dim level (or below): that's its brightness, leave it (it restores bl1 itself)
         if (i == 1 && (cur <= BL_LOW || dash != null && dash.dim)) return; // our last write is kept: Thor Manager puts that value back, so it still reads as ours
         if (blW[i] < 0 || cur != blW[i]) blB[i] = cur; // not our value: the brightness you (or auto brightness) set
-        double gain = heatDim * (i == 0 ? hdrG : 1); // top panel: HDR boost on top of your brightness (never together with heat dimming)
+        double gain = heatDim * (i == 0 ? hdrRho : 1); // top panel: HDR headroom on top of your brightness (HDR ramps out when hot)
         if (Math.abs(gain - 1) > 0.002) {
             if (blW[i] < 0) { state.setProperty(key, String.valueOf(blB[i])); save(state, D + "/gov.state"); }
             long want = Math.min(4095, Math.max(i == 1 ? BL_LOW + 1 : 1, Math.round(blB[i] * gain)));
             if (cur != want) write(path, want);
-            blW[i] = want; if (i == 0) hdrEff = gain > 1 ? Math.max(1, want / (double) blB[i]) : 1;
+            blW[i] = want; if (i == 0) hdrEff = hdrRho > 1 ? Math.max(1, want / (blB[i] * heatDim)) : 1;
         } else if (blW[i] >= 0) { // cooled / boost off: back to the brightness it had
             write(path, blB[i]); blW[i] = -1; state.remove(key); save(state, D + "/gov.state"); if (i == 0) hdrEff = 1;
         } else if (i == 0) hdrEff = 1;
@@ -2392,8 +2425,8 @@ public class ThorGov {
             tx(c, fit(FD[sel], 20, R4, R - L - 8 * s), L + 4 * s, 656 * s, 20, DIM, R4);
             // HDR boost: 4 big segments
             String hv = user.getProperty(pkg + ".hdr", "off"); int hs = Math.max(0, Arrays.asList(HDRN).indexOf(hv));
-            String hh = hs == 0 ? "Brighter highlights, deeper shadows" : !pkg.equals(sPkg) ? "Saved for this game" : hdrEff > 1.01 ? String.format("Boosting x%.2f now", hdrEff) : blB[0] >= 4095 ? "No headroom: lower the brightness a little" : "Waiting for a bright moment";
-            rowHead(c, L, R, 712 * s, "HDR boost", hh, hs > 0 && blB[0] >= 4095 && pkg.equals(sPkg) ? ORANGE : OK);
+            String hh = hs == 0 ? "Brightens highlights, like real HDR" : !pkg.equals(sPkg) ? "Saved for this game" : hdrR > 1.05 ? String.format("On: highlights up to x%.1f brighter", hdrR) : "Starting";
+            rowHead(c, L, R, 712 * s, "HDR boost", hh, OK);
             float bw = (R - L - 3 * 12 * s) / 4;
             for (int o = 0; o < 4; o++) {
                 float l = L + o * (bw + 12 * s), t = 730 * s, b = 836 * s; int id = 160 + o; boolean on = o == hs, down = pressed == id;
@@ -2671,8 +2704,7 @@ public class ThorGov {
             if (slow) dimGuard();
             if (sPkg != null && on("game_prio")) prio(true, ms); else if (!demoted.isEmpty()) prio(false, ms);
         }
-        thermalGuard(ms, limit); hdrStep(ms, screen); topDim(ms, screen, limit);
-        if (Math.abs(hdrEff - colourEff) > 0.004) colourApply(); // the curve follows the backlight that was actually written
+        thermalGuard(ms, limit); topDim(ms, screen, limit);
         if (ms - dndAt > 300000) { dndAt = ms; new Thread(ThorGov::dndOn, "dnd").start(); }
         if (clocksOwned) applyCaps(false);
         if (slow) status(screen);
@@ -2831,10 +2863,10 @@ public class ThorGov {
             { Dom g = doms.get(3); int c0 = g.cap = Math.max(1, g.top - 1); standbyCaps(); if (g.cap != 0 || doms.get(1).park != 2) throw new AssertionError("standby lowest");
               standbyRestore(); if (g.cap != c0 || doms.get(1).park != 0 || sbCaps != null) throw new AssertionError("standby restore"); g.cap = g.top; System.out.println("standby clocks ok"); }
             { // ambient colour: a pure red left half / grey right half; then one real 16x9 capture of the top screen
-              android.graphics.Bitmap t = android.graphics.Bitmap.createBitmap(16, 9, android.graphics.Bitmap.Config.ARGB_8888); float[] o = new float[3];
-              if (t != null) { try { Method sp = t.getClass().getMethod("setPixel", int.class, int.class, int.class); for (int y = 0; y < 9; y++) for (int x = 0; x < 16; x++) sp.invoke(t, x, y, x < 8 ? 0xFFFF0000 : 0xFF808080); } catch (Throwable e) { throw new AssertionError(e); }
-                ambColour(t, 0, 8, o); if (!(o[0] > 200 && o[1] < 1 && o[2] < 1)) throw new AssertionError("ambient red " + o[0] + "," + o[1] + "," + o[2]);
-                ambColour(t, 8, 16, o); if (!(o[0] == o[1] && o[1] == o[2] && o[0] > 0)) throw new AssertionError("ambient grey"); }
+              int[] t = new int[16 * 9]; float[] o = new float[3]; for (int k = 0; k < t.length; k++) t[k] = k % 16 < 8 ? 0xFFFF0000 : 0xFF808080;
+              { ambColour(t, 16, 9, 0, 8, o); if (!(o[0] > 200 && o[1] < 1 && o[2] < 1)) throw new AssertionError("ambient red " + o[0] + "," + o[1] + "," + o[2]);
+                ambColour(t, 16, 9, 8, 16, o); if (!(o[0] == o[1] && o[1] == o[2] && o[0] > 0)) throw new AssertionError("ambient grey"); }
+              try { capture(0); long c0 = System.nanoTime(); for (int k = 0; k < 5; k++) capture(0); System.out.println("capture " + (System.nanoTime() - c0) / 5000000 + " ms"); } catch (Throwable e) { }
               try { System.out.println("ambient capture " + (ambSample() ? (int) ambTgt[0][0] + "," + (int) ambTgt[0][1] + "," + (int) ambTgt[0][2] + " | " + (int) ambTgt[1][0] + "," + (int) ambTgt[1][1] + "," + (int) ambTgt[1][2] : "none")); } catch (Throwable e) { System.out.println("ambient capture failed: " + (e instanceof InvocationTargetException ? e.getCause() : e)); }
               System.out.println("ambient ok"); }
             quiet = true; // thermal ceiling: limit-2 trims all but little, the limit trims little too, cool-down restores
@@ -2914,10 +2946,11 @@ public class ThorGov {
                   if (!ok) throw new RuntimeException("filters"); System.out.println("filters ok"); }
                 { curEma = -1; curDir = ""; String d1 = battLeft("Discharging", 4000000, 5769000, 1000000), c1 = battLeft("Charging", 2769000, 5769000, 1500000), i1 = battLeft("Full", 5769000, 5769000, 200000);
                   if (!" \u00b7 4h 0m left".equals(d1) || !" \u00b7 full in 2h 0m".equals(c1) || !"".equals(i1)) throw new RuntimeException("battery left: " + d1 + "|" + c1 + "|" + i1); System.out.println("battery left ok"); }
-                { float[] h = hdrMat(1.7); double ha = h[0], off = h[3], piv = 1.7 * Math.pow(ha * HP + off, 2.2), wht = 1.7 * Math.pow(ha + off, 2.2), mid = 1.7 * Math.pow(ha * .5 + off, 2.2) / Math.pow(.5, 2.2);
-                  boolean ok = hdrMat(1) == null && Math.abs(piv - Math.pow(HP, 2.2)) < 1e-4 && Math.abs(wht - 1.7) < 1e-3 && mid > 1.3 && mid < 1.7 && ha * .02 + off < 0.01
-                    && hdrScene(0.05, 0.9, 1.7) > 1.69 && hdrScene(0.6, 0.9, 1.7) < 1.2 && hdrScene(0.05, 0.3, 1.7) < hdrScene(0.05, 0.9, 1.7);
-                  if (!ok) throw new RuntimeException("hdr " + piv + " " + wht + " " + mid); System.out.println("hdr ok"); }
+                { double[] lo = hdrPlan(1000, 2.2), hi = hdrPlan(4095, 2.2);
+                  boolean ok = Math.abs(lo[0] - 2.2) < 1e-6 && lo[1] == 1 && hi[0] == 1 && hi[1] < 0.6 && hi[1] > 0.55 // headroom made automatically at max brightness
+                    && Math.abs(maskA(1, 1, 2.2) - (1 - Math.pow(1 / 2.2, 1 / MG))) < 1e-9 && maskA(2.2, 1, 2.2) == 0 && maskA(1, 1, 1) == 0 // normal areas back to your level, highlights unmasked
+                    && hiliteW(0.5) == 0 && hiliteW(1) == 1 && hiliteW(0.8) > 0.3 && hiliteW(0.8) < 0.8;
+                  if (!ok) throw new RuntimeException("hdr"); System.out.println("hdr ok"); }
             }
             if (v[0] != null) System.out.println("uses bottom: " + usesOtherDisplay(v[0]));
             return;

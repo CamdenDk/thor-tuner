@@ -1,5 +1,6 @@
 package android.graphics;
 public class Paint {
+  public Paint() {} public Paint(int flags) {}
   public enum Style { FILL, STROKE, FILL_AND_STROKE }
   public enum Join { MITER, ROUND, BEVEL }
   public void setStrokeJoin(Join j) {}
