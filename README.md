@@ -5,7 +5,7 @@
 **Full control of the AYN Thor from one app. No root needed: install one APK. Magisk is optional.**<br>
 CPU and GPU clocks, refresh rate, fan, speakers, both screens, the AYN button, stick lights, sleep, battery, network and storage, all managed for you.
 
-![Version](https://img.shields.io/badge/version-4.4.7-34D399?style=flat-square)
+![Version](https://img.shields.io/badge/version-4.4.8-34D399?style=flat-square)
 ![Root](https://img.shields.io/badge/root-not%20needed-34D399?style=flat-square)
 ![Magisk](https://img.shields.io/badge/Magisk-optional-FF453A?style=flat-square)
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
@@ -48,7 +48,7 @@ Everything is on by default and every feature can be switched off in the app.
 | **Refresh rate (Hz)** | Adaptive 60/120 Hz: 60 in menus and low-fps scenes, 120 when the game can hold it. Lock 60 or 120 per game. |
 | **Fan and heat** | Its own quiet fan curve (Quiet / Balanced / Cool). Heat guard at 85 C dims the screens and trims clocks gradually instead of throttling hard. |
 | **Speakers** | Louder, cleaner speaker: DSP compressor and limiter on every app, better routing and a smoother volume curve. |
-| **Bottom screen** | Thor Manager live dashboard while you play, with brightness, volume and saturation sliders saved per game, or blanks the screen for games that don't use it (saves most of a CPU core). |
+| **Bottom screen** | Thor Manager live dashboard while you play, with per-game screen filters (CRT, scanlines, LCD grid, Game Boy, Vivid and more) and brightness, volume and saturation sliders, or blanks the screen for games that don't use it (saves most of a CPU core). |
 | **AYN button** | Short press opens Thor Manager (closing the game on AYN/Home is opt-in). |
 | **Keyboard** | Thor Keys: an on-screen keyboard on the bottom screen, so typing never covers the game. |
 | **Stick lights** | Ambient mode: each stick ring follows the colour of its half of the top screen. |
@@ -129,6 +129,7 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 </div>
 
 - **Thor Manager.** A live dashboard on the bottom screen while you play: game name, battery, power draw, FPS with 1% low and latency, temperature trend, RAM, frame-time graph, per-cluster clocks and load, and a log of what the governor is doing. Includes the per-game settings tab, plus **brightness, volume and saturation sliders** (top screen brightness, media volume, colour saturation of both screens). Moved during a game, they are saved for that game, applied every time it starts, and your normal values come back when it closes. Without a game they just change the system values.
+- **Screen filters, per game.** Pick one in Thor Manager's game settings and it's applied live and every time that game starts: **Vivid** (punchier colour and contrast), **CRT** (scanlines, slot mask, vignette, colour boost), **Scanlines** (sharp lines only), **LCD grid** (handheld pixel grid), **Game Boy** (DMG green palette with dot matrix), **Film** (warm, soft contrast, vignette), **Warm** (less blue for night play), **B&W** and **Sepia**. Colour is done by SurfaceFlinger's colour matrix and patterns by one static overlay on the top screen, so both run on the display hardware at no CPU or GPU cost, and touches pass straight through. Patterns follow screen pixels (about 270 lines, close to 240p), not the game's own pixels: for exact source-aligned CRT shaders like crt-royale, use the emulator's own shaders. Colour filters affect both screens.
 - **Bottom screen auto blank.** Blacks out the bottom screen for games that don't use it, which also stops the launcher's bottom-screen activity (otherwise most of a CPU core). Double tap to bring it back.
 - **Pause launcher behind dual-screen games.** DS/3DS games that draw on the bottom screen keep it, with the launcher paused underneath.
 - **AYN button.** A short press shows or hides Thor Manager. Optional **Close the game** (off by default): an AYN press with Thor Manager off, or Home, force-stops the game you leave (never the launcher or Thor Tuner).
