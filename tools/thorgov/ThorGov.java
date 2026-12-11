@@ -2322,7 +2322,11 @@ public class ThorGov {
     }
     static final Set<String> held = java.util.concurrent.ConcurrentHashMap.newKeySet(), sbSkip = new HashSet<>(); // sbSkip: input nodes without keys (sensors)
     static void input() { lastInput = System.currentTimeMillis(); if (standby) { standby = false; sbOffAt = lastInput; ui.post(ThorGov::standbyOff); } }
+    static long sbTickAt, bootAt;
     static void standbyTick(long ms, boolean screen) {
+        if (ms - sbTickAt > 5000) lastInput = ms; sbTickAt = ms; // a gap = the SoC was suspended (lid closed before a screen-off tick ran): not idle time
+        if (bootAt == 0) { String u = read("/proc/uptime"); double up = 0; try { up = Double.parseDouble(u.trim().split(" ")[0]); } catch (Exception e) { } bootAt = ms - (long) (up * 1000); }
+        if (ms - bootAt < 180000) lastInput = ms; // no standby for 3 min after boot: it slowed the boot and Thor Tuner's own start
         if (!screen) { lastInput = ms; if (standby) { standby = false; ui.post(ThorGov::standbyOff); } return; } // fresh 15 s after the screen comes on
         if (sbScan % 600 == 0) sbSkip.clear(); // a node number reused by a new controller
         if (sbScan++ % 10 == 0) watchInput();
@@ -3288,6 +3292,7 @@ public class ThorGov {
             bottom(vis[0], vis[1], false, ms);
             standbyTick(ms, false);
         } else {
+            if (offSince != 0) lastInput = ms; // screen just came on: the screen-off ticks stop while the SoC is suspended, so the time asleep counted as idle and standby showed at once on opening the lid
             offSince = 0;
             if (slept) {
                 if (on("lid_guard") && dump(wms).contains("mLidState=LID_CLOSED")) { sh("input keyevent 223"); log("woke with the lid closed: back to sleep"); status(false); return; }
