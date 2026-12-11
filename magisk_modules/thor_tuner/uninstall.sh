@@ -6,11 +6,12 @@ sh $M/frosty/uninstall.sh   # Frosty's own full revert (unfreeze GMS, doze, kern
 # Governor: Odin performance mode, fan mode and refresh rate as they were before it took over (settings need a booted system)
 g() { sed -n "s/^$1=//p" $D/gov.state 2>/dev/null; }
 sl=$(g slept); for t in $sl; do case $t in fz*) echo 0 > /sys/fs/cgroup/uid_${t#fz}/cgroup.freeze;; esac; done   # removed mid-sleep: thaw the frozen game
-bp=$(g base_perf); bf=$(g base_fan); bh=$(g base_hz)
+bp=$(g base_perf); bf=$(g base_fan); bh=$(g base_hz); ot=$(g odin_tcc)
 rs=$(sed -nE 's/\.(res|fps)=[0-9]*$//p' $D/gov_user.prop 2>/dev/null | sort -u)   # Thor Manager game settings live in device_config/game modes
 ( until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done; sleep 5
   [ -n "$bp" ] && { settings put system performance_mode $bp; setprop persist.vendor.debug.mode $bp; }
   [ -n "$bf" ] && settings put system fan_mode $bf
+  [ "$ot" = off ] && pm enable com.odin.dualscreen.assistant/.services.TccServices   # Odin's AYN-button dashboard back
   case "$sl" in *sensors*) service call sensor_privacy 9 i32 0;; esac   # removed mid-sleep: undo the sleep saver
   case "$sl" in *airplane*) cmd connectivity airplane-mode disable;; esac
   case "$sl" in *wifi*) cmd wifi set-wifi-enabled enabled;; esac; case "$sl" in *bt*) cmd bluetooth_manager enable;; esac
