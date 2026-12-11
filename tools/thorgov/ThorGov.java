@@ -218,7 +218,7 @@ public class ThorGov {
     }
     // the header name: the game inside an emulator ("Luigi's Mansion 2 HD"), else the app's label
     static String gameTitle(String pkg) {
-        String g = pkg.equals(vis[0]) ? (pkg.equals(elPkg) && elGame != null ? elGame : topGame) : null;
+        String g = pkg.equals(vis[0]) ? (EMU.matcher(pkg).find() && emuLog(pkg) ? elGame : topGame) : null; // the emulator's own log has the real title (the key from the launch URI lost its start: "rio Odyssey ...")
         if (g == null) return appName(pkg);
         g = g.replaceAll("(?i)\\.(nsp|xci|iso|chd|rvz|cso|3ds|cci|nds|z64|n64|v64|zip|7z|wbfs|gcm)$", "").replaceAll("\\[[^]]*\\]|\\([^)]*\\)", "").replace('_', ' ').trim();
         return g.isEmpty() ? appName(pkg) : g;
@@ -3245,6 +3245,8 @@ public class ThorGov {
             if (slow) { vis = visibleTop(); pad(vis[0]); if (kbObs == null) kbWatch(); standbyTick(ms, true); }
             if (ms - odinAt > 5000) { odinAt = ms; odinDashSync(); } // follows the ayn_dash setting
             if (slow && new File("/dev/tt_pause").delete()) reqPause = paused ? -1 : 1; // `touch /dev/tt_pause` = Pause/Resume (mappable)
+            if (slow && new File("/dev/tt_dashtab").exists()) { String v = String.valueOf(read("/dev/tt_dashtab")).trim(); new File("/dev/tt_dashtab").delete(); Dash d = dash; // `echo "1 3" > /dev/tt_dashtab` = Thor Manager page (tab, sub): screenshots/tests (injected taps don't reach it)
+                if (d != null) { String[] a = v.split(" "); d.tab = (int) num(a[0], 0); if (a.length > 1) d.sub = (int) num(a[1], 0); d.kick(); } }
             if (slow && new File("/dev/tt_dash").delete()) new Thread(() -> toggleDash(null)).start(); // `touch /dev/tt_dash` = the AYN button's Thor Manager toggle
             String top = vis[0], bot = vis[1];
             if (sPkg != null && !(sPkg.equals(top) || sPkg.equals(bot))) endSession("left");
