@@ -623,18 +623,28 @@ public class ThorGov {
     static void fltSet(String f) { // tick thread
         if (f == null || fltMat(f) == null && !fltHasPattern(f)) f = "off";
         float[] mx = fltMat(f);
-        if (mx != null || !"off".equals(fltOn)) { fltColour(mx); if (mx != null) state.setProperty("flt", f); else state.remove("flt"); save(state, D + "/gov.state"); }
+        if (mx != null || !"off".equals(fltOn)) { fltSbColour = false; if (sbWins.isEmpty()) fltColour(mx); else { fltColour(null); fltSbColour = mx != null; } if (mx != null) state.setProperty("flt", f); else state.remove("flt"); save(state, D + "/gov.state"); }
         fltOn = f; final String ff = f; if (ui != null) ui.post(() -> fltOverlay(ff));
     }
     // bottom screen: the pattern only while nothing of ours is there (Thor Manager, Thor Keys, standby), i.e. over the game's own bottom
     // screen (DS games) or the black blank; never over Thor Manager. Checked every tick.
     static boolean fltBotWanted() { return fltBot != null && sbWins.isEmpty() && dash == null && !kbUp; }
+    // standby face (both screens): no pattern and no filter colour on it; everything comes back on wake. Checked every tick.
+    static boolean fltTopVis = true, fltSbColour;
+    static void fltSync() {
+        boolean sb = !sbWins.isEmpty(), top = !sb;
+        if (top != fltTopVis) { fltTopVis = top; ui.post(() -> { if (fltView != null) fltView.setVisibility(sbWins.isEmpty() ? 0 : 4); }); }
+        float[] mx = fltMat(fltOn);
+        if (sb && mx != null && !fltSbColour) { fltColour(null); fltSbColour = true; }
+        else if ((!sb || mx == null) && fltSbColour) { fltSbColour = false; if (mx != null) fltColour(mx); }
+        fltBotSync();
+    }
     static void fltBotSync() { boolean w = fltBotWanted(); if (w != fltBotVis && fltBot != null) { fltBotVis = w; ui.post(() -> { if (fltBot != null) fltBot.setVisibility(fltBotWanted() ? 0 : 4); }); } }
     static void fltOverlay(String f) { // UI thread: replace the pattern windows (top screen, bottom screen)
         if (fltView != null) { try { fltWm.removeView(fltView); } catch (Throwable t) { } fltView = null; }
         if (fltBot != null) { try { fltBotWm.removeView(fltBot); } catch (Throwable t) { } fltBot = null; fltBotVis = false; }
         if (!fltHasPattern(f)) return;
-        View v = fltWindow(f, 0); if (v != null) { fltView = v; fltWm = fltLastWm; v.setVisibility(sbWins.isEmpty() ? 0 : 4); }
+        View v = fltWindow(f, 0); if (v != null) { fltView = v; fltWm = fltLastWm; fltTopVis = sbWins.isEmpty(); v.setVisibility(fltTopVis ? 0 : 4); }
         int bd = bottomDisplay(); if (bd > 0) { v = fltWindow(f, bd); if (v != null) { fltBot = v; fltBotWm = fltLastWm; fltBotVis = fltBotWanted(); v.setVisibility(fltBotVis ? 0 : 4); } }
     }
     static WindowManager fltLastWm;
@@ -649,6 +659,19 @@ public class ThorGov {
             lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerFilter" + disp);
             v.setVisibility(4); wm.addView(v, lp); fltLastWm = wm; return v;
         } catch (Throwable t) { log("filter overlay on display " + disp + ": " + t); return null; }
+    }
+    // time left on battery (or to full while charging): remaining uAh / current smoothed over ~1 min (samples every ~2 s), so it
+    // follows the game being played rather than the kernel's long-term average (time_to_empty_avg)
+    static double curEma = -1; static String curDir = "";
+    static String battLeft(String chg, long cc, long cf, long uA) {
+        String dir = chg == null ? "" : chg.trim(); if (!dir.equals(curDir)) { curDir = dir; curEma = -1; }
+        if (uA <= 0 || cc <= 0) return "";
+        curEma = curEma < 0 ? uA : curEma + (uA - curEma) * 0.03;
+        if (curEma < 30000) return ""; // under 30 mA: idle reading, no useful estimate
+        double h; if (dir.startsWith("Discharging")) h = cc / curEma; else if (dir.startsWith("Charging") && cf > cc) h = (cf - cc) / curEma; else return "";
+        int m = (int) Math.round(h * 60); if (m > 99 * 60) return "";
+        String t = m >= 60 ? m / 60 + "h " + m % 60 + "m" : m + "m";
+        return dir.startsWith("Charging") ? " \u00b7 full in " + t : " \u00b7 " + t + " left";
     }
     static void userHz(int hz) {
         if (sPkg == null) return;
@@ -1849,7 +1872,7 @@ public class ThorGov {
                 v.measure(w | 0x40000000, h | 0x40000000); v.layout(0, 0, w, h);
                 WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, 2024, 8 | 256 | 512, -1); // nav-bar panel: above apps and bars, touchable; NOT_FOCUSABLE: the app keeps focus
                 lp.gravity = 48 | 3; lp.setTitle("ThorTunerStandby");
-                wm.addView(v, lp); sbWins.add(new Object[]{wm, v}); ui.post(v); if (fltView != null) fltView.setVisibility(4); // no scanlines over the standby face
+                wm.addView(v, lp); sbWins.add(new Object[]{wm, v}); ui.post(v); if (fltView != null) fltView.setVisibility(4); if (fltBot != null) fltBot.setVisibility(4); // no scanlines over the standby face
             } catch (Throwable t) { log("standby window on display " + id + " failed: " + t); }
         }
     }
@@ -2230,8 +2253,8 @@ public class ThorGov {
             }
             if (n++ % 2 == 0) {
                 String b = "/sys/class/power_supply/battery/";
-                batt = num(read(b + "capacity"), 0) + "%";
                 String chg = read(b + "status"); // + = charging (the figure is then charge power, not what the Thor draws), - = on battery
+                batt = num(read(b + "capacity"), 0) + "%" + battLeft(chg, num(read(b + "charge_counter"), -1), num(read(b + "charge_full"), -1), Math.abs(num(read(b + "current_now"), 0)));
                 watt = (chg != null && chg.startsWith("Charging") ? "+" : chg != null && chg.startsWith("Full") ? "" : "−") + String.format("%.1f W", Math.abs(num(read(b + "current_now"), 0) * (double) num(read(b + "voltage_now"), 0)) / 1e12);
                 btemp = num(read(b + "temp"), 0) / 10;
                 // used / installed: MemTotal (~15 GB) leaves out kernel/firmware reserves, so the total rounds up to the 2 GB chip size (16)
@@ -2528,8 +2551,8 @@ public class ThorGov {
         int[] rq = {reqBri, reqVol, reqSat}; reqBri = reqVol = reqSat = -1;
         for (int i = 0; i < 3; i++) if (rq[i] >= 0) try { slApply(i, rq[i]); slKeep(i, rq[i]); } catch (Throwable t) { log(SLK[i] + " slider: " + t); }
         String[] rf = reqFlt; if (rf != null) { reqFlt = null; user.setProperty(rf[0] + ".flt", rf[1]); save(user, D + "/gov_user.prop"); log(rf[0] + " filter " + rf[1]); osd(appName(rf[0]) + ": " + FL[Arrays.asList(FN).indexOf(rf[1])] + " filter (saved for this game)"); if (rf[0].equals(sPkg)) fltSet(rf[1]); }
-        if (ticks % 20 == 11 && fltMat(fltOn) != null) fltColour(fltMat(fltOn));
-        fltBotSync(); // Android's colour settings (night light) rewrite the same matrix
+        if (ticks % 20 == 11 && fltMat(fltOn) != null && !fltSbColour) fltColour(fltMat(fltOn));
+        fltSync(); // Android's colour settings (night light) rewrite the same matrix
         if (ticks % 20 == 7 && ci("bottom_keys", 1) == 1) keysGuard(); // ~5 s in a game, ~20 s idle
         if (sPkg != null && !sPkg.equals(apiFor) && ms - sStart > 15000 && ticks % 4 == 2) {
             String a = detectApi(sPkg); apiFor = sPkg;
@@ -2828,6 +2851,8 @@ public class ThorGov {
                     && Math.abs(id[0] - 1) < 1e-5 && Math.abs(id[1]) < 1e-5 && Math.abs(id[3]) < 1e-5 && gk[1] < .3f && gw[1] > .6f && gw[2] < .2f
                     && fltPx("scan", 5, 2, 100, 90) > 100 && fltPx("scan", 5, 1, 100, 90) == 0 && fltPx("film", 0, 0, 100, 90) > fltPx("film", 50, 45, 100, 90) && fltPx("vivid", 0, 0, 100, 90) == 0;
                   if (!ok) throw new RuntimeException("filters"); System.out.println("filters ok"); }
+                { curEma = -1; curDir = ""; String d1 = battLeft("Discharging", 4000000, 5769000, 1000000), c1 = battLeft("Charging", 2769000, 5769000, 1500000), i1 = battLeft("Full", 5769000, 5769000, 200000);
+                  if (!" \u00b7 4h 0m left".equals(d1) || !" \u00b7 full in 2h 0m".equals(c1) || !"".equals(i1)) throw new RuntimeException("battery left: " + d1 + "|" + c1 + "|" + i1); System.out.println("battery left ok"); }
             }
             if (v[0] != null) System.out.println("uses bottom: " + usesOtherDisplay(v[0]));
             return;

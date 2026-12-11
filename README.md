@@ -5,7 +5,7 @@
 **Full control of the AYN Thor from one app. No root needed: install one APK. Magisk is optional.**<br>
 CPU and GPU clocks, refresh rate, fan, speakers, both screens, the AYN button, stick lights, sleep, battery, network and storage, all managed for you.
 
-![Version](https://img.shields.io/badge/version-4.4.9-34D399?style=flat-square)
+![Version](https://img.shields.io/badge/version-4.4.10-34D399?style=flat-square)
 ![Root](https://img.shields.io/badge/root-not%20needed-34D399?style=flat-square)
 ![Magisk](https://img.shields.io/badge/Magisk-optional-FF453A?style=flat-square)
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
@@ -187,6 +187,7 @@ All original values are backed up and restored when a feature is turned off.
 
 Thor Tuner (`dev.claude.thortuner`) is a lightweight app that talks to the module through root: the Thor's built-in root service without Magisk, or Magisk's `su` with it. Without Magisk the app installs and updates the module itself; with Magisk the module installs the app, grants it root and keeps it updated.
 
+- **One-tap updates:** when GitHub has a newer release, a banner appears at the top of the app. **Update now** downloads the right file and installs it: Magisk users reboot once to finish, and the No Magisk app restarts by itself and updates its module.
 - **Search** across every setting
 - **Recommended settings:** one button (top-right of every page, tap twice) applies the developer's own tested setup for every Thor Tuner and Frosty setting. Per-game settings are never touched, and only settings that differ are changed.
 - **Dashboard:** live FPS, temperature, power, fan, refresh rate, bottleneck, RAM and memory clock, 3-minute charts, clocks vs caps, running services, quick actions and the per-game learned table
@@ -229,7 +230,7 @@ which ships with the Thor firmware and runs as root the whole time the device is
 2. Open **Thor Tuner**. On first launch it unpacks the module to `/data/thor_tuner` through `pservice` and starts
    everything. It survives reboots, with no manual steps.
 
-**Updating:** install the newer No Magisk APK and open the app. It sees the newer module inside the APK, swaps it in
+**Updating:** tap **Update now** in the app's update banner, or install the newer No Magisk APK yourself and open the app. It sees the newer module inside the APK, swaps it in
 safely and keeps your settings and learned game profiles. Reboot once to finish.
 
 **Uninstalling:** Thor settings → Advanced → **Run script as Root** → pick `thor_tuner_uninstall.sh` (in the
@@ -260,7 +261,7 @@ Everything ships in **one zip**: the module, the Thor Tuner app, the governor an
 > [!WARNING]
 > Thor Tuner takes over clocks, refresh rate, fan and the bottom screen by itself. **Remove other modules or apps that control the same things first:** performance tweakers, other doze or battery modules, and separate Frosty or ClearBox installs.
 
-**Updating:** flash the newer zip over the old one. Your settings and learned game profiles are kept, and the app updates itself when its APK changes.
+**Updating:** tap **Update now** in the app's update banner, or flash the newer zip over the old one. Your settings and learned game profiles are kept, and the app updates itself when its APK changes.
 
 **Reboot needed for:** speaker tuning and compile-on-little-cores. Everything else applies live.
 

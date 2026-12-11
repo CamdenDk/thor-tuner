@@ -103,6 +103,9 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;margin-top:4px}
 .tbl td:first-child small{display:block;font-weight:400;color:var(--mute);font-size:11.5px;font-family:var(--mono)}
 .tbl tr:last-child td{border-bottom:0}
 .bnd{display:inline-block;border:1px solid var(--line2);border-radius:999px;padding:1px 8px;font:600 11px Inter,system-ui;color:var(--dim)}
+#upd{display:none;align-items:center;gap:14px;margin:10px 18px 0;padding:12px 16px;border:1px solid #fff;border-radius:12px;background:#0b0b0b}
+#upd.on{display:flex}#upd .t{flex:1;min-width:0}#upd .t b{display:block;font:700 15px Inter,system-ui}#upd .t span{color:var(--dim);font-size:12.5px}
+#upd .btn{padding:10px 20px;font-size:14px;white-space:nowrap}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(10px);background:#fff;color:#000;padding:9px 18px;border-radius:999px;font-weight:650;opacity:0;transition:.22s;pointer-events:none}
 #toast.show{opacity:1;transform:translateX(-50%)}
 </style></head><body>
@@ -111,6 +114,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;margin-top:4px}
   <span class="chip" id="c_cpu">CPU <b>-</b></span><span class="chip" id="c_gpu">GPU <b>-</b></span><span class="chip" id="c_bat">Battery <b>-</b></span>
   <button class="btn" id="recb" style="padding:6px 14px;font-size:13px">Recommended settings</button>
 </header>
+<div id="upd"><div class="t"><b id="updT"></b><span id="updS"></span></div><button class="btn" id="updB">Update now</button></div>
 <main><nav id="nav"></nav><div id="content"></div></main>
 <div id="toast"></div>
 <script>
@@ -439,4 +443,31 @@ async function refresh(full){try{const n=JSON.parse(await tt("status"+(full?" fu
     tt("recommended").then(o=>{o=(o||"").trim();rb.disabled=false;rb.textContent=lbl;
       if(o==="reboot"){reboot=true;const r=$("#rb");r&&(r.style.display="block");toast("Recommended applied · some need a reboot")}else toast(o==="ok"?"Recommended settings applied":o);setTimeout(refresh,800)})}}
 buildNav();show();refresh(true);(function loop(){if(!document.hidden)refresh();setTimeout(loop,cur==="dash"?1000:4000)})();
+
+// Updates (user 2026-12-11): banner when GitHub has a newer release than the installed module; one tap downloads + installs the right file
+// (Magisk zip or No-Magisk APK). Checked at launch, at most every 6 h (GitHub allows 60 unauthenticated checks an hour).
+{const box=$("#upd"),T=$("#updT"),S2=$("#updS"),B=$("#updB");let asset=null,mode="",busy=false;
+ const vnum=v=>(String(v||"").replace(/^v/,"").match(/\d+/g)||[]).map(Number),newer=(a,b)=>{a=vnum(a);b=vnum(b);for(let i=0;i<Math.max(a.length,b.length);i++){const x=a[i]||0,y=b[i]||0;if(x!==y)return x>y}return false};
+ window.updProg=p=>{B.textContent="Downloading "+p+"%"};
+ function show(rel,ver){
+  const want=mode==="magisk"?/-Magisk\.zip$/:/-No-Magisk\.apk$/;asset=(rel.assets||[]).find(a=>want.test(a.name));if(!asset)return;
+  T.textContent="Update available: Thor Tuner "+rel.tag_name.replace(/^v/,"");
+  S2.textContent="You have "+(ver||"?")+" · "+(rel.name||"")+(mode==="magisk"?" · installs the Magisk module, then reboot":" · installs the No Magisk app, it restarts by itself");
+  box.classList.add("on")}
+ async function check(force){
+  if(!window.Root||!Root.updCheck)return;
+  const last=+localStorage.updAt||0;if(!force&&Date.now()-last<6*3600e3){try{const c=JSON.parse(localStorage.updRel||"null");if(c&&newer(c.rel.tag_name,c.ver))(mode=c.mode,show(c.rel,c.ver))}catch(e){}return}
+  const id=++seq;const o=await new Promise(r=>{cbs[id]=r;Root.updCheck(id)});
+  try{const j=JSON.parse(o);mode=j.mode;if(!j.rel||!j.rel.tag_name)return;localStorage.updAt=Date.now();
+   if(newer(j.rel.tag_name,j.ver)){localStorage.updRel=JSON.stringify({mode:j.mode,ver:j.ver,rel:{tag_name:j.rel.tag_name,name:j.rel.name,assets:j.rel.assets.map(a=>({name:a.name,size:a.size,browser_download_url:a.browser_download_url}))}});show(j.rel,j.ver)}
+   else{localStorage.updRel="null";box.classList.remove("on")}}catch(e){}}
+ B.onclick=async()=>{
+  if(B.dataset.reboot){Root.reboot();B.textContent="Rebooting…";return}
+  if(busy||!asset)return;busy=true;B.disabled=true;B.textContent="Downloading 0%";
+  const id=++seq;const r=await new Promise(res=>{cbs[id]=res;Root.updInstall(id,asset.browser_download_url,asset.size)});
+  busy=false;B.disabled=false;const rr=String(r||"").trim();
+  if(rr==="reboot"){localStorage.updAt=0;T.textContent="Update installed";S2.textContent="Reboot to finish. Your settings are kept.";B.textContent="Reboot now";B.dataset.reboot=1}
+  else if(rr==="restart"){T.textContent="Installing…";S2.textContent="Thor Tuner closes and opens again by itself in a few seconds.";B.textContent="Installing…";B.disabled=true}
+  else{toast(rr.replace(/^ERROR /,""));B.textContent="Try again"}};
+ setTimeout(()=>check(false),2500)}
 </script></body></html>

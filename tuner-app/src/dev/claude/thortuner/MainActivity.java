@@ -22,7 +22,7 @@ import java.util.concurrent.CountDownLatch;
 public class MainActivity extends Activity {
     WebView web;
     // resolved once by initRoot(): "sh <moduleDir>/tt.sh " . The page's bridge waits on this latch before running.
-    volatile String ttCmd;
+    volatile String ttCmd, modDir = "/data/adb/modules/thor_tuner";
     final CountDownLatch ready = new CountDownLatch(1);
     volatile boolean usePserver;     // true = send commands to PServerBinder; false = su -c
     volatile Object pserver;         // cached IBinder
@@ -59,7 +59,7 @@ public class MainActivity extends Activity {
                 if (!m.isEmpty() || mod.isEmpty()) mod = m;
             }
             if (mod.isEmpty()) mod = "/data/adb/modules/thor_tuner"; // Magisk flash not finished; let tt.sh errors show
-            ttCmd = "sh " + mod + "/tt.sh ";
+            modDir = mod; ttCmd = "sh " + mod + "/tt.sh ";
         } catch (Throwable t) {
             ttCmd = "sh /data/adb/modules/thor_tuner/tt.sh ";   // never hang the page; show whatever root says
         } finally {
@@ -120,6 +120,31 @@ public class MainActivity extends Activity {
                 web.post(() -> web.evaluateJavascript("done(" + id + "," + quote(out) + ")", null));
             }).start();
         }
+        // ---- updates (user 2026-12-11): the page shows a banner when GitHub has a newer release; one tap downloads and installs it.
+        // Check: {"mode":"magisk"|"nomagisk","ver":"<installed module version>","rel":<GitHub latest-release JSON or null>} to done(id).
+        @JavascriptInterface
+        public void updCheck(final int id) {
+            new Thread(() -> {
+                try { ready.await(); } catch (InterruptedException e) { return; }
+                String rel = httpGet(REPO_API + "/releases/latest");
+                String ver = rootExec("sed -n 's/^version=//p' " + modDir + "/module.prop", null).trim();
+                String out = "{\"mode\":\"" + (usePserver ? "nomagisk" : "magisk") + "\",\"ver\":" + quote(ver) + ",\"rel\":" + (rel == null || !rel.trim().startsWith("{") ? "null" : rel) + "}";
+                web.post(() -> web.evaluateJavascript("done(" + id + "," + quote(out) + ")", null));
+            }).start();
+        }
+        // Download one release asset and install it: Magisk = magisk --install-module (reboot to finish); no Magisk = the APK through
+        // pservice, then the app is relaunched and swaps in the newer module it carries. Progress: updProg(pct). Result to done(id).
+        @JavascriptInterface
+        public void updInstall(final int id, final String url, final long size) {
+            new Thread(() -> {
+                String res;
+                try { ready.await(); res = install(url, size); } catch (Throwable t) { res = "ERROR " + t.getMessage(); }
+                final String r = res; web.post(() -> web.evaluateJavascript("done(" + id + "," + quote(r) + ")", null));
+            }).start();
+        }
+        @JavascriptInterface
+        public void reboot() { new Thread(() -> rootExec("svc power reboot || reboot", null)).start(); }
+
         // App names for the Background page: {"pkg":"Label",...} (targetSdk 29: every package is visible)
         @JavascriptInterface
         public String labels(String pkgs) {
@@ -138,6 +163,43 @@ public class MainActivity extends Activity {
             }
             return b.append('}').toString();
         }
+    }
+
+    // ---- updates ----
+    static final String REPO_API = "https://api.github.com/repos/CamdenDk/thor-tuner", DL = "https://github.com/CamdenDk/thor-tuner/releases/download/";
+    static String httpGet(String u) {
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
+            c.setConnectTimeout(8000); c.setReadTimeout(10000); c.setRequestProperty("User-Agent", "ThorTuner"); c.setRequestProperty("Accept", "application/vnd.github+json");
+            if (c.getResponseCode() != 200) return null;
+            try (InputStream in = c.getInputStream()) { ByteArrayOutputStream b = new ByteArrayOutputStream(); byte[] buf = new byte[16384]; for (int n; (n = in.read(buf)) > 0; ) b.write(buf, 0, n); return b.toString("UTF-8"); }
+        } catch (Exception e) { return null; }
+    }
+    String install(String url, long size) throws Exception {
+        // only this repo's release files; the asset name decides what it is
+        if (!url.startsWith(DL) || url.contains("..")) return "ERROR not a Thor Tuner release file";
+        String name = url.substring(url.lastIndexOf('/') + 1);
+        boolean zip = name.endsWith("-Magisk.zip"), apk = name.endsWith("-No-Magisk.apk");
+        if (!(zip && !usePserver) && !(apk && usePserver)) return "ERROR wrong file for this install";
+        File f = new File(filesDir, zip ? "update.zip" : "update.apk");
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection(); // github -> its file host: https to https, followed
+        c.setConnectTimeout(10000); c.setReadTimeout(20000); c.setRequestProperty("User-Agent", "ThorTuner");
+        if (c.getResponseCode() != 200) return "ERROR download failed (HTTP " + c.getResponseCode() + ")";
+        long got = 0; int last = -1;
+        try (InputStream in = c.getInputStream(); FileOutputStream o = new FileOutputStream(f)) {
+            byte[] buf = new byte[65536];
+            for (int n; (n = in.read(buf)) > 0; ) { o.write(buf, 0, n); got += n; int pct = size > 0 ? (int) (got * 100 / size) : 0;
+                if (pct != last) { last = pct; final int pp = pct; web.post(() -> web.evaluateJavascript("updProg(" + pp + ")", null)); } }
+        }
+        if (size > 0 && got != size) { f.delete(); return "ERROR download incomplete, try again"; }
+        f.setReadable(true, false);
+        if (zip) {
+            String out = rootExec("magisk --install-module " + f.getAbsolutePath() + " 2>&1", null); f.delete();
+            return out.contains("Done") ? "reboot" : "ERROR " + out.trim().replaceAll("[\\s\\S]*\\n", "");
+        }
+        // pm install replaces this app and kills it: run detached as root, then start the new version, which updates the module
+        rootExec("(pm install -r " + f.getAbsolutePath() + " && am start -n dev.claude.thortuner/.MainActivity; rm -f " + f.getAbsolutePath() + ") >/dev/null 2>&1 &", null);
+        return "restart";
     }
 
     // ---- root channel ----

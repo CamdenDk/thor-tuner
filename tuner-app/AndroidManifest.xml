@@ -5,6 +5,7 @@
     android:versionName="2.4">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="29" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="Thor Tuner"
         android:icon="@mipmap/ic_launcher"
