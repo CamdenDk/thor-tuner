@@ -1262,6 +1262,7 @@ public class ThorGov {
                     int e = d.effCap(), to = e + (big ? 2 : 1) + extra;
                     if (d.util < 0.97) to = Math.max(to, Math.min(e + (big ? 3 : 2), needIdx(d)));
                     d.cap = Math.min(Math.min(d.top, d.ceil()), to);
+                    if (jankRaise && d.top > 4 && d.undoCap < d.top - 2) d.cap = Math.min(d.cap, d.top - 2); // hitches with fps held: never into the top 2 steps (costliest MHz; RotMG 'hitches at 59' put the prime at 2726-3187), real fps drops still go there
                 }
                 d.okU = okClamp(d.okU - 0.02); // lag at this load: keep more headroom
             }
