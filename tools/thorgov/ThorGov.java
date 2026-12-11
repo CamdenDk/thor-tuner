@@ -1864,7 +1864,7 @@ public class ThorGov {
             v.setFocusable(true); v.setFocusableInTouchMode(true);
             for (int type : new int[]{2024, 2015}) try { // focusable + touchable: takes the game's input (2038 is refused for this process)
                 WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, type, 256 | 512, -3);
-                lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerPause"); hwAccel(lp); wm.addView(v, lp); pauseWm = wm; pauseView = v; v.requestFocus(); v.in(); break;
+                lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerPause"); /* NOT hwAccel: the flags change on resume (updateViewLayout) killed the whole daemon (SIGKILL) mid fade when hardware drawn */ wm.addView(v, lp); pauseWm = wm; pauseView = v; v.requestFocus(); v.in(); break;
             } catch (Throwable t) { log("pause window " + type + ": " + t); }
         } catch (Throwable t) { log("pause window: " + t); }
     }
@@ -1911,7 +1911,7 @@ public class ThorGov {
     static volatile String lastSaved;
     static void flash() { ui.post(() -> { try {
         Object[] dw = displayWin(0); WindowManager wm = (WindowManager) dw[1]; View v = new View((android.content.Context) dw[0]); v.setBackgroundColor(0x88FFFFFF);
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams((Integer) dw[2], (Integer) dw[3], 2015, 8 | 16 | 256 | 512, -3); lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerFlash"); hwAccel(lp);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams((Integer) dw[2], (Integer) dw[3], 2015, 8 | 16 | 256 | 512, -3); lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerFlash");
         wm.addView(v, lp); ui.postDelayed(() -> { try { wm.removeView(v); } catch (Throwable t) { } }, 160);
     } catch (Throwable t) { log("flash: " + t); } }); }
     // screenshot animation (v5.0): quick white flash, then the shot shrinks into the bottom-right corner with a white frame and fades.
@@ -1933,7 +1933,7 @@ public class ThorGov {
             pt.setAlpha(a); c.save(); c.clipPath(clip); c.drawBitmap(bm, null, rf, pt); c.restore();
             pt.setStyle(android.graphics.Paint.Style.STROKE); pt.setStrokeWidth(5 * k); pt.setColor(0xFFFFFF | (a << 24)); c.drawRoundRect(rf, rad, rad, pt); pt.setStyle(android.graphics.Paint.Style.FILL);
         } };
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams((Integer) dw[2], (Integer) dw[3], 2015, 8 | 16 | 256 | 512, -3); lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerShot"); hwAccel(lp);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams((Integer) dw[2], (Integer) dw[3], 2015, 8 | 16 | 256 | 512, -3); lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerShot");
         wm.addView(v, lp);
         android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(0, 1); va.setDuration(1500); va.setInterpolator(new android.view.animation.LinearInterpolator());
         va.addUpdateListener(an -> { t[0] = (Float) an.getAnimatedValue(); v.invalidate(); });
