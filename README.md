@@ -5,7 +5,7 @@
 **Full control of the AYN Thor from one app. No root needed: install one APK. Magisk is optional.**<br>
 CPU and GPU clocks, refresh rate, fan, speakers, both screens, the AYN button, stick lights, sleep, battery, network and storage, all managed for you.
 
-![Version](https://img.shields.io/badge/version-4.4.10-34D399?style=flat-square)
+![Version](https://img.shields.io/badge/version-4.4.11-34D399?style=flat-square)
 ![Root](https://img.shields.io/badge/root-not%20needed-34D399?style=flat-square)
 ![Magisk](https://img.shields.io/badge/Magisk-optional-FF453A?style=flat-square)
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
@@ -48,7 +48,7 @@ Everything is on by default and every feature can be switched off in the app.
 | **Refresh rate (Hz)** | Adaptive 60/120 Hz: 60 in menus and low-fps scenes, 120 when the game can hold it. Lock 60 or 120 per game. |
 | **Fan and heat** | Its own quiet fan curve (Quiet / Balanced / Cool). Heat guard at 85 C dims the screens and trims clocks gradually instead of throttling hard. |
 | **Speakers** | Louder, cleaner speaker: DSP compressor and limiter on every app, better routing and a smoother volume curve. |
-| **Bottom screen** | Thor Manager live dashboard while you play, with per-game screen filters (CRT, scanlines, LCD grid, Game Boy, Vivid and more) and brightness, volume and saturation sliders, or blanks the screen for games that don't use it (saves most of a CPU core). |
+| **Bottom screen** | Thor Manager live dashboard while you play, with per-game **Adaptive HDR** and screen filters (CRT, scanlines, LCD grid, Game Boy, Vivid and more) and brightness, volume and saturation sliders, or blanks the screen for games that don't use it (saves most of a CPU core). |
 | **AYN button** | Short press opens Thor Manager (closing the game on AYN/Home is opt-in). |
 | **Keyboard** | Thor Keys: an on-screen keyboard on the bottom screen, so typing never covers the game. |
 | **Stick lights** | Ambient mode: each stick ring follows the colour of its half of the top screen. |
@@ -122,19 +122,28 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 ### Screens, AYN button, keyboard and stick lights
 
 <div align="center">
-<img src="docs/screenshots/thor-manager.png" alt="Thor Manager during Brawl Stars: 61 of 60 fps, 45 C, 5.4 of 16 GB RAM, steady frame time, clocks lowered with cores parked" width="620">
-<br><sub>Thor Manager mid-game: steady 60 fps at 60 Hz (auto), little/mid/big CPU and GPU clocks lowered, 3 cores parked, and the governor explaining each change</sub>
+<table>
+<tr>
+<td align="center"><img src="docs/screenshots/manager-monitor.png" alt="Thor Manager monitor during Roblox: 61 of 60 fps, 53 C, 7.1 of 16 GB RAM, flat frame time, clocks lowered with a big core parked, battery 60% with 4h 44m left" width="400"><br><sub><b>Monitor</b>: live stats and what the governor is doing</sub></td>
+<td align="center"><img src="docs/screenshots/manager-performance.png" alt="Game settings, Performance page: refresh rate Auto, 60 or 120 Hz; render resolution 1080p to 324p; clocks Auto, Max or System" width="400"><br><sub><b>Performance</b>: refresh rate, render resolution, clocks</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="docs/screenshots/manager-picture.png" alt="Game settings, Picture page: ten screen filter tiles with colour previews and the Adaptive HDR row with Off, Low, Medium and High" width="400"><br><sub><b>Picture</b>: screen filters and Adaptive HDR</sub></td>
+<td align="center"><img src="docs/screenshots/manager-screen-sound.png" alt="Game settings, Screen and sound page: brightness, volume and saturation sliders saved for this game" width="400"><br><sub><b>Screen &amp; sound</b>: brightness, volume, saturation per game</sub></td>
+</tr>
+</table>
 <br><br>
 <img src="docs/screenshots/screens-and-keys.png" alt="Screens and keys page: bottom screen, AYN button, keyboard and stick light settings" width="820">
 </div>
 
-- **Thor Manager.** A live dashboard on the bottom screen while you play: game name, battery, power draw, FPS with 1% low and latency, temperature trend, RAM, frame-time graph, per-cluster clocks and load, and a log of what the governor is doing. Its game settings have three pages with large touch targets: **Performance** (refresh rate, render resolution, clocks), **Filter** (screen filter tiles with a live colour preview) and **Screen & sound**, plus **brightness, volume and saturation sliders** (top screen brightness, media volume, colour saturation of both screens). Moved during a game, they are saved for that game, applied every time it starts, and your normal values come back when it closes. Without a game they just change the system values.
+- **Thor Manager.** A live dashboard on the bottom screen while you play: game name, battery, power draw, FPS with 1% low and latency, temperature trend, RAM, frame-time graph, per-cluster clocks and load, and a log of what the governor is doing. Its game settings have three pages with large touch targets: **Performance** (refresh rate, render resolution, clocks), **Picture** (screen filter tiles with a live colour preview, and Adaptive HDR) and **Screen & sound**, plus **brightness, volume and saturation sliders** (top screen brightness, media volume, colour saturation of both screens). Moved during a game, they are saved for that game, applied every time it starts, and your normal values come back when it closes. Without a game they just change the system values.
 - **Screen filters, per game.** Pick one in Thor Manager's game settings and it's applied live and every time that game starts: **Vivid** (punchier colour and contrast), **CRT** (scanlines, slot mask, vignette, colour boost), **Scanlines** (sharp lines only), **LCD grid** (handheld pixel grid), **Game Boy** (DMG green palette with dot matrix), **Film** (warm, soft contrast, vignette), **Warm** (less blue for night play), **B&W** and **Sepia**. Colour is done by SurfaceFlinger's colour matrix (both screens) and patterns by static overlays on the top screen and on the bottom screen while Thor Manager is hidden (DS games' bottom screen included), so both run on the display hardware at no CPU or GPU cost, and touches pass straight through. Patterns follow screen pixels (about 270 lines, close to 240p), not the game's own pixels: for exact source-aligned CRT shaders like crt-royale, use the emulator's own shaders. 
+- **Adaptive HDR, per game.** Off / Low / Medium / High in Thor Manager's Picture page makes SDR games look like HDR on the Thor's OLED top screen. The panel is driven brighter while a fine 128x72 mask, composited by the display hardware, keeps normal areas at your brightness, takes dark areas lower and leaves highlights (fire, lights, sky, sparks) unmasked, so they get up to 1.8x / 2.6x / 3.5x brighter. It follows the picture up to 30 times a second (8 when there's nothing to boost), with no fade, so it tracks the game closely; large bright areas are boosted less, like ABL on real HDR screens. Headroom is automatic: near max brightness the normal picture is lowered a little to make room. Colour gets up to 10 / 15 / 20% richer, more for dull scenes and less for vivid ones. Off in standby, outside the game and when the Thor is hot. It works from a screen capture, so it runs about 2-3 frames behind the game, and colour is adjusted for the whole screen rather than per area.
 - **Bottom screen auto blank.** Blacks out the bottom screen for games that don't use it, which also stops the launcher's bottom-screen activity (otherwise most of a CPU core). Double tap to bring it back.
 - **Pause launcher behind dual-screen games.** DS/3DS games that draw on the bottom screen keep it, with the launcher paused underneath.
 - **AYN button.** A short press shows or hides Thor Manager. Optional **Close the game** (off by default): an AYN press with Thor Manager off, or Home, force-stops the game you leave (never the launcher or Thor Tuner).
 - **Thor Keys.** An on-screen keyboard on the bottom screen, so typing never covers the game.
-- **Ambient stick lights.** Each stick ring takes the colour of its half of the top screen in real time, using under 1% of one core. Follows the system LED brightness and heat dimming, and restores your chosen colour when turned off.
+- **Ambient stick lights.** Each stick ring takes the colour of its half of the top screen in real time, using under 1% of one core. Follows the system LED brightness and heat dimming, and restores your chosen colour when turned off. Colours glide smoothly (10 updates a second) and blend from vivid to white as a scene gets greyer, and the rings stay visible in dark scenes.
 - **Button layout per game.** Nintendo emulators get the Nintendo (A/B swapped) layout, other games Xbox/PS, everything else keeps your own setting.
 
 ### Sleep, standby and battery
