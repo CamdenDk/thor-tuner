@@ -2666,7 +2666,7 @@ public class ThorGov {
     static void standbyOff() {
         trimMem(false);
         sbPower(false); if (ledsOff) new Thread(() -> ledsEnable(true), "leds").start();
-        for (Object[] x : sbWins) { Face v = (Face) x[1]; v.gone = true; ui.removeCallbacks(v); v.outro(() -> { try { ((WindowManager) x[0]).removeView(v); } catch (Throwable t) { } }); } // fades out 220 ms
+        for (Object[] x : sbWins) { Face v = (Face) x[1]; v.gone = true; ui.removeCallbacks(v); v.outro(() -> { try { ((WindowManager) x[0]).removeView(v); } catch (Throwable t) { } }); } // reverse intro, 450 ms
         if (!sbWins.isEmpty()) log("standby off"); sbWins.clear();
         if (fltView != null) fltView.setVisibility(0);
     }
@@ -2689,7 +2689,7 @@ public class ThorGov {
             return 0xFF000000 | (int) Math.min(255, r * m) << 16 | (int) Math.min(255, g * m) << 8 | (int) Math.min(255, bl * m);
         } catch (Throwable t) { log("standby accent: " + (t instanceof InvocationTargetException ? t.getCause() : t)); return def; }
     }
-    // Standby face. OLED burn-in: the whole block drifts 10 px/s (5 px per 500 ms redraw) on a bouncing path over the full screen (never still, never the
+    // Standby face. OLED burn-in: the whole block drifts 10 px/s (1 px per 100 ms frame) on a bouncing path over the full screen (never still, never the
     // same route: the angle shifts at every bounce) and dims to 45% over 10 min after the first 2.
     static class Face extends View implements Runnable {
         final boolean top; final Object icon; final String name; final int accent; final long born = System.currentTimeMillis(); String sub = "";
@@ -2701,9 +2701,12 @@ public class ThorGov {
             va.start(); }
         static float seg(float t, float a, float b) { float v = Math.max(0, Math.min(1, (t - a) / (b - a))); return 1 - (1 - v) * (1 - v) * (1 - v); } // ease-out cubic on [a,b]
         static float back(float t, float a, float b) { float v = Math.max(0, Math.min(1, (t - a) / (b - a))) - 1; return 1 + v * v * (2.4f * v + 1.4f); } // ease-out back (overshoot)
-        void outro(Runnable then) { android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(1, 0); va.setDuration(220);
-            va.addUpdateListener(an -> setAlpha((Float) an.getAnimatedValue())); va.start(); ui.postDelayed(then, 240); }
-        final android.graphics.Paint p = new android.graphics.Paint(); final android.graphics.Path clip = new android.graphics.Path(); boolean gone;
+        // exit: the intro played backwards (parts leave in reverse order, the black fades out last), 0.45 s real time
+        void outro(Runnable then) { long d = PauseView.real(450); android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(Math.min(ip, 1), 0); va.setDuration(d);
+            va.setInterpolator(new android.view.animation.LinearInterpolator());
+            va.addUpdateListener(an -> { float t = (Float) an.getAnimatedValue(); float a = Math.min(1, t / 0.32f); setAlpha(a * a * (3 - 2 * a)); ip = t; invalidate(); });
+            va.start(); ui.postDelayed(then, d + 30); }
+        final android.graphics.Paint p = new android.graphics.Paint(), pf = new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG); final android.graphics.Path clip = new android.graphics.Path(); boolean gone;
         float x = -1, y, ang = (float) (Math.random() * 2 * Math.PI), dim = 1;
         final float hw, up, down; // block extent around (x, y)
         final android.graphics.Typeface thin = font("InterVariable.ttf", 400), light = font("InterVariable.ttf", 500), reg = font("InterVariable.ttf", 600); // bolder (user: the 200 clock was too thin)
@@ -2716,14 +2719,14 @@ public class ThorGov {
             float W = getWidth(), H = getHeight(), m = 24, x0 = Math.min(hw + m, W / 2), x1 = Math.max(W - hw - m, W / 2), y0 = Math.min(up + m, H / 2), y1 = Math.max(H - down - m, H / 2);
             boolean first = x < 0; float ox = x, oy = y;
             if (first) { x = x0 + (float) Math.random() * (x1 - x0); y = y0 + (float) Math.random() * (y1 - y0); }
-            x += 10 * (float) Math.cos(ang); y += 10 * (float) Math.sin(ang);
+            x += (float) Math.cos(ang); y += (float) Math.sin(ang); // 10 px/s in 1 px steps at 10 fps: a glide, not a 10 px hop each second
             float j = (float) (Math.random() - 0.5) * 0.6f; // bounce with a little jitter so the path never repeats
             if (x < x0 || x > x1) { ang = (float) Math.PI - ang + j; x = Math.max(x0, Math.min(x1, x)); }
             if (y < y0 || y > y1) { ang = -ang + j; y = Math.max(y0, Math.min(y1, y)); }
             long age = System.currentTimeMillis() - born; dim = age < 120000 ? 1 : Math.max(0.45f, 1 - (age - 120000) / 600000f * 0.55f);
-            // software-drawn: redraw only the block (old + new place, with the glow), once a second (was full screen twice a second = ~20% CPU per screen)
+            // hardware drawn from the cached block bitmap (filtered, sub-pixel), 10 redraws/s
             if (first) invalidate(); else invalidate((int) (Math.min(ox, x) - BX - 2), (int) (Math.min(oy, y) - BY - 2), (int) (Math.max(ox, x) + BX + 2), (int) (Math.max(oy, y) + down + 10));
-            ui.postDelayed(this, 1000);
+            ui.postDelayed(this, 100);
         }
         int col(int c) { // dims on black (no alpha needed)
             float k = dim * fa; int r = (int) ((c >> 16 & 255) * k), g = (int) ((c >> 8 & 255) * k), b = (int) ((c & 255) * k); return (c & 0xFF000000) | r << 16 | g << 8 | b;
@@ -2736,7 +2739,9 @@ public class ThorGov {
         android.graphics.Bitmap cache, prev; String cacheKey; float BX, BY; long swapAt;
         final Runnable anim = new Runnable() { public void run() { if (gone) return; invalidate((int) (x - BX - 4), (int) (y - BY - 24), (int) (x + BX + 4), (int) (y + down + 30));
             if (System.currentTimeMillis() - swapAt < 680) ui.postDelayed(this, 16); } }; // 60 fps only for the 0.65 s change
-        String key() { String b = "/sys/class/power_supply/battery/"; return Math.round(dim * 20) + (top ? "|" + System.currentTimeMillis() / 60000 + "|" + read(b + "capacity") + read(b + "status") : ""); }
+        String keyC; long keyAt; // sysfs read at most once a second, not every frame
+        String key() { long n = System.currentTimeMillis(); if (keyC == null || n - keyAt > 1000) { keyC = key0(); keyAt = n; } return keyC; }
+        String key0() { String b = "/sys/class/power_supply/battery/"; return Math.round(dim * 20) + (top ? "|" + System.currentTimeMillis() / 60000 + "|" + read(b + "capacity") + read(b + "status") : ""); }
         @Override protected void onDraw(android.graphics.Canvas c) {
             c.drawColor(0xFF000000); if (x < 0) return;
             String k = key();
@@ -2747,7 +2752,7 @@ public class ThorGov {
             }
             float sk = prev == null ? 1 : Math.min(1, (System.currentTimeMillis() - swapAt) / 650f), se = 1 - (1 - sk) * (1 - sk) * (1 - sk);
             if (ip >= 1 && se < 1) { p.setAlpha((int) (255 * (1 - se))); c.drawBitmap(prev, x - BX, y - BY - se * 16, p); p.setAlpha((int) (255 * se)); c.drawBitmap(cache, x - BX, y - BY + (1 - se) * 16, p); p.setAlpha(255); }
-            else if (ip >= 1) c.drawBitmap(cache, x - BX, y - BY, null);
+            else if (ip >= 1) c.drawBitmap(cache, x - BX, y - BY, pf);
             else { block(c); fa = 1; }
         }
         void block(android.graphics.Canvas c) {
@@ -3910,6 +3915,8 @@ public class ThorGov {
     }
 
     public static void main(String[] a) throws Exception {
+        { Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler(); // logcat is off on this unit: an uncaught UI-thread exception was a silent SIGKILL (exit 137)
+          Thread.setDefaultUncaughtExceptionHandler((th, e) -> { try { java.io.StringWriter w = new java.io.StringWriter(); e.printStackTrace(new java.io.PrintWriter(w)); log("CRASH in " + th.getName() + ": " + w); } catch (Throwable t) { } if (prev != null) prev.uncaughtException(th, e); else System.exit(10); }); }
         if (a.length > 0 && a[0].equals("test")) { testing = true; // never write the real gov.log
             selfTest(); init();
             for (Method m : Class.forName("android.app.IActivityTaskManager").getMethods()) if (m.getName().equals("getTasks")) System.out.println("getTasks" + Arrays.toString(m.getParameterTypes()));
@@ -4089,6 +4096,10 @@ public class ThorGov {
             if (lastTick > 0 && System.nanoTime() / 1000000 - lastTick > 30000) { log("watchdog: control loop stuck, exiting"); System.exit(2); }
             ui.postDelayed(this, 5000);
         } }, 5000);
-        Looper.loop();
+        // an exception in a UI callback (draw, animator) used to kill the whole daemon mid pause (SIGKILL, game left frozen): log it and keep looping
+        long[] uiErr = new long[2]; // {window start ms, count}
+        for (;;) try { Looper.loop(); } catch (Throwable t) {
+            java.io.StringWriter w = new java.io.StringWriter(); t.printStackTrace(new java.io.PrintWriter(w)); log("ui thread error (kept running): " + w);
+            long n = System.currentTimeMillis(); if (n - uiErr[0] > 10000) { uiErr[0] = n; uiErr[1] = 0; } if (++uiErr[1] > 5) throw t; } // a loop of errors: let tt.sh restart us
     }
 }
