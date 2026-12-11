@@ -50,6 +50,7 @@ summary::after{content:"+";margin-left:auto;color:var(--mute);font:400 18px var(
 summary small{color:var(--dim);font-weight:400;font-size:12px}
 summary:focus{box-shadow:0 0 0 2px #fff inset;border-radius:6px}
 details .btns{padding-bottom:10px}
+.tag.rec{border-color:#1f5f46;color:#34d399}
 .tag{font:600 10px Inter,system-ui;border:1px solid #333;color:var(--dim);border-radius:5px;padding:1px 5px;margin-left:7px;vertical-align:2px;text-transform:uppercase;letter-spacing:.5px}
 .sw{appearance:none;-webkit-appearance:none;width:46px;height:26px;border-radius:13px;background:#262626;position:relative;transition:.18s;flex:none;outline:none}
 .sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#777;transition:.18s}
@@ -122,7 +123,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;margin-top:4px}
 // opt {parent:key}: sub-option, hidden while its parent (same kind) is off. Card: [title, rows, buttons, last-run key]
 const CATS=[
  {id:"dash",ic:"◉",name:"Dashboard"},
- {id:"games",ic:"◎",name:"Games",sub:"How the governor runs games. Per-game refresh rate (Auto / 60 / 120) and clocks (Auto / Max / System) are set in Thor Manager on the bottom screen.",learned:true,cards:[
+ {id:"perf",ic:"◎",name:"Performance",sub:"Clocks, cores, refresh rate and heat while you play. Per-game frame rate, resolution and clocks are in Thor Manager (AYN button).",learned:true,cards:[
   ["Governor",[
    ["t","gov","Frame-paced clocks","Lowest CPU/GPU clocks that keep every frame on time, learned per game"],
    ["t","core_park","Park unneeded cores","Pauses spare mid and prime cores while the frame rate holds"],
@@ -136,29 +137,43 @@ const CATS=[
    ["t","gov_fan","Auto fan","Temperature curve, slow to spin down"],
    ["t","fan_profile","Fan profile","",["quiet","balanced","cool"],{parent:"gov_fan"}],
    ["t","temp_limit","Temperature limit (°C)","Fan at full 3° below it, clocks step down from 2° below","num"]]],
-  ["Controls",[
-   ["t","pad_layout","Button layout per game","Nintendo games use the printed layout, other games Xbox/PS5, apps keep yours"]]]],
+  ["Kernel and memory",[
+   ["f","ENABLE_KERNEL_TWEAKS","Kernel tweaks","Scheduler tuning, no debug or watchdog overhead"],
+   ["f","ENABLE_RAM_OPTIMIZER","RAM optimizer","Writeback, cache pressure and watermark tuning"],
+   ["f","RAM_OPT_LEVEL","Level","",["moderate","maximum"],{parent:"ENABLE_RAM_OPTIMIZER"}],
+   ["f","MULTITASK_ENABLED","Multitasking profile","How many apps stay cached in the background"],
+   ["f","MULTITASK_PROFILE","Profile","",["performance","balanced","powersaving"],{parent:"MULTITASK_ENABLED"}],
+   ["f","ENABLE_BLUR_DISABLE","Disable blur","No window blur: less GPU work","reboot"],
+   ["f","ENABLE_SYSTEM_PROPS","Quiet system props","Debug, log and profiler props off","reboot"],
+   ["f","ENABLE_LOG_KILLING","Stop logging","logd, tracing and crash dumps off","reboot"]]]],
   lists:[["gov_hz","Per-app refresh rate","package=60 or package=120, one per line. Thor Manager's setting is usually easier."],
    ["gov_handsoff","Hands-off games","The governor never touches their clocks, cores, refresh rate, priority or Wi-Fi. One package per line."],
    ["ram_apps","RAM boost games","Games RAM boost watches. One package per line."],
    ["gov_exclude","Home and shell apps","Never treated as a game. One package per line."]]},
- {id:"screens",ic:"▭",name:"Screens & keys",sub:"Bottom screen, AYN button, keyboard, stick lights and standby.",cards:[
+ {id:"display",ic:"▭",name:"Display",sub:"Bottom screen, standby screen and stick lights.",cards:[
   ["Bottom screen",[
    ["t","bottom_blank","Auto blank","Black while the top app doesn't use it; double tap to bring it back"],
    ["t","bottom_delay","Blank after (s)","","num",{parent:"bottom_blank"}],
    ["t","bottom_dash","Thor Manager instead of black","Live fps, clocks, temps and battery under games"],
    ["t","bottom_pause","Pause launcher behind dual-screen games","Stops Cocoon rendering under DS/3DS bottom screens"]]],
+  ["Standby",[
+   ["t","standby","Standby screen","No input for a while: both screens black with time and battery, lowest clocks. Any input wakes"],
+   ["t","standby_s","After (s)","","num",{parent:"standby"}]]],
+  ["Stick lights",[
+   ["t","led_ambient","Ambient stick lights","Each stick ring takes the colour of its half of the top screen (a tiny screen sample twice a second)"]]]],
+  lists:[["bottom_keep","Keep bottom screen on","Never blanked. Dual-screen apps are detected by themselves. One package per line."]]},
+ {id:"controls",ic:"✚",name:"Controls",sub:"Buttons, the AYN button and the bottom-screen keyboard.",cards:[
+  ["Controls",[
+   ["t","pad_layout","Button layout per game","Nintendo games use the printed layout, other games Xbox/PS5, apps keep yours"]]],
   ["AYN button",[
    ["t","ayn_dash","Open Thor Manager","Short press shows or hides Thor Manager on the bottom screen, straight away (Odin's own dashboard is switched off while this is on)"],
    ["t","home_kill","Close the game","Off by default. On: an AYN press (with Thor Manager off) or Home force-stops the game you leave"]]],
-  ["Keyboard and lights",[
-   ["t","bottom_keys","Keyboard on the bottom screen","Thor Keys: type below, the app keeps the whole top screen"],
-   ["t","led_ambient","Ambient stick lights","Each stick ring takes the colour of its half of the top screen"]]],
-  ["Standby",[
-   ["t","standby","Standby screen","No input for a while: both screens black with time and battery, lowest clocks. Any input wakes"],
-   ["t","standby_s","After (s)","","num",{parent:"standby"}]]]],
-  lists:[["bottom_keep","Keep bottom screen on","Never blanked. Dual-screen apps are detected by themselves. One package per line."]]},
- {id:"battery",ic:"☾",name:"Sleep & battery",sub:"Screen off, lid closed, and Frosty's doze.",cards:[
+  ["Keyboard",[
+   ["t","bottom_keys","Keyboard on the bottom screen","Thor Keys: type below, the app keeps the whole top screen"]]]]},
+ {id:"audio",ic:"♪",name:"Audio",sub:"Speaker sound. Per-game speaker presets are in Thor Manager.",cards:[
+  ["Audio",[
+   ["t","speaker","Speaker tuning","EQ, compressor and limiter on every app, louder low volume steps","reboot"]]]]},
+ {id:"battery",ic:"☾",name:"Battery",sub:"Screen off, lid closed, doze and Battery Saver.",cards:[
   ["Sleep",[
    ["t","gov_sleep","Sleep clocks","Lowest clocks and parked cores while the screen is off"],
    ["t","sleep_saver","Sleep saver","5 s after screen off: radios, sensors off and deep idle; all back on wake"],
@@ -192,36 +207,15 @@ const CATS=[
    ["f","BSS_DATASAVER","Data saver","","",{parent:"ENABLE_BATTERY_SAVER"}],
    ["f","BSS_MAX_REFRESH","Limit refresh rate","","",{parent:"ENABLE_BATTERY_SAVER"}]]]],
   lists:[["doze_whitelist","Deep doze exclusions","Never restricted by deep doze. One package per line."],["doze_patches","Custom app doze list","Taken off the doze exemption list. One package per line."]]},
- {id:"system",ic:"⚙",name:"System",sub:"Audio, network, storage, kernel and Google services.",cards:[
-  ["Audio",[
-   ["t","speaker","Speaker tuning","EQ, compressor and limiter on every app, louder low volume steps","reboot"]]],
+ {id:"network",ic:"⇅",name:"Network",sub:"Wi-Fi latency and connection tuning.",cards:[
   ["Network",[
    ["t","wifi_lowlatency","Wi-Fi low latency","Radio power-save off while a game runs"],
    ["t","tcp_tune","TCP tuning","Larger windows, Fast Open, MTU probing"],
-   ["t","fq_codel","Anti-bufferbloat","Low ping and jitter even while something downloads"]]],
-  ["Storage",[
+   ["t","fq_codel","Anti-bufferbloat","Low ping and jitter even while something downloads"]]]]},
+ {id:"storage",ic:"▤",name:"Storage",sub:"Storage speed, app compiling and cleaning (done while the Thor is idle).",cards:[
+  ["Storage speed",[
    ["t","io_sched","Low-latency I/O","mq-deadline scheduler instead of bfq"],
    ["t","io_tune","Faster storage reads","128 KB read-ahead for quicker game and ROM loading"]]],
-  ["Kernel and memory",[
-   ["f","ENABLE_KERNEL_TWEAKS","Kernel tweaks","Scheduler tuning, no debug or watchdog overhead"],
-   ["f","ENABLE_RAM_OPTIMIZER","RAM optimizer","Writeback, cache pressure and watermark tuning"],
-   ["f","RAM_OPT_LEVEL","Level","",["moderate","maximum"],{parent:"ENABLE_RAM_OPTIMIZER"}],
-   ["f","MULTITASK_ENABLED","Multitasking profile","How many apps stay cached in the background"],
-   ["f","MULTITASK_PROFILE","Profile","",["performance","balanced","powersaving"],{parent:"MULTITASK_ENABLED"}],
-   ["f","ENABLE_BLUR_DISABLE","Disable blur","No window blur: less GPU work","reboot"],
-   ["f","ENABLE_SYSTEM_PROPS","Quiet system props","Debug, log and profiler props off","reboot"],
-   ["f","ENABLE_LOG_KILLING","Stop logging","logd, tracing and crash dumps off","reboot"]]],
-  ["Google services",[
-   ["f","ENABLE_KILL_TRACKING","Block Google tracking","Tracking and reporting settings off"],
-   ["f","DISABLE_TELEMETRY","Freeze telemetry","Ads, tracking, analytics"],
-   ["f","DISABLE_BACKGROUND","Freeze background","Updates, font sync, device management"],
-   ["f","DISABLE_LOCATION","Freeze location","Geofence, places, activity recognition"],
-   ["f","DISABLE_CONNECTIVITY","Freeze connectivity","Nearby, Cast, Quick Share"],
-   ["f","DISABLE_CLOUD","Freeze cloud","Sync, backup, autofill, check-in"],
-   ["f","DISABLE_PAYMENTS","Freeze payments","Wallet, Google Pay, NFC"],
-   ["f","DISABLE_WEARABLES","Freeze wearables","Wear OS, Google Fit"],
-   ["f","DISABLE_GAMES","Freeze Play Games","Play Games services"]]]]},
- {id:"maint",ic:"✦",name:"Maintenance",sub:"Compiling and cleaning, done while the Thor is idle.",cards:[
   ["Compiling",[
    ["t","dexopt_auto","Compile when idle","New or updated apps are compiled while idle and charging or above 30%"],
    ["t","dexopt_mode","Mode","",["speed","speed-profile","everything"],{parent:"dexopt_auto"}],
@@ -239,8 +233,21 @@ const CATS=[
    ["t","clean_trim","Trim storage","Android's idle maintenance (fstrim)"]],
    [["Clean now","run clean"],["Trim now","run trim"]],"last_clean"]],
   lists:[["dexopt_exclude","Compile exclusions","Never auto-compiled. One package per line."],["whitelist","Cache whitelist","Caches never cleaned (launcher art, emulator shaders). One package per line."]]},
+ {id:"privacy",ic:"◇",name:"Privacy",sub:"Google services that run in the background. Freezing them saves battery.",cards:[
+  ["Google services",[
+   ["f","ENABLE_KILL_TRACKING","Block Google tracking","Tracking and reporting settings off"],
+   ["f","DISABLE_TELEMETRY","Freeze telemetry","Ads, tracking, analytics"],
+   ["f","DISABLE_BACKGROUND","Freeze background","Updates, font sync, device management"],
+   ["f","DISABLE_LOCATION","Freeze location","Geofence, places, activity recognition"],
+   ["f","DISABLE_CONNECTIVITY","Freeze connectivity","Nearby, Cast, Quick Share"],
+   ["f","DISABLE_CLOUD","Freeze cloud","Sync, backup, autofill, check-in"],
+   ["f","DISABLE_PAYMENTS","Freeze payments","Wallet, Google Pay, NFC"],
+   ["f","DISABLE_WEARABLES","Freeze wearables","Wear OS, Google Fit"],
+   ["f","DISABLE_GAMES","Freeze Play Games","Play Games services"]]]]},
  {id:"bg",ic:"◐",name:"Apps"},
  {id:"log",ic:"≡",name:"Logs"}];
+// Recommended values (recommended.prop / recommended_frosty.prop): each row says Recommended or Optional
+const REC={led_ambient:"1",speaker:"1",wifi_lowlatency:"1",tcp_tune:"1",fq_codel:"1",io_sched:"1",io_tune:"1",art_props:"1",dexopt_install:"1",dexopt_auto:"1",dexopt_mode:"speed",clean_auto:"1",clean_days:"30",clean_app_cache:"1",clean_ext_cache:"1",clean_logs:"1",clean_thumbs:"1",clean_empty_dirs:"0",clean_trim:"1",gov:"1",gov_hz:"1",gov_fan:"1",fan_profile:"quiet",temp_limit:"85",gov_sleep:"1",sleep_saver:"1",sleep_freeze:"1",lid_guard:"1",bottom_blank:"1",bottom_pause:"1",bottom_dash:"1",bottom_delay:"2",ayn_dash:"1",bottom_keys:"1",home_kill:"0",core_park:"1",game_prio:"1",mem_tune:"1",ram_boost:"1",pad_layout:"1",gov_floor:"0",standby:"1",standby_s:"15",ENABLE_KERNEL_TWEAKS:"1",ENABLE_SYSTEM_PROPS:"1",ENABLE_BLUR_DISABLE:"1",ENABLE_LOG_KILLING:"1",ENABLE_KILL_TRACKING:"1",ENABLE_RAM_OPTIMIZER:"1",RAM_OPT_LEVEL:"maximum",MULTITASK_ENABLED:"1",MULTITASK_PROFILE:"performance",ENABLE_DEEP_DOZE:"1",DEEP_DOZE_LEVEL:"maximum",DEEP_DOZE_ALWAYS:"0",ENABLE_CUSTOM_APP_DOZE:"0",ENABLE_BATTERY_SAVER:"0",BSS_SOUNDTRIGGER_DISABLED:"0",BSS_FULLBACKUP_DEFERRED:"0",BSS_KEYVALUEBACKUP_DEFERRED:"0",BSS_FORCE_STANDBY:"1",BSS_FORCE_BG_CHECK:"1",BSS_SENSORS_DISABLED:"1",BSS_GPS_MODE:"1",BSS_DATASAVER:"0",BSS_MAX_REFRESH:"0",ENABLE_SCREEN_OFF_OPT:"1",SOO_KILL_WIFI:"0",SOO_KILL_BT:"0",SOO_KILL_DATA:"0",SOO_KILL_NFC:"0",SOO_KILL_LOCATION:"0",SOO_KILL_SENSORS:"1",SOO_KILL_PANEL_LPM:"0",SOO_CONN_DELAY:"5",SOO_RESTORE_ON_UNLOCK:"1",SOO_RAM_CLEAN_MODE:"off",SOO_RAM_CLEAN_DELAY:"5",DISABLE_TELEMETRY:"1",DISABLE_BACKGROUND:"1",DISABLE_LOCATION:"1",DISABLE_CONNECTIVITY:"1",DISABLE_CLOUD:"0",DISABLE_PAYMENTS:"1",DISABLE_WEARABLES:"1",DISABLE_GAMES:"0"};
 let S={fr:{}},cbs={},seq=0,cur="dash",reboot=false,query="";
 const $=q=>document.querySelector(q),$$=q=>document.querySelectorAll(q);
 function tt(a,stdin){return new Promise(r=>{const id=++seq;cbs[id]=r;Root.tt(id,a,stdin||null)})}
@@ -266,7 +273,8 @@ function settingsCard(title,rows,btns,last){
   const card=el(`<div class="card"><h3>${title}</h3></div>`);
   for(const [kind,k,label,desc,ex,opt] of rows){
     const extra=Array.isArray(ex)||ex==="num"?ex:null,rb=ex==="reboot",p=opt&&opt.parent||"";
-    card.appendChild(el(`<div class="row${p?" child":""}" data-parent="${p}" data-pkind="${kind}"><div class="t"><div>${label}${rb?'<span class="tag">reboot</span>':""}</div>${desc?`<small>${desc}</small>`:""}</div>${control(kind,k,extra)}</div>`));
+    const r=REC[k],rt=r===undefined||extra==="num"&&!p?"":r==="0"?'<span class="tag">optional</span>':r==="1"||extra==="num"?'<span class="tag rec">recommended</span>':'<span class="tag rec">rec: '+r+'</span>';
+    card.appendChild(el(`<div class="row${p?" child":""}" data-parent="${p}" data-pkind="${kind}"><div class="t"><div>${label}${rb?'<span class="tag">reboot</span>':""}${rt}</div>${desc?`<small>${desc}</small>`:""}</div>${control(kind,k,extra)}</div>`));
   }
   if(btns){const b=el(`<div class="btns"></div>`);for(const [l,a] of btns){const x=el(`<button class="btn sec">${l}</button>`);x.onclick=()=>tt(a).then(()=>{toast(l.endsWith(" now")?l.replace(" now","")+" started":"Done");setTimeout(refresh,1500)});b.appendChild(x)}card.appendChild(b);if(last)card.appendChild(el(`<div class="meta" data-last="${last}"></div>`))}
   return card}
