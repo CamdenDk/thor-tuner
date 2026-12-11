@@ -1179,6 +1179,9 @@ public class ThorGov {
         if (deficit && ++defTicks < (fps < target * 0.8 ? 2 : 5) && !burst) return; // one hitch: wait, neither good nor bad
         if (deficit || burst) {
             defTicks = 0; good = 0;
+            if (rbAt > 0 && ms - rbAt < 10000 && rbPrime != null) { // the rebalance just taken caused it: back, not again for 10 min
+                rbPrime.cap = rbPrimeCap; rbMid.cap = rbMidCap; rbMid.park = rbMidPark; rbAt = 0; rbBlock = ms + 600000; markDirty(); settle = 4;
+                log(sKey + " rebalance lagged: back to " + capStr()); return; }
             if (lastLowered != null && ms - lastLoweredAt < 8000) { // the step down just taken caused it: undo
                 Dom d = lastLowered; if (lastParked) d.park = Math.max(0, d.park - 1); else d.cap = Math.min(d.top, lastLowFrom);
                 d.okU = okClamp(d.okU - 0.03); // it can't run that loaded here
@@ -1252,7 +1255,7 @@ public class ThorGov {
             extra = Math.max(extra, jankRaise ? Math.min(2, jankStreak - 1) : 0);
             for (Dom d : raised) {
                 d.undoCap = d.cap; d.undoPark = d.park;
-                if (woke.contains(d)) { d.park = 0; d.cap = Math.min(d.top, d.ceil()); }
+                if (woke.contains(d)) { d.park = 0; d.cap = Math.min(Math.max(0, d.top - 2), d.ceil()); } // wakes below its top 2 steps (the costliest MHz): RotMG held 60 at 2592; real lag still climbs
                 else if (d.park > 0) d.park = big ? 0 : d.park - 1;
                 else { // one step (two on a big drop); up to what its measurable load (< 97%) says it needs
                     int e = d.effCap(), to = e + (big ? 2 : 1) + extra;
@@ -1283,6 +1286,7 @@ public class ThorGov {
                 log(sKey + " light area: light clocks " + capStr()); return;
             }
         } else lightTicks = 0;
+        if (rebalance(ms)) return;
         Dom pick = null, probe = null, busy = null; boolean unknown = false;
         for (Dom d : doms) {
             boolean canLower = d.cap > 0 || on("core_park") && !noPark() && d.park < d.maxPark;
@@ -1366,10 +1370,14 @@ public class ThorGov {
         mid.cap = mid.top; g.cap = g.top; mid.floorLvl = g.floorLvl = Integer.MIN_VALUE; mid.util = g.util = 0.45; holdUntil = 0; raised.clear(); settle = good = defTicks = 0;
         simTicks(12, 120); if (mid.cap >= mid.top || g.cap >= g.top) throw new AssertionError("both lowered: " + mid.cap + " " + g.cap);
         simTicks(10, 90); if (mid.cap != mid.top || g.cap != g.top || soloUntil <= testMs || g.floorLvl != Integer.MIN_VALUE) throw new AssertionError("both undone: " + mid.cap + " " + g.cap);
-        // lag, mid at its top 70% busy, prime parked: the prime wakes at its top (RotMG)
+        // lag, mid at its top 70% busy, prime parked: the prime wakes 2 steps below its top (RotMG)
         Dom pr = doms.get(2); for (Dom d : doms) { d.cap = d.floorLvl = 2; d.util = 0.5; } cfg.put("core_park", "1");
         mid.cap = mid.top; mid.util = 0.7; pr.cap = 0; pr.park = 1; pr.util = 0; soloUntil = holdUntil = raiseHold = lastRaisedAt = 0; raised.clear(); lastLowered = null; settle = good = defTicks = 0;
-        simTicks(3, 80); if (pr.park != 0 || pr.cap != pr.top) throw new AssertionError("prime woken: park " + pr.park + " cap " + pr.cap);
+        simTicks(3, 80); if (pr.park != 0 || pr.cap != pr.top - 2) throw new AssertionError("prime woken: park " + pr.park + " cap " + pr.cap);
+        // prime busy at its top, mid parked, fps held: rebalance moves work to mid (prime -3, mid ~1.8 GHz)
+        pr.cap = pr.top; pr.park = 0; pr.util = 0.9; pr.tceil = pr.top; mid.park = 1; mid.cap = 0; mid.util = 0.1; mid.tceil = mid.top; rbBlock = rbTry = 0; holdUntil = 0; good = 12;
+        if (!rebalance(10000000L) || pr.cap != pr.top - 3 || mid.park != 0 || mid.f[mid.cap] < 1785600) throw new AssertionError("rebalance: prime " + pr.cap + " mid " + mid.cap + "/" + mid.park);
+        rbAt = 0; rbPrime = null; rbTry = 0;
         cfg.put("core_park", "0"); pr.park = 0; raised.clear();
         // light load: a 20% loaded GPU drops more than 2 steps in one go; a lag right after undoes it without a floor
         for (Dom d : doms) { d.cap = d.floorLvl = 2; d.util = 0.5; }
@@ -1440,6 +1448,23 @@ public class ThorGov {
     static double okClamp(double u) { return Math.max(0.6, Math.min(0.95, u)); }
     // lowest step where this domain's current work (util x clock) would sit at its learned okU
     static final Set<Dom> noHelp = new HashSet<>(); static long noHelpAt; // domains whose raise didn't lift fps just now
+    // A busy prime in its top steps with the mid cluster parked/slow: the prime does all the work, so mid looks idle and gets parked,
+    // so the prime must stay at the top = the costliest MHz on the chip. RotMG, same 60 fps: prime 3187 + mid parked ~8.2 W;
+    // prime 2092-2227 + mid 1536-1785 ~7.0 W. With fps held: prime -3 steps, mid up to ~1.8 GHz; lag within 10 s undoes it (10 min block)
+    static long rbAt, rbBlock, rbTry; static Dom rbPrime, rbMid; static int rbPrimeCap, rbMidCap, rbMidPark;
+    static boolean rebalance(long ms) {
+        if (rbAt > 0 && rbPrime != null && ms - rbAt > 10000) { // held 10 s: demanding areas start from this split too (heavy clocks had the prime at its top)
+            rbPrime.heavyLvl = Math.min(rbPrime.heavyLvl, rbPrime.lvl()); rbMid.heavyLvl = Math.max(rbMid.heavyLvl, rbMid.lvl()); rbAt = 0; saveCaps(); log(sKey + " rebalance held: heavy clocks now " + rbPrime.name + " " + rbPrime.f[Math.max(0, rbPrime.heavyLvl)] / 1000 + ", " + rbMid.name + " " + rbMid.f[Math.max(0, rbMid.heavyLvl)] / 1000); }
+        if (doms.size() < 3 || ms < rbBlock || ms - rbTry < 180000 || ms < holdUntil || good < 12) return false;
+        Dom pr = null, mid = null; for (Dom d : doms) if (!d.gpu && (pr == null || d.cpus[0] > pr.cpus[0])) pr = d;
+        for (Dom d : doms) if (!d.gpu && d != pr && (mid == null || d.cpus[0] > mid.cpus[0])) mid = d;
+        if (pr == null || mid == null || pr.util < 0.85 || pr.park > 0 || pr.effCap() < pr.top - 1) return false;
+        int mt = 0; while (mt < mid.top && mid.f[mt] < 1785600) mt++;
+        if (mid.parkEff() == 0 && mid.effCap() >= mt) return false; // mid already helps
+        rbTry = rbAt = ms; rbPrime = pr; rbMid = mid; rbPrimeCap = pr.cap; rbMidCap = mid.cap; rbMidPark = mid.park;
+        pr.cap = Math.max(0, pr.effCap() - 3); mid.park = 0; mid.cap = Math.max(mid.effCap(), mt); mid.floorLvl = Math.max(mid.floorLvl, mt); mid.floorRetry = ms + 600000; lastLowered = null; // mid held there 10 min: parking it again would push the work back onto the prime good = 0; settle = 4; markDirty();
+        log(sKey + " rebalance: prime's top steps cost the most, mid helps instead " + capStr()); return true;
+    }
     static int needIdx(Dom d) { return needIdx(d, 1); }
     static int needIdx(Dom d, double cap) { double w = d.util * d.f[d.effCap()], u = Math.min(d.okU, cap); for (int i = 0; i <= d.top; i++) if (w / d.f[i] <= u) return i; return d.top; }
     // CPU- vs GPU-bound, learned per game (gov_learn.prop <key>.bound, -100 CPU .. +100 GPU): only ticks where exactly one
