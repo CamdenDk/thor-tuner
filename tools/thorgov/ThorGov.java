@@ -644,7 +644,9 @@ public class ThorGov {
         fltColour(mx); boolean was = colourSet; colourSet = mx != null;
         if (was != colourSet) { if (colourSet) state.setProperty("flt", "1"); else state.remove("flt"); save(state, D + "/gov.state"); }
     }
-    static float[] colourNow() { return fltMat(fltOn); }
+    static float[] colourNow() { float[] f = fltMat(fltOn), h = hdrMat(hdrP); return h == null ? f : f == null ? h : m(h, f); }
+    // HDR black point: v -> (v - p) / (1 - p). White stays, shadows go deeper: no fog from the raised panel or a highlight's glow
+    static float[] hdrMat(double p) { if (p < 0.002) return null; float a = (float) (1 / (1 - p)); return diag(a, a, a, 1 - a); }
 
     // ---------------- HDR boost (user 2026-12-11), per game gov_user.prop <pkg>.hdr = off|low|med|high, Thor Manager > Picture.
     // Local "inverse dimming" on the AMOLED top screen: the panel is driven up to R x your brightness (auto headroom: if you are already
@@ -653,16 +655,16 @@ public class ThorGov {
     // lights, sky, sparks) lose their mask, so they really are up to R x brighter: per-area, not a whole-screen curve.
     // 12 Hz: capture 64x36 -> per cell peak -> gain, attack ~0.1 s, release ~0.3 s. Big bright areas are limited (like ABL on real HDR
     // screens). The panel level only ramps (~1 s) when HDR starts/stops, so nothing pumps. Off when hot, in standby, outside the game.
-    static final String[] HDRN = {"off", "low", "med", "high"}, HDRL = {"Off", "Low", "Medium", "High"}; static final double[] HDRG = {1, 1.6, 2.2, 3.0};
+    static final String[] HDRN = {"off", "low", "med", "high"}, HDRL = {"Off", "Low", "Medium", "High"}; static final double[] HDRG = {1, 1.8, 2.6, 3.5}, HDRP = {0, 0.025, 0.035, 0.045};
     static final int MW = 32, MH = 18; static final double MG = 2.2; // shortcut: MG assumes the overlay blends in gamma-encoded space (HWC); tune if midtones shift
     static volatile String hdrOn = "off"; static volatile String[] reqHdr; static volatile double hdrRho = 1, hdrEff = 1, hdrR = 1;
-    static double hdrT; static final float[] hdrA = new float[MW * MH]; static volatile View hdrView; static WindowManager hdrWm; static android.graphics.Bitmap hdrBm; static boolean hdrBroken;
+    static double hdrT; static volatile double hdrP; static final float[] hdrA = new float[MW * MH]; static volatile View hdrView; static WindowManager hdrWm; static android.graphics.Bitmap hdrBm; static boolean hdrBroken;
     static double[] hdrPlan(double base, double rMax) { // {panel / your brightness, game white / your brightness} at full effect
-        double w = Math.min(base, 4095 / (1 + (rMax - 1) * 0.6)), pn = Math.min(4095, w * rMax); // keep at least 60% of the headroom
+        double w = Math.min(base, 4095 / (1 + (rMax - 1) * 0.8)), pn = Math.min(4095, w * rMax); // keep at least 80% of the headroom
         return new double[]{pn / base, w / base};
     }
     static double maskA(double g, double w, double rho) { return 1 - Math.pow(Math.min(1, g * w / rho), 1 / MG); } // light = panel x (1-a)^MG
-    static double hiliteW(double peak) { double t = Math.max(0, Math.min(1, (peak - 0.6) / 0.32)); return t * t * (3 - 2 * t); } // cell peak (0-1) -> 0..1
+    static double hiliteW(double peak) { double t = Math.max(0, Math.min(1, (peak - 0.55) / 0.3)); return t * t * (3 - 2 * t); } // cell peak (0-1) -> 0..1
     static void hdrWindow(boolean on) { // UI thread
         if (!on) { if (hdrView != null) { try { hdrWm.removeView(hdrView); } catch (Throwable t) { } hdrView = null; } return; }
         if (hdrView != null) return;
@@ -681,13 +683,14 @@ public class ThorGov {
         while (true) try {
             int i = Arrays.asList(HDRN).indexOf(hdrOn);
             boolean act = ctx != null && scrOn && !standby && sbWins.isEmpty() && sPkg != null && i > 0 && !hdrBroken && heatDim >= 1 && temp < ci("temp_limit", 80) - 8;
-            if (!act && hdrT <= 0) { if (hdrView != null) ui.post(() -> hdrWindow(false)); Arrays.fill(hdrA, 0); Arrays.fill(gc, 1); hdrR = 1; Thread.sleep(300); continue; }
+            if (!act && hdrT <= 0) { if (hdrView != null) ui.post(() -> hdrWindow(false)); if (hdrP != 0) { hdrP = 0; colourApply(); } Arrays.fill(hdrA, 0); Arrays.fill(gc, 1); hdrR = 1; Thread.sleep(300); continue; }
             if (hdrView == null) { if (act) ui.post(() -> hdrWindow(true)); else hdrT = 0; Thread.sleep(150); continue; }
             long t0 = System.currentTimeMillis();
             hdrT = act ? Math.min(1, hdrT + 0.08) : Math.max(0, hdrT - 0.2); // ~1 s in, ~0.4 s out; panel and mask move together in small steps
             double base = blB[0] > 0 ? blB[0] : num(read(BL0), 2000); if (base <= 0) { Thread.sleep(300); continue; }
             double[] pl = hdrPlan(base, HDRG[Math.max(1, i)]); double w = 1 + (pl[1] - 1) * hdrT;
-            hdrRho = 1 + (pl[0] - 1) * hdrT; dimPanel(0, BL0); double rho = hdrEff, R = rho / w; hdrR = R; // rho as written (rounding, 4095)
+            hdrRho = 1 + (pl[0] - 1) * hdrT; dimPanel(0, BL0);
+            double pw = HDRP[Math.max(1, i)] * hdrT; if (Math.abs(pw - hdrP) > 0.001 || pw == 0 && hdrP != 0) { hdrP = pw; colourApply(); } double rho = hdrEff, R = rho / w; hdrR = R; // rho as written (rounding, 4095)
             int[] px = act ? capture(0) : null; double area = 0;
             for (int c = 0; c < MW * MH; c++) {
                 double pk = 0; if (px != null) for (int d = 0; d < 4; d++) { int q = px[(c / MW * 2 + d / 2) * MW * 2 + c % MW * 2 + d % 2]; pk = Math.max(pk, Math.max(q >> 16 & 255, Math.max(q >> 8 & 255, q & 255)) / 255.0); }
@@ -697,7 +700,7 @@ public class ThorGov {
             int[] out = new int[MW * MH];
             for (int y = 0; y < MH; y++) for (int x = 0; x < MW; x++) {
                 int c = y * MW + x; double d = tg[c]; // a highlight lights its neighbours a little too: no hard cell edges
-                for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) { int yy = y + dy, xx = x + dx; if (yy >= 0 && yy < MH && xx >= 0 && xx < MW) d = Math.max(d, tg[yy * MW + xx] * 0.8); }
+                for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) { int yy = y + dy, xx = x + dx; if (yy >= 0 && yy < MH && xx >= 0 && xx < MW) d = Math.max(d, tg[yy * MW + xx] * 0.45); } // small glow only: a wide one lifts the dark pixels around a highlight (fog)
                 double want = 1 + (R - 1) * abl * d; gc[c] += (want - gc[c]) * (want > gc[c] ? 0.65f : 0.3f);
                 double a = maskA(gc[c], w, rho); hdrA[c] = (float) a; out[c] = (int) Math.round(a * 255) << 24;
             }
@@ -2947,9 +2950,9 @@ public class ThorGov {
                 { curEma = -1; curDir = ""; String d1 = battLeft("Discharging", 4000000, 5769000, 1000000), c1 = battLeft("Charging", 2769000, 5769000, 1500000), i1 = battLeft("Full", 5769000, 5769000, 200000);
                   if (!" \u00b7 4h 0m left".equals(d1) || !" \u00b7 full in 2h 0m".equals(c1) || !"".equals(i1)) throw new RuntimeException("battery left: " + d1 + "|" + c1 + "|" + i1); System.out.println("battery left ok"); }
                 { double[] lo = hdrPlan(1000, 2.2), hi = hdrPlan(4095, 2.2);
-                  boolean ok = Math.abs(lo[0] - 2.2) < 1e-6 && lo[1] == 1 && hi[0] == 1 && hi[1] < 0.6 && hi[1] > 0.55 // headroom made automatically at max brightness
+                  boolean ok = Math.abs(lo[0] - 2.2) < 1e-6 && lo[1] == 1 && hi[0] == 1 && hi[1] < 0.55 && hi[1] > 0.48 // headroom made automatically at max brightness
                     && Math.abs(maskA(1, 1, 2.2) - (1 - Math.pow(1 / 2.2, 1 / MG))) < 1e-9 && maskA(2.2, 1, 2.2) == 0 && maskA(1, 1, 1) == 0 // normal areas back to your level, highlights unmasked
-                    && hiliteW(0.5) == 0 && hiliteW(1) == 1 && hiliteW(0.8) > 0.3 && hiliteW(0.8) < 0.8;
+                    && hiliteW(0.5) == 0 && hiliteW(0.9) == 1 && hiliteW(0.7) > 0.3 && hiliteW(0.7) < 0.8 && hdrMat(0) == null && Math.abs(hdrMat(0.04)[0] + hdrMat(0.04)[3] - 1) < 1e-6;
                   if (!ok) throw new RuntimeException("hdr"); System.out.println("hdr ok"); }
             }
             if (v[0] != null) System.out.println("uses bottom: " + usesOtherDisplay(v[0]));
