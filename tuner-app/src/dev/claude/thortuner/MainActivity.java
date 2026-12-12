@@ -106,6 +106,21 @@ public class MainActivity extends Activity {
         }
     }
 
+    volatile int pickId = -1; volatile WebView pickWeb;
+    @Override protected void onActivityResult(int req, int res, android.content.Intent data) {
+        if (req != 41) return;
+        final android.net.Uri u = res == -1 && data != null ? data.getData() : null;
+        if (u == null) { pickDone("cancelled"); return; }
+        new Thread(() -> {
+            File f = new File(filesDir, "pick.dll");
+            try (InputStream in = getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(f)) { byte[] b = new byte[65536]; for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n); }
+            catch (Throwable t) { f.delete(); pickDone("couldn't read that file"); return; }
+            try { ready.await(); } catch (InterruptedException e) { return; }
+            String out = rootExec(ttCmd + "fgdll set " + f.getAbsolutePath(), null); f.delete(); pickDone(out.trim());
+        }, "pick-dll").start();
+    }
+    void pickDone(String r) { final WebView w = pickWeb; final int id = pickId; if (w == null || id < 0) return; pickId = -1; w.post(() -> w.evaluateJavascript("done(" + id + "," + quote(r) + ")", null)); }
+
     // the page polls tt.sh status (a root shell) every 1-4 s: stop its timers whenever the app isn't on screen
     @Override protected void onPause() { super.onPause(); hideBottom(); if (web != null) { web.onPause(); web.pauseTimers(); } }
     @Override protected void onResume() { super.onResume(); if (web != null) { web.resumeTimers(); web.onResume(); } showBottom(); }
@@ -172,6 +187,14 @@ public class MainActivity extends Activity {
                 try { ready.await(); res = install(url, size); } catch (Throwable t) { res = "ERROR " + t.getMessage(); }
                 final String r = res; web.post(() -> web.evaluateJavascript("done(" + id + "," + quote(r) + ")", null));
             }).start();
+        }
+        // Lossless.dll for frame generation (user 2026-12-12: "set it in the Thor app"): the system file picker; the file is copied into
+        // the app's own folder, then root moves it to /data/adb/thor_tuner (tt.sh fgdll set checks the size and the DLL header). done(id, result)
+        @JavascriptInterface
+        public void pickDll(final int id) {
+            pickId = id; pickWeb = w;
+            web.post(() -> { try { android.content.Intent i = new android.content.Intent("android.intent.action.OPEN_DOCUMENT"); i.addCategory("android.intent.category.OPENABLE"); i.setType("*/*"); startActivityForResult(i, 41); }
+                catch (Throwable t) { pickDone("no file picker"); } });
         }
         @JavascriptInterface
         public void reboot() { new Thread(() -> rootExec("svc power reboot || reboot", null)).start(); }

@@ -10,7 +10,7 @@ LOG=$D/tuner.log
 APP=dev.claude.thortuner
 mkdir -p $D
 
-KEYS="launch_boost led_ambient speaker wifi_lowlatency tcp_tune fq_codel io_sched io_tune art_props dexopt_install dexopt_auto dexopt_mode clean_auto clean_days clean_app_cache clean_ext_cache clean_logs clean_thumbs clean_empty_dirs clean_trim gov gov_hz gov_fan fan_profile temp_limit gov_sleep sleep_saver sleep_freeze lid_guard bottom_blank bottom_pause bottom_dash bottom_delay ayn_dash bottom_keys home_kill core_park game_prio mem_tune ram_boost pad_layout gov_floor standby standby_s"
+KEYS="launch_boost led_ambient speaker wifi_lowlatency tcp_tune fq_codel io_sched io_tune art_props dexopt_install dexopt_auto dexopt_mode clean_auto clean_days clean_app_cache clean_ext_cache clean_logs clean_thumbs clean_empty_dirs clean_trim gov gov_hz gov_fan fan_profile temp_limit gov_sleep sleep_saver sleep_freeze lid_guard bottom_blank bottom_pause bottom_dash bottom_delay ayn_dash bottom_keys home_kill core_park game_prio mem_tune ram_boost pad_layout gov_floor standby standby_s led_mode led_game led_c1 led_c2 led_c3 led_c4 led_link led_speed led_bri led_lowbatt led_heat led_charge"
 REBOOT_KEYS=" speaker art_props "
 CORE="com.google.android.gms com.google.android.gsf com.android.systemui com.google.android.inputmethod.latin com.android.phone com.android.providers.media.module"  # never background-restricted
 
@@ -146,6 +146,10 @@ apply_ram_boost() {
   return 0
 }
 
+apply_led_bri() {  # stick light brightness = Odin's own setting (its quick settings slider and the governor's heat dim use it)
+  case "$led_bri" in ''|*[!0-9]*) return ;; esac; [ "$led_bri" -gt 100 ] && led_bri=100
+  settings put system led_light_brightness_percent $(awk "BEGIN{print $led_bri/100}")
+}
 apply_all() { for k in speaker wifi_lowlatency tcp_tune fq_codel io_sched io_tune art_props; do apply_$k; done; }
 
 # ---------- embedded Frosty (GMS freeze, doze, kernel/RAM tweaks, log killing...) ----------
@@ -297,6 +301,7 @@ install_app() {  # keep the bundled control app installed + granted root
 # ---------- app interface ----------
 json_status() {
   load
+  led_bri=$(settings get system led_light_brightness_percent 2>/dev/null | awk '{printf "%d", $1*100+0.5}')   # Odin's slider can change it too
   printf '{'
   for k in $KEYS; do eval "printf '\"%s\":\"%s\",' $k \"\$$k\""; done
   printf '"last_clean":%s,"last_dexopt":%s,"now":%s,' ${last_clean:-0} ${last_dexopt:-0} $(now)
@@ -381,6 +386,7 @@ gal_uri() { case $1 in *.mp4) b=content://media/external/video/media ;; *) b=con
 case "$1" in
   boot)
     load; [ -f $D/state ] || { state_set last_clean $(now); state_set last_dexopt $(now); }   # first jobs one interval after install
+    grep -q '^led_ambient=0' $CFG 2>/dev/null && ! grep -q '^led_mode=' $CFG && echo led_mode=system >> $CFG   # 5.1: ambient off -> Odin's picker
     rm -f $D/pending
     if ! command -v magisk >/dev/null 2>&1; then                 # no Magisk: run the post-fs-data overlays ourselves
       sh $M/post-fs-data.sh >/dev/null 2>&1
@@ -473,5 +479,16 @@ case "$1" in
     case $2 in *.mp4) ty=video/mp4 ;; *) ty=image/png ;; esac
     am start -a android.intent.action.SEND -t $ty --eu android.intent.extra.STREAM $u --grant-read-uri-permission -f 0x10000000 >/dev/null 2>&1 && echo ok || echo "no app to share with" ;;
   gdel) gal_ok "$2" || { echo "bad path"; exit 1; }; u=$(gal_uri "$2"); rm -f "$2"; [ -n "$u" ] && content delete --uri $u >/dev/null 2>&1; log "gallery: deleted ${2##*/}"; echo ok ;;
-  *) echo "usage: tt.sh boot|status [full]|set k v|fset K v|run clean|dexopt|trim|relearn|list get|set name|bg list|set|log|flog|glog|rlog|learned|theme [name]|sys get|set k v|gallery|share f|gdel f" ;;
+  fgdll)  # Lossless Scaling's Lossless.dll for frame generation (user 2026-12-12: set it from the app): status | set <file> (picked in the app) | find
+    f=$D/Lossless.dll; z=nozygisk; case "$(getprop ro.dalvik.vm.native.bridge)" in *zygisk*) z=zygisk ;; esac
+    case "$2" in
+      set|find)
+        src=; if [ "$2" = set ]; then src=$3; else for c in /sdcard/Download /sdcard/Documents /sdcard; do s=$(find $c -maxdepth 2 -iname lossless.dll -type f 2>/dev/null | head -n 1); [ -n "$s" ] && { src=$s; break; }; done; fi
+        [ -n "$src" ] && [ -f "$src" ] || { echo "not found"; exit 0; }
+        sz=$(stat -c %s "$src" 2>/dev/null); [ "${sz:-0}" -gt 1000000 ] || { echo "too small to be Lossless.dll"; exit 0; }
+        [ "$(head -c 2 "$src")" = MZ ] || { echo "not a Windows DLL"; exit 0; }
+        cp "$src" $f.new && chmod 600 $f.new && mv $f.new $f && { log "frame generation: Lossless.dll installed ($sz bytes)"; echo "ok $sz $z"; } || echo "copy failed" ;;
+      *) if [ -s $f ]; then echo "ok $(stat -c %s $f) $z"; else echo "none 0 $z"; fi ;;
+    esac ;;
+  *) echo "usage: tt.sh boot|status [full]|set k v|fset K v|run clean|dexopt|trim|relearn|list get|set name|bg list|set|log|flog|glog|rlog|learned|theme [name]|sys get|set k v|gallery|share f|gdel f|fgdll [set f|find]" ;;
 esac

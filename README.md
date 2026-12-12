@@ -3,9 +3,9 @@
 # Thor Tuner for the AYN Thor
 
 **Full control of the AYN Thor from one app. No root needed: install one APK. Magisk is optional.**<br>
-CPU and GPU clocks, refresh rate, fan, speakers, both screens, the AYN button, stick lights, sleep, battery, network and storage, all managed for you.
+CPU and GPU clocks, refresh rate, frame generation, fan, speakers, both screens, the AYN button, stick lights, sleep, battery, network and storage, all managed for you.
 
-![Version](https://img.shields.io/badge/version-5.0.0-34D399?style=flat-square)
+![Version](https://img.shields.io/badge/version-5.4.1-34D399?style=flat-square)
 ![Root](https://img.shields.io/badge/root-not%20needed-34D399?style=flat-square)
 ![Magisk](https://img.shields.io/badge/Magisk-optional-FF453A?style=flat-square)
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
@@ -46,12 +46,14 @@ Everything is on by default and every feature can be switched off in the app.
 |---|---|
 | **CPU and GPU clocks** | Holds every CPU cluster and the GPU at the lowest clock that keeps the game smooth, learned per game. Parks unused cores, raises the memory clock only when needed. Replaces AYN's Normal / Performance / High modes. |
 | **Refresh rate (Hz)** | Adaptive 60/120 Hz: 60 in menus and low-fps scenes, 120 when the game can hold it. Lock 60 or 120 per game. |
+| **Frame generation** | Per game, in any Vulkan or OpenGL ES game: 2x, 3x or 4x the frame rate at 120 Hz with the free built-in ZeroFG engine or your own Lossless Scaling DLL (Magisk with Zygisk). |
 | **Fan and heat** | Its own quiet fan curve (Quiet / Balanced / Cool). Heat guard at 85 C dims the screens and trims clocks gradually instead of throttling hard. |
 | **Speakers** | Louder, cleaner speaker: DSP compressor and limiter on every app, better routing and a smoother volume curve. |
-| **Bottom screen** | Thor Manager live dashboard while you play, with per-game **Adaptive HDR** and screen filters (CRT, scanlines, LCD grid, Game Boy, Vivid and more) and brightness, volume and saturation sliders, or blanks the screen for games that don't use it (saves most of a CPU core). |
+| **Bottom screen** | Thor Manager live dashboard while you play, with per-game **Adaptive HDR** and screen filters (CRT, scanlines, LCD grid, Game Boy, Vivid and more) and brightness (top and bottom screen, joined or separate), volume and saturation sliders, or blanks the screen for games that don't use it (saves most of a CPU core). |
 | **AYN button** | Short press opens Thor Manager (closing the game on AYN/Home is opt-in). |
 | **Keyboard** | Thor Keys: an on-screen keyboard on the bottom screen, so typing never covers the game. |
-| **Stick lights** | Ambient mode: each stick ring follows the colour of its half of the top screen. |
+| **Stick lights** | Ambient (each ring follows its half of the top screen), static, breath, rainbow, cycle or live temperature/battery/fps colours, plus a per-game colour and brightness. |
+| **Notifications** | A small pill at the top of the top screen: settings applied for a game, a tip while it loads, and red warnings for low battery, low RAM and heat. |
 | **Button layout** | Nintendo layout for Nintendo emulators, Xbox/PS layout for other games, your own setting everywhere else. |
 | **Sleep and standby** | Deep sleep with the lid closed (about 35 mA), lid guard, and a burn-in-safe standby screen on both displays. |
 | **Battery** | Bundled Frosty suite: GMS freezing, deep doze, log killing, kernel tweaks. Per-app background battery and data control. |
@@ -112,6 +114,10 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 - **Learns every game.** Clocks, light and heavy scene levels, CPU vs GPU bottleneck and heat behaviour are saved per game and per refresh rate, so the next session starts already tuned. Emulators are tracked per ROM (Dolphin, Eden, GameNative, GameHub and DroidDeck titles each get their own profile).
 - **Adaptive 60/120 Hz.** Auto runs menus and low-fps scenes at 60 Hz and switches to 120 Hz only when the game can hold it. A game that draws no more than 60 fps at 120 Hz is remembered and gets just one 120 Hz check per session (at launch, or when it resumes after it stopped drawing, e.g. after changing emulator settings) instead of repeated tries, so the screens don't blink from needless switching while you play.
 - **Per-game Autopilot** from Thor Manager: frame rate (Auto / 30 / 40 / 60 / 120), render resolution (applied on next launch), and separate **CPU** and **GPU** rows (Auto = lowest clocks that stay smooth, Cool = capped at 65%, Max = full speed, AYN = Odin's own clocks), **Cores** (Auto parks spare cores, All on) and **Memory** (Auto puts the game first, Off lets apps run freely).
+- **Frame generation, per game.** Off / 2x / 3x / 4x on Thor Manager's Performance page, right under Frame rate. Generated frames come from the free built-in **ZeroFG** engine or, if you own Lossless Scaling, its engine via your own **Lossless.dll** (pick it once in the app: Performance > Frame generation > Choose file or Find in Download). It always runs at 120 Hz, so while it's on the other frame rates grey out, and each choice shows what it makes (e.g. "Game 60 fps x2 = 120 fps"). Frame-generation sessions start at full clocks and come down one step every 10 s while the frame rate holds, because the extra frames load the GPU, not the CPU. Works in Vulkan games and in OpenGL ES games through ANGLE; a game that crashes with it is detected and frame generation is greyed out for it. Needs Magisk with Zygisk on (one tap in Thor Manager turns Zygisk on, then reboot).
+
+  <div align="center"><img src="docs/screenshots/app-framegen.png" alt="App Performance page, Frame generation card: how to get Lossless.dll, its install state and the Choose file and Find in Download buttons" width="720"></div>
+
 - **Frame rate, one choice per game.** **Auto** (60 or 120 Hz by game, as before), **60** and **120** set the screen rate, which is itself the cap. **30** (60 Hz screen) and **40** (120 Hz screen, so frames stay even) add Android's own frame-rate cap on top, which works in any game and applies when the game starts. The governor aims for the chosen rate, so clocks drop to what it needs. Nothing can conflict: the screen rate and the cap are set together.
 - **Power limit (optional, off by default).** A 3-15 W slider per game on Thor Manager's Power page. Off means Thor Tuner picks clocks exactly as before. When it's on, the governor still picks the lowest clocks that hold your frame rate, and the limit only adds a ceiling on top: when the device draws more than the limit, the hungriest cluster (usually the GPU) is stepped down every 0.75 s, and clocks come back as soon as there's room. Heat protection, floors and core parking work as usual. It only measures on battery (a charger's current isn't the device's draw), so while charging it holds where it is.
 - **Core parking and memory clock.** Spare mid and prime cores are parked while the frame rate holds and woken on the first late frame. The DDR floor is raised only when a busy cluster can't go any higher.
@@ -127,10 +133,10 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 <table>
 <tr>
 <td align="center"><img src="docs/screenshots/manager-monitor.png" alt="Thor Manager monitor during Roblox: 60 of 60 fps with 1% low 60, 56 C, 6.2 of 16 GB RAM, flat 16.7 ms frame time with 0 late frames, clocks well below max, battery 77% with 5h 33m left" width="400"><br><sub><b>Monitor</b>: live stats and what the governor is doing</sub></td>
-<td align="center"><img src="docs/screenshots/manager-performance.png" alt="Game settings, Performance page: frame rate, render resolution, and CPU, GPU, Cores and Memory Autopilot rows" width="400"><br><sub><b>Performance</b>: frame rate, resolution, per-game Autopilot</sub></td>
+<td align="center"><img src="docs/screenshots/manager-performance.png" alt="Game settings, Performance page: frame rate with only 120 available while frame generation is on, frame generation 2x, quality and engine, then CPU, GPU and render resolution" width="400"><br><sub><b>Performance</b>: frame rate and frame generation together, clocks, resolution</sub></td>
 </tr>
 <tr>
-<td align="center"><img src="docs/screenshots/manager-display.png" alt="Game settings, Display page: brightness and saturation sliders, Adaptive HDR and twenty screen filter tiles" width="400"><br><sub><b>Display</b>: brightness, saturation, Adaptive HDR, 20 filters</sub></td>
+<td align="center"><img src="docs/screenshots/manager-display.png" alt="Game settings, Display page: top and bottom brightness cards with Join and Auto, colour, Adaptive HDR and twenty screen filter tiles" width="400"><br><sub><b>Display</b>: top and bottom brightness, colour, Adaptive HDR, 20 filters</sub></td>
 <td align="center"><img src="docs/screenshots/manager-controls.png" alt="Game settings, Controls page: button layout, turbo buttons, gyro aim and crosshair" width="400"><br><sub><b>Controls</b>: button layout, turbo, gyro aim, crosshair</sub></td>
 </tr>
 <tr>
@@ -138,16 +144,20 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 <td align="center"><img src="docs/screenshots/manager-power.png" alt="Game settings, Power page: fan slider with Automatic and the power limit slider" width="400"><br><sub><b>Power</b>: fan speed or Automatic, power limit</sub></td>
 </tr>
 <tr>
-<td align="center" colspan="2"><img src="docs/screenshots/manager-capture.png" alt="Game settings, Capture page: instant replay, screenshot and save clip" width="400"><br><sub><b>Capture</b>: instant replay, screenshot, save clip (plus a per-game Gallery tab)</sub></td>
+<td align="center"><img src="docs/screenshots/manager-lights.png" alt="Game settings, Lights page: Default, Auto, Colour or Off, ten colour swatches and a brightness slider" width="400"><br><sub><b>Lights</b>: Auto, a colour or off, and brightness, per game</sub></td>
+<td align="center"><img src="docs/screenshots/manager-capture.png" alt="Game settings, Capture page: instant replay, screenshot and save clip" width="400"><br><sub><b>Capture</b>: instant replay, screenshot, save clip (plus a per-game Gallery tab)</sub></td>
 </tr>
 </table>
+<br><br>
+<img src="docs/screenshots/notifications.png" alt="Three notification pills: settings applied for a game, a tip, and a red low battery warning" width="560">
+<br><sub>Notifications on the top screen: settings applied, a loading tip, a warning</sub>
 <br><br>
 <img src="docs/screenshots/app-display.png" alt="Display page: bottom screen, standby screen and stick light settings" width="820">
 <br><br>
 <img src="docs/screenshots/app-controls.png" alt="Controls page: button layout, AYN button and bottom-screen keyboard settings" width="820">
 </div>
 
-- **Thor Manager.** A live dashboard on the bottom screen while you play: game name, battery, power draw, FPS with 1% low and latency, temperature trend, RAM, frame-time graph, per-cluster clocks and load, and a log of what the governor is doing. Its game settings have seven tabs with large touch targets, each row with a short note and its recommended choice: **Performance** (frame rate, render resolution, CPU/GPU/Cores/Memory Autopilot), **Display** (top screen **brightness**, **saturation**, Adaptive HDR and the 20 screen filters with live colour previews), **Controls** (button layout, turbo, gyro aim, crosshair), **Audio** (media **volume** and speaker sound), **Power** (the **fan** slider with Automatic, and the power limit), **Capture** (instant replay, screenshot, save clip) and **Gallery** (this game's screenshots and clips, with a viewer). The game pauses by itself while Game settings is open and carries on when you go back to the monitor. It follows the System theme accent, with sliding tab pills, ring gauges, page slides and a flash plus a light haptic tick on every press. A banner confirms every change. Moved during a game, they are saved for that game, applied every time it starts, and your normal values come back when it closes. Without a game they just change the system values.
+- **Thor Manager.** A live dashboard on the bottom screen while you play: game name, battery, power draw, FPS with 1% low and latency, temperature trend, RAM, frame-time graph, per-cluster clocks and load, and a log of what the governor is doing. Its game settings have eight tabs with large touch targets, each row with a short note and its recommended choice: **Performance** (frame rate and frame generation together, then CPU/GPU Autopilot and render resolution), **Display** (**top and bottom brightness** with **Join** (one slider moves both) and **Auto** (both dim as the Thor heats up), **saturation**, Adaptive HDR and the 20 screen filters with live colour previews), **Lights** (stick lights for this game: Auto, one of 10 colours or off, and their brightness), **Controls** (button layout, turbo, gyro aim, crosshair), **Audio** (media **volume** and speaker sound), **Power** (the **fan** slider with Automatic, and the power limit), **Capture** (instant replay, screenshot, save clip) and **Gallery** (this game's screenshots and clips, with a viewer). The game pauses by itself while Game settings is open and carries on when you go back to the monitor. It follows the System theme accent, with sliding tab pills, ring gauges, page slides and a flash plus a light haptic tick on every press. A banner confirms every change. Moved during a game, they are saved for that game, applied every time it starts, and your normal values come back when it closes. Without a game they just change the system values.
 - **Game tools on the monitor.** Under the stats: **Pause** (freezes any game, even ones with no pause menu, behind an animated pause screen; Start or Resume carries on, and taps on the game are absorbed so a touch game doesn't resume by accident), **Screenshot** (top screen, to Pictures/Screenshots, with a flash and the shot shrinking into the corner) and **Save clip** (with instant replay on, saves the last 20-40 s to Movies as one MP4, and shows where it went). A blinking **Live** chip shows while instant replay records. The status line shows your play time and average power draw for the game.
 - **Controls, per game (all optional, off by default).** On the Controls page:
   - **Button layout:** Auto (Nintendo layout for Nintendo emulators, as before), Xbox / PS5, or Nintendo.
@@ -167,6 +177,8 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 - **Pause launcher behind dual-screen games.** DS/3DS games that draw on the bottom screen keep it, with the launcher paused underneath.
 - **AYN button.** A short press shows or hides Thor Manager straight away: while this is on, Odin's own dashboard (which used to flash up first) is switched off, and it comes back if you turn the option off or remove Thor Tuner. Optional **Close the game** (off by default): an AYN press with Thor Manager off, or Home, force-stops the game you leave (never the launcher or Thor Tuner).
 - **Thor Keys.** An on-screen keyboard on the bottom screen, so typing never covers the game.
+- **Notifications.** A small pill drops down at the top of the top screen and goes away by itself, never taking touches or focus: "Settings applied for <game>" with a short summary, a random useful tip while a game loads, and red warnings for low battery (15/10/5%), RAM running out and heat. Tips wait while the Thor is in standby; warnings show when you're back.
+- **Stick light modes.** In the app: system (Odin's colour picker), off, static, breath, rainbow, cycle, ambient, or live temperature, battery or fps colours, with a different mode in games if you like, your own colours and speed. Per game in Thor Manager's **Lights** tab: Auto (ambient, dimming as the Thor heats up), a colour, or off, plus brightness. While a game is paused under Game settings, Auto keeps the game's colours instead of the pause screen's. Low battery and heat warnings pulse over any choice.
 - **Ambient stick lights.** Each stick ring takes the colour of its half of the top screen in real time, using under 1% of one core. Follows the system LED brightness and heat dimming, and restores your chosen colour when turned off. Colours glide smoothly (10 updates a second) and blend from vivid to white as a scene gets greyer, and the rings stay visible in dark scenes.
 - **Button layout per game.** Nintendo emulators get the Nintendo (A/B swapped) layout, other games Xbox/PS, everything else keeps your own setting.
 
@@ -182,7 +194,7 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 - **Sleep saver.** With the screen off or the lid closed: lowest clocks, parked cores, radios and sensors handled, and two known wakelock sources fixed (Qualcomm's dexopt on every screen off, and a 60 s ConnectivityService wakelock). Measured about **35 mA average with the lid closed**, with the game resumed afterwards.
 - **Freeze the game when closed.** Optionally pauses the game until the lid opens.
 - **Lid guard.** Goes straight back to sleep if woken with the lid closed.
-- **Standby screen.** After 15 s with no input, both screens show a clock, battery (with time left) and current-app face. It arrives in stages over 1.8 s (clock scales in, date rises, battery fills, the game icon pops in over a glow in its colour), glides smoothly across the screen to prevent burn-in, slides the time to the next minute, and on wake plays its entrance backwards in 0.45 s. Audio is muted, sensors go off and clocks drop to minimum once it's shown. Any button or touch wakes it, and so does holding the Thor in your hands (motion) or playing media.
+- **Standby screen.** After 15 s with no input, both screens show a clock, battery (with time left) and current-app face. It arrives in stages over 1.8 s (clock scales in, date rises, battery fills, the game icon pops in over a glow in its colour), glides smoothly across the screen to prevent burn-in, slides the time to the next minute, and on wake plays its entrance backwards in 0.45 s. Audio is muted, sensors go off and clocks drop to minimum once it's shown, and the game is held (frozen, no pause screen) so it doesn't render behind the face; on wake it carries on only after the exit animation, so it comes back without a stutter. Any button or touch wakes it, and so does holding the Thor in your hands (motion) or playing media.
 - **Frosty battery suite** (bundled): deep doze, GMS service freezing, log killing, kernel and RAM tweaks, screen-off optimisation. All its settings are in the app.
 - **Background apps.** Per-app control of background running and background data. Core system apps such as Google Play Services are protected, because restricting them causes restart loops.
 
@@ -291,7 +303,8 @@ Details are in [`nomagisk/README.md`](nomagisk/README.md).
 **Why Magisk may work slightly better:** `pservice` starts Thor Tuner after Android has booted, while Magisk starts
 it earlier. So without Magisk the speaker tuning applies after a quick audio restart at boot (a brief blip),
 a few read-only Frosty system properties that need Magisk's `resetprop` are skipped, and the occasional
-"cleanup done" notification may not show. Everything else is identical.
+"cleanup done" notification may not show. **Frame generation needs Magisk with Zygisk** (it loads into the game
+process at launch), so it is greyed out without Magisk. Everything else is identical.
 
 ### With Magisk
 
@@ -402,6 +415,9 @@ Thor Tuner bundles these projects. Their files are included with their original 
 - **[AynRamScript](https://github.com/asa07-salihg/AynRamScript)** by asa07-salihg and AYNRAMSCRIPT contributors: the RAM boost for heavy games, bundled unchanged (v8.7) in `ramboost/` under the MIT licence (`ramboost/LICENSE`).
 - **[Inter](https://github.com/rsms/inter)** by The Inter Project Authors and **[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)** by The JetBrains Mono Project Authors: the fonts used by the app, Thor Manager and the standby screen, under the SIL Open Font License 1.1 (`fonts/*-OFL.txt`).
 - **[Magisk](https://github.com/topjohnwu/Magisk)** by topjohnwu: root, plus the standard module installer script in `META-INF/`.
+- **[lsfg-vk](https://github.com/PancakeTAS/lsfg-vk)** by PancakeTAS and contributors, in **[GameNative's Android port](https://github.com/GameNative/lsfg-vk-android)**: the Vulkan layer behind frame generation (`system/lib64/`), MIT (`licenses/lsfg-vk/LICENSE.md`). The Thor changes are in `tools/thorfg/lsfg-thor.patch`.
+- **[ZeroFG](https://github.com/hy300leosquizz-ctrl/ZeroFG)** by hy300leosquizz and the ZeroFG contributors: the free frame generation engine, v1.3.0 unchanged, linked into the layer under Apache-2.0 (`licenses/zerofg/`).
+- **Lossless Scaling** (Steam): its frame generation engine is used only from your own purchased `Lossless.dll`, which Thor Tuner never ships.
 
 Screen filters:
 

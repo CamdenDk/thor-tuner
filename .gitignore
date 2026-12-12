@@ -17,6 +17,9 @@
 !/tools/thorgov/
 !/tools/thordsp/
 !/tools/connoverlay/
+!/tools/thorfg/
+/tools/thorfg/build/
+Lossless.dll
 classes/
 stubcls/
 logs/

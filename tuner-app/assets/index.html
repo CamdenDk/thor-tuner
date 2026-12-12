@@ -204,6 +204,9 @@ p.sub{font-size:12.5px}
 .sw:active::after{width:24px}
 .sw:checked{background:var(--acc)}.sw:checked::after{left:21px;background:var(--acc-ink)}.sw:checked:active::after{left:17px}
 /* segmented control (option rows) with a sliding pill */
+.clrw{display:flex;gap:8px;align-items:center;flex:none}.clr{-webkit-appearance:none;appearance:none;width:46px;height:30px;border:1px solid var(--line);border-radius:9px;background:none;padding:2px;flex:none}.clr::-webkit-color-swatch-wrapper{padding:0}.clr::-webkit-color-swatch{border:0;border-radius:6px}.clr.off{opacity:.35}
+.clrx{background:#111;border:1px solid var(--line);color:var(--dim);border-radius:9px;font:600 12px Inter;padding:6px 10px}
+.ledpv{display:flex;gap:26px;padding:6px 14px;flex:none}.ledpv i{width:34px;height:34px;border-radius:50%;background:#222;border:3px solid #0a0a0a;transition:background .06s linear}
 .seg{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:#111;border:1px solid var(--line);border-radius:12px;padding:3px;flex:none;min-width:150px}
 .seg::before{content:"";position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/var(--n,3));border-radius:9px;background:var(--acc);transform:translateX(calc(var(--i,0)*100%));transition:transform .5s cubic-bezier(.34,1.3,.64,1);transition-timing-function:linear(0,0.06,0.201,0.378,0.559,0.721,0.854,0.954,1.021,1.062,1.08,1.083,1.076,1.063,1.047,1.033,1.02,1.009,1.002,0.997,0.994,0.993,0.993,0.994,1)}
 .seg button{position:relative;z-index:1;background:none;border:0;color:var(--dim);font:600 12px Inter;padding:6px 10px;outline:none;text-transform:capitalize;transition:color .2s;white-space:nowrap}
@@ -320,7 +323,19 @@ const CATS=[
    ["t","standby","Standby screen","No input for a while: both screens black with time and battery, lowest clocks. Any input wakes"],
    ["t","standby_s","After (s)","","num",{parent:"standby"}]]],
   ["Stick lights",[
-   ["t","led_ambient","Ambient stick lights","Each stick ring takes the colour of its half of the top screen (a tiny screen sample twice a second)"]]]],
+   ["t","led_preview","Preview","Live, the way the sticks show it","preview"],
+   ["t","led_mode","Mode","system = Odin's colour picker · static / breath / rainbow / cycle use your colours · ambient = each stick takes its half of the screen · temp, battery, fps = live status colours",["system","off","static","breath","rainbow","cycle","ambient","temp","battery","fps"]],
+   ["t","led_game","In games","A different mode while a game runs (same = as above)",["same","off","static","breath","rainbow","cycle","ambient","temp","battery","fps"]],
+   ["t","led_c1","Left stick colour","First colour for breath and cycle","color"],
+   ["t","led_link","Same colour on both sticks","Off: the right stick uses its own colour and rainbow runs opposite"],
+   ["t","led_c2","Right stick colour","Used when Same colour is off · second colour in cycle","color"],
+   ["t","led_c3","Left base light","The second light by the stick, if your Thor has one (static and breath) · third colour in cycle","colorx"],
+   ["t","led_c4","Right base light","Fourth colour in cycle","colorx"],
+   ["t","led_speed","Animation speed (1-10)","Breath, rainbow and cycle","num"],
+   ["t","led_bri","Brightness (%)","Same as Odin's quick settings slider; dims by itself near the heat limit","num"],
+   ["t","led_lowbatt","Low battery warning","Red pulse under 15% on battery, over any mode"],
+   ["t","led_heat","Heat warning","Orange flash near the temperature limit"],
+   ["t","led_charge","Charging glow","Green breathing while charging, outside games"]]]],
   lists:[["bottom_keep","Keep bottom screen on","Never blanked. Dual-screen apps are detected by themselves. One package per line."]]},
  {id:"controls",ic:"✚",name:"Controls",sub:"Buttons, the AYN button and the bottom-screen keyboard.",cards:[
   ["Controls",[
@@ -407,7 +422,7 @@ const CATS=[
  {id:"bg",ic:"◐",name:"Apps"},
  {id:"log",ic:"≡",name:"Logs"}];
 // Recommended values (recommended.prop / recommended_frosty.prop): each row says Recommended or Optional
-const REC={launch_boost:"1",led_ambient:"1",speaker:"1",wifi_lowlatency:"1",tcp_tune:"1",fq_codel:"1",io_sched:"1",io_tune:"1",art_props:"1",dexopt_install:"1",dexopt_auto:"1",dexopt_mode:"speed",clean_auto:"1",clean_days:"30",clean_app_cache:"1",clean_ext_cache:"1",clean_logs:"1",clean_thumbs:"1",clean_empty_dirs:"0",clean_trim:"1",gov:"1",gov_hz:"1",gov_fan:"1",fan_profile:"quiet",temp_limit:"85",gov_sleep:"1",sleep_saver:"1",sleep_freeze:"1",lid_guard:"1",bottom_blank:"1",bottom_pause:"1",bottom_dash:"1",bottom_delay:"2",ayn_dash:"1",bottom_keys:"1",home_kill:"0",core_park:"1",game_prio:"1",mem_tune:"1",ram_boost:"1",pad_layout:"1",gov_floor:"0",standby:"1",standby_s:"15",ENABLE_KERNEL_TWEAKS:"1",ENABLE_SYSTEM_PROPS:"1",ENABLE_BLUR_DISABLE:"1",ENABLE_LOG_KILLING:"1",ENABLE_KILL_TRACKING:"1",ENABLE_RAM_OPTIMIZER:"1",RAM_OPT_LEVEL:"maximum",MULTITASK_ENABLED:"1",MULTITASK_PROFILE:"performance",ENABLE_DEEP_DOZE:"1",DEEP_DOZE_LEVEL:"maximum",DEEP_DOZE_ALWAYS:"0",ENABLE_CUSTOM_APP_DOZE:"0",ENABLE_BATTERY_SAVER:"0",BSS_SOUNDTRIGGER_DISABLED:"0",BSS_FULLBACKUP_DEFERRED:"0",BSS_KEYVALUEBACKUP_DEFERRED:"0",BSS_FORCE_STANDBY:"1",BSS_FORCE_BG_CHECK:"1",BSS_SENSORS_DISABLED:"1",BSS_GPS_MODE:"1",BSS_DATASAVER:"0",BSS_MAX_REFRESH:"0",ENABLE_SCREEN_OFF_OPT:"1",SOO_KILL_WIFI:"0",SOO_KILL_BT:"0",SOO_KILL_DATA:"0",SOO_KILL_NFC:"0",SOO_KILL_LOCATION:"0",SOO_KILL_SENSORS:"1",SOO_KILL_PANEL_LPM:"0",SOO_CONN_DELAY:"5",SOO_RESTORE_ON_UNLOCK:"1",SOO_RAM_CLEAN_MODE:"off",SOO_RAM_CLEAN_DELAY:"5",DISABLE_TELEMETRY:"1",DISABLE_BACKGROUND:"1",DISABLE_LOCATION:"1",DISABLE_CONNECTIVITY:"1",DISABLE_CLOUD:"0",DISABLE_PAYMENTS:"1",DISABLE_WEARABLES:"1",DISABLE_GAMES:"0"};
+const REC={launch_boost:"1",led_ambient:"1",speaker:"1",wifi_lowlatency:"1",tcp_tune:"1",fq_codel:"1",io_sched:"1",io_tune:"1",art_props:"1",dexopt_install:"1",dexopt_auto:"1",dexopt_mode:"speed",clean_auto:"1",clean_days:"30",clean_app_cache:"1",clean_ext_cache:"1",clean_logs:"1",clean_thumbs:"1",clean_empty_dirs:"0",clean_trim:"1",gov:"1",gov_hz:"1",gov_fan:"1",fan_profile:"quiet",temp_limit:"85",gov_sleep:"1",sleep_saver:"1",sleep_freeze:"1",lid_guard:"1",bottom_blank:"1",bottom_pause:"1",bottom_dash:"1",bottom_delay:"2",ayn_dash:"1",bottom_keys:"1",home_kill:"0",core_park:"1",game_prio:"1",mem_tune:"1",ram_boost:"1",pad_layout:"1",gov_floor:"0",standby:"1",standby_s:"15",led_mode:"ambient",led_game:"same",led_link:"1",led_lowbatt:"1",led_heat:"0",led_charge:"0",ENABLE_KERNEL_TWEAKS:"1",ENABLE_SYSTEM_PROPS:"1",ENABLE_BLUR_DISABLE:"1",ENABLE_LOG_KILLING:"1",ENABLE_KILL_TRACKING:"1",ENABLE_RAM_OPTIMIZER:"1",RAM_OPT_LEVEL:"maximum",MULTITASK_ENABLED:"1",MULTITASK_PROFILE:"performance",ENABLE_DEEP_DOZE:"1",DEEP_DOZE_LEVEL:"maximum",DEEP_DOZE_ALWAYS:"0",ENABLE_CUSTOM_APP_DOZE:"0",ENABLE_BATTERY_SAVER:"0",BSS_SOUNDTRIGGER_DISABLED:"0",BSS_FULLBACKUP_DEFERRED:"0",BSS_KEYVALUEBACKUP_DEFERRED:"0",BSS_FORCE_STANDBY:"1",BSS_FORCE_BG_CHECK:"1",BSS_SENSORS_DISABLED:"1",BSS_GPS_MODE:"1",BSS_DATASAVER:"0",BSS_MAX_REFRESH:"0",ENABLE_SCREEN_OFF_OPT:"1",SOO_KILL_WIFI:"0",SOO_KILL_BT:"0",SOO_KILL_DATA:"0",SOO_KILL_NFC:"0",SOO_KILL_LOCATION:"0",SOO_KILL_SENSORS:"1",SOO_KILL_PANEL_LPM:"0",SOO_CONN_DELAY:"5",SOO_RESTORE_ON_UNLOCK:"1",SOO_RAM_CLEAN_MODE:"off",SOO_RAM_CLEAN_DELAY:"5",DISABLE_TELEMETRY:"1",DISABLE_BACKGROUND:"1",DISABLE_LOCATION:"1",DISABLE_CONNECTIVITY:"1",DISABLE_CLOUD:"0",DISABLE_PAYMENTS:"1",DISABLE_WEARABLES:"1",DISABLE_GAMES:"0"};
 let S={fr:{}},cbs={},seq=0,cur="dash",reboot=false,query="";
 const $=q=>document.querySelector(q),$$=q=>document.querySelectorAll(q);
 function tt(a,stdin){return new Promise(r=>{const id=++seq;cbs[id]=r;Root.tt(id,a,stdin||null)})}
@@ -462,12 +477,14 @@ function buildNav(){
   try{Root.cur(cur)}catch(e){}}
 function control(kind,k,extra){
   if(Array.isArray(extra))return`${extra.length<=4?`<div class="seg" style="--n:${extra.length}">${extra.map(o=>`<button data-v="${o}">${o}</button>`).join("")}</div>`:""}<select data-kind="${kind}" data-k="${k}"${extra.length<=4?" hidden":""}>${extra.map(o=>`<option>${o}</option>`).join("")}</select>`;
+  if(extra==="color"||extra==="colorx")return`<span class="clrw">${extra==="colorx"?`<button class="clrx" data-x="${k}">Off</button>`:""}<input type="color" class="clr" data-kind="${kind}" data-k="${k}"></span>`;
+  if(extra==="preview")return`<div class="ledpv"><i></i><i></i></div>`;
   if(extra==="num")return`<div class="step"><button data-d="-1">−</button><input type="number" min="${NUMR[k]?NUMR[k][0]:1}" max="${NUMR[k]?NUMR[k][1]:365}" data-kind="${kind}" data-k="${k}"><button data-d="1">+</button></div>`;
   return`<input type="checkbox" class="sw" data-kind="${kind}" data-k="${k}">`}
 function settingsCard(title,rows,btns,last){
   const card=el(`<div class="card"><h3>${title}</h3></div>`);
   for(const [kind,k,label,desc,ex,opt] of rows){
-    const extra=Array.isArray(ex)||ex==="num"?ex:null,rb=ex==="reboot",p=opt&&opt.parent||"";
+    const extra=Array.isArray(ex)||["num","color","colorx","preview"].includes(ex)?ex:null,rb=ex==="reboot",p=opt&&opt.parent||"";
     const r=REC[k],rt=r===undefined||extra==="num"&&!p?"":r==="0"?'<span class="tag">optional</span>':r==="1"||extra==="num"?'<span class="tag rec">recommended</span>':'<span class="tag rec">rec: '+r+'</span>';
     card.appendChild(el(`<div class="row${p?" child":""}" data-parent="${p}" data-pkind="${kind}"><span class="badge">APPLIED ✓</span><div class="t"><div>${label}${rb?'<span class="tag">reboot</span>':""}${rt}</div>${desc?`<small>${desc}</small>`:""}</div>${control(kind,k,extra)}</div>`));
   }
@@ -505,13 +522,13 @@ function showNow(){
   const g=el(`<div class="cols"></div>`);C.appendChild(g);
   const col=[...Array(C.clientWidth>=600&&c.cards.length>1?2:1)].map(()=>g.appendChild(document.createElement("div"))),h=col.map(()=>0);
   for(const [title,rows,btns,last] of c.cards){const i=h.indexOf(Math.min(...h));h[i]+=2+rows.filter(r=>!(r[5]&&r[5].parent)).length+rows.filter(r=>r[5]&&r[5].parent).length*.6+(btns?2:0);col[i].appendChild(settingsCard(title,rows,btns,last))}
-  if(c.learned)C.appendChild(learnedCard());
+  if(c.learned){C.appendChild(fgCard());C.appendChild(learnedCard())}
   if(c.lists){const l=listsCard(c.lists);l.style.marginTop="12px";C.appendChild(l)}
   $$("[data-k]").forEach(i=>i.onchange=()=>setKey(i));
   wireControls(C);$("#rb").style.display=reboot?"block":"none";render();
 }
 async function setKey(i){
-  const v=i.type==="checkbox"?(i.checked?1:0):i.value,f=i.dataset.kind==="f";
+  const v=i.type==="checkbox"?(i.checked?1:0):i.type==="color"?i.value.slice(1).toLowerCase():i.value,f=i.dataset.kind==="f";
   const nr=NUMR[i.dataset.k]||[1,365];if(i.type==="number"&&!(+v>=nr[0]&&+v<=nr[1])){toast(nr[0]+" to "+nr[1]);fb(i,false);return}
   i.disabled=true;
   const o=(await tt(`${f?"fset":"set"} ${i.dataset.k} ${v}`)).trim();i.disabled=false;
@@ -618,6 +635,15 @@ function renderLive(){
 const appNames={};function labelsFor(p){try{Object.assign(appNames,JSON.parse(Root.labels(p.join(","))))}catch(e){}}
 // emulator game key: pkg#file name -> readable title (drops the title id, version and extension)
 function gameName(k){return k.split("#")[1].replace(/\.(nsp|xci|nca|iso|cso|3ds|cia|nds|zip|7z|chd|rvz)$/i,"").replace(/[_ ]?[0-9A-Fa-f]{16}.*$/,"").replace(/[_.]+/g," ").trim()}
+// Frame generation (user 2026-12-12): Lossless Scaling's Lossless.dll picked here, copied to the module by root (tt.sh fgdll)
+function fgCard(){
+  const c=el(`<div class="card" style="margin-top:0;margin-bottom:12px"><h3>Frame generation</h3><div class="meta" style="padding:0 0 6px">Turn it on per game in Thor Manager (AYN button) &gt; Game settings &gt; Performance. ZeroFG is built in and free. For Lossless Scaling's engine, use your own copy of Lossless.dll: buy Lossless Scaling on Steam, then Steam &gt; Lossless Scaling &gt; Manage &gt; Browse local files, copy <b>Lossless.dll</b> to the Thor and pick it below.</div><div class="row"><div class="t"><div>Lossless.dll</div><small id="fgst">Checking…</small></div><div class="btns" style="margin:0"><button class="btn sec" id="fgpick">Choose file</button><button class="btn sec" id="fgfind">Find in Download</button></div></div></div>`);
+  const st=o=>{const [k,sz,z]=o.trim().split(" ");const t=c.querySelector("#fgst");t.textContent=(k==="ok"?"Installed ("+(Math.round(+sz/1e5)/10)+" MB): Lossless engine ready":"Not installed: games use ZeroFG")+(z==="zygisk"?"":" · Zygisk is off in Magisk: frame generation needs it (Thor Manager has a button)")};
+  const res=o=>{o=o.trim();if(o.startsWith("ok")){toast("Lossless.dll installed");st(o)}else if(o!=="cancelled")toast(o==="not found"?"No Lossless.dll in Download, Documents or the main folder":o)};
+  tt("fgdll").then(st);
+  c.querySelector("#fgpick").onclick=()=>{if(!Root.pickDll){toast("Update the app to pick files");return}const id=++seq;new Promise(r=>{cbs[id]=r;Root.pickDll(id)}).then(res)};
+  c.querySelector("#fgfind").onclick=()=>tt("fgdll find").then(res);
+  return c}
 function learnedCard(){
   const c=el(`<div class="card" style="margin-top:0"><h3>Learned per game</h3><div class="meta" style="padding:0 0 6px">Lowest clocks each game held its frame rate at, found by the governor itself and kept between sessions. Bottleneck = what limited it most.</div><div class="meta">Loading…</div></div>`);
   tt("learned").then(o=>{const g={};for(const l of o.trim().split(/\s*\n/)){const m=l.replace(/\\/g,"").match(/^([^@=]+?)(?:@(\d+)|\.(bound|oku))=(.*)$/);if(!m)continue;
@@ -632,7 +658,7 @@ function learnedCard(){
     c.appendChild(el(h+"</table>"))});
   return c}
 function render(){
-  $$("[data-k]").forEach(i=>{if(document.activeElement===i||i.disabled)return;const v=val(i.dataset.kind,i.dataset.k);if(v===undefined)return;if(i.type==="checkbox")i.checked=v==="1";else i.value=v});
+  $$("[data-k]").forEach(i=>{if(document.activeElement===i||i.disabled)return;const v=val(i.dataset.kind,i.dataset.k);if(v===undefined)return;if(i.type==="checkbox")i.checked=v==="1";else if(i.type==="color"){const ok=/^[0-9a-f]{6}$/.test(v);i.value=ok?"#"+v:"#000000";i.classList.toggle("off",!ok)}else i.value=v});
   $$(".row[data-parent]").forEach(r=>{const p=r.dataset.parent;if(p)r.classList.toggle("hide",val(r.dataset.pkind,p)!=="1")});
   const lim0=(S.gov_live||{}).lim||80,chip=(id,l,t,g,o,r,x)=>{const e=$(id);if(t===undefined)return;e.className="chip";e.innerHTML=`${l} <b style="color:${heatCol(t,g,o,r)}">${t}°C</b>${x||""}`};
   chip("#c_cpu","CPU",S.cpu_t,lim0-20,lim0-10,lim0-2);chip("#c_gpu","GPU",S.gpu_t,lim0-20,lim0-10,lim0-2);chip("#c_bat","Battery",S.bat_t,36,41,45,` · ${S.bat}%`);
@@ -654,7 +680,7 @@ async function refresh(full){try{const n=JSON.parse(await tt("status"+(full?" fu
     tt("recommended").then(o=>{o=(o||"").trim();rb.disabled=false;rb.textContent=lbl;
       if(o==="reboot"){reboot=true;const r=$("#rb");r&&(r.style.display="block");toast("Recommended applied · some need a reboot")}else toast(o==="ok"?"Recommended settings applied":o);setTimeout(refresh,800)})}}
 // ---- v5.0 helpers: feedback on every change (haptic tick, row glow + badge; a shake if it failed)
-const NUMR={temp_limit:[60,85],bottom_delay:[1,30],standby_s:[5,600],clean_days:[1,365]};
+const NUMR={led_speed:[1,10],led_bri:[0,100],temp_limit:[60,85],bottom_delay:[1,30],standby_s:[5,600],clean_days:[1,365]};
 function buzz(ms){try{navigator.vibrate&&navigator.vibrate(ms||12)}catch(e){}}
 function fb(i,ok,txt){const r=i&&i.closest?i.closest(".row"):null;buzz(ok?12:[30,40,30]);if(!r)return;
   if(ok){const b=r.querySelector(".badge");if(b&&txt)b.textContent=txt.toUpperCase()+" ✓";r.classList.remove("ok");void r.offsetWidth;r.classList.add("ok");clearTimeout(r._t);r._t=setTimeout(()=>r.classList.remove("ok"),1600)}
@@ -747,9 +773,29 @@ $("#tourb").onclick=()=>tour(0);
 function go(p){if(p==="tour"){tour(0);return}if(p==="rec"){$("#recb").click();return}/* arms it: a second tap applies */cur=p;query="";const q=$("#q");if(q)q.value="";buildNav();show();buzz(8)}
 function setDual(on){document.body.classList.toggle("dual",!!on)}
 function wireControls(C){
+  C.querySelectorAll(".clrx").forEach(b=>b.onclick=async()=>{const o=(await tt(`set ${b.dataset.x} none`)).trim();toast(o==="ok"?"Base light off":o);refresh()});
+  clearInterval(wireControls._pv);if(C.querySelector(".ledpv"))wireControls._pv=setInterval(ledPreview,66);
   C.querySelectorAll(".seg").forEach(sg=>sg.querySelectorAll("button").forEach(b=>b.onclick=()=>{const s=sg.nextElementSibling;if(s.value===b.dataset.v)return;s.value=b.dataset.v;syncSegs();s.dispatchEvent(new Event("change"))}));
   C.querySelectorAll(".step").forEach(st=>{const i=st.querySelector("input");st.querySelectorAll("button").forEach(b=>b.onclick=()=>{const r=NUMR[i.dataset.k]||[1,365];
     i.value=Math.max(r[0],Math.min(r[1],(+i.value||0)+ +b.dataset.d));st.classList.remove("bump");void st.offsetWidth;st.classList.add("bump");buzz(6);clearTimeout(i._t);i._t=setTimeout(()=>i.dispatchEvent(new Event("change")),650)})})}
+function ledPreview(){const p=$(".ledpv");if(!p){clearInterval(wireControls._pv);return}
+  const L=S.gov_live||{},ms=Date.now(),hx=(k,d)=>/^[0-9a-f]{6}$/.test(S[k]||"")?parseInt(S[k],16):d,sp=Math.max(1,Math.min(10,+S.led_speed||5)),link=S.led_link!=="0";
+  const hsv=h=>{h=((h%360)+360)%360;const x=1-Math.abs(h/60%2-1),i=Math.floor(h/60),t=[[1,x,0],[x,1,0],[0,1,x],[0,x,1],[x,0,1],[1,0,x]][i];return Math.round(t[0]*255)<<16|Math.round(t[1]*255)<<8|Math.round(t[2]*255)};
+  const mix=(a,b,f)=>{f=Math.max(0,Math.min(1,f));let r=0;for(const s of [0,8,16])r|=Math.round(((a>>s)&255)+f*(((b>>s)&255)-((a>>s)&255)))<<s;return r},wave=per=>.5-.5*Math.cos(2*Math.PI*(ms%(per*1000))/(per*1000));
+  let m=L.pkg&&S.led_game&&S.led_game!=="same"?S.led_game:(S.led_mode||"ambient");const c1=hx("led_c1",0x3f6bff),c2=link?c1:hx("led_c2",c1);let c=[c1,c2];
+  if(m==="breath"){const f=.12+.88*wave(7-.6*sp);c=[mix(0,c1,f),mix(0,c2,f)]}
+  else if(m==="rainbow"){const h=ms/1000*12*sp;c=[hsv(h),hsv(link?h:h+180)]}
+  else if(m==="cycle"){const pal=[c1,hx("led_c2",c1),hx("led_c3",c1),hx("led_c4",c1)],t=ms/1000/(6.5-.5*sp),i=Math.floor(t)%4,x=mix(pal[i],pal[(i+1)%4],Math.min(1,(t-Math.floor(t))*2.5));c=[x,x]}
+  else if(m==="temp"){const lim=L.lim||85,f=((L.t||40)-40)/Math.max(5,lim-40),x=hsv(120*(1-Math.max(0,Math.min(1,f))));c=[x,x]}
+  else if(m==="battery"){const x=hsv(120*Math.max(0,Math.min(1,((S.bat||50)-15)/70)));c=[x,x]}
+  else if(m==="fps"&&L.pkg&&L.target){const f=L.fps/L.target,x=f>=.95?0x20ff40:f>=.8?0xffc000:0xff2010;c=[x,x]}
+  else if(m==="ambient"){const x=hsv(ms/40);c=[mix(x,0xd9d9d9,.3),mix(hsv(ms/40+90),0xd9d9d9,.3)]}
+  else if(m==="off")c=[0,0];
+  let b=Math.max(.15,(+S.led_bri||40)/100);const real=(L.led||"").match(/^([0-9a-f]{6}),([0-9a-f]{6})$/);
+  if(real&&!["breath","rainbow","cycle"].includes(m)){c=[parseInt(real[1],16),parseInt(real[2],16)];const mx=Math.max(...c.flatMap(v=>[v>>16&255,v>>8&255,v&255]),1);b=Math.min(4,255/mx)} /* the colour the sticks show now, from the governor */
+  else if(L.led==="off")c=[0,0];
+  p.querySelectorAll("i").forEach((e,k)=>{const v=[16,8,0].reduce((r,sh)=>r|Math.min(255,Math.round((c[k]>>sh&255)*b))<<sh,0),h="#"+v.toString(16).padStart(6,"0");e.style.background=h;e.style.boxShadow=`0 0 18px 4px ${h}`});
+  p.title=m}
 function syncSegs(){$$(".seg").forEach(sg=>{const v=sg.nextElementSibling.value,bs=[...sg.querySelectorAll("button")],k=bs.findIndex(b=>b.dataset.v===v);bs.forEach((b,j)=>b.classList.toggle("on",j===k));sg.style.setProperty("--i",Math.max(0,k));sg.classList.toggle("none",k<0)})}
 function renderHero(){if(!$("#g_t"))return;const L=S.gov_live||{},lim=L.lim||85,run=S.govd&&L.pkg;
   setGauge("g_t",L.t!=null?(L.t-30)/(lim-30):0,L.t!=null?L.t+"<small>°</small>":"-",L.t!=null?heatCol(L.t,lim-20,lim-10,lim-2):"");

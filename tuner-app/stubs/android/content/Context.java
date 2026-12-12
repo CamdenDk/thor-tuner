@@ -1,1 +1,1 @@
-package android.content; public abstract class Context { public Object getSystemService(String n) { return null; } public Context createDisplayContext(android.view.Display d) { return null; } public java.io.File getFilesDir() { return null; } }
+package android.content; public abstract class Context { public Object getSystemService(String n) { return null; } public Context createDisplayContext(android.view.Display d) { return null; } public java.io.File getFilesDir() { return null; } public ContentResolver getContentResolver() { return null; } }

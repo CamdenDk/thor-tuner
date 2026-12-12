@@ -1,0 +1,242 @@
+diff --git a/src/context.cpp b/src/context.cpp
+index 2385454..2675ce9 100644
+--- a/src/context.cpp
++++ b/src/context.cpp
+@@ -7,6 +7,7 @@
+ #include "utils/utils.hpp"
+ #include "hooks.hpp"
+ #include "layer.hpp"
++#include "zfg.hpp"
+ 
+ #ifdef __ANDROID__
+ #include <android/log.h>
+@@ -291,6 +292,7 @@ LsContext::LsContext(const Hooks::DeviceInfo& info, VkSwapchainKHR swapchain,
+ 
+         LSFG_3_1P::finalize();
+         LSFG_3_1::finalize();
++        ZFG::finalize();
+         g_lsfgModuleEpoch.fetch_add(1, std::memory_order_relaxed);
+ 
+         // print config
+@@ -310,7 +312,8 @@ LsContext::LsContext(const Hooks::DeviceInfo& info, VkSwapchainKHR swapchain,
+     this->lsfgEpoch = g_lsfgModuleEpoch.load(std::memory_order_relaxed);
+     // we could take the format from the swapchain,
+     // but honestly this is safer.
+-    const VkFormat format = conf.hdr
++    const VkFormat format = ZFG::on() ? VK_FORMAT_A2B10G10R10_UNORM_PACK32 // ZeroFG writes this one directly (half the bytes)
++        : conf.hdr
+         ? VK_FORMAT_R8G8B8A8_UNORM
+         : VK_FORMAT_R16G16B16A16_SFLOAT;
+ 
+@@ -363,7 +366,11 @@ LsContext::LsContext(const Hooks::DeviceInfo& info, VkSwapchainKHR swapchain,
+         auto spirv = Extract::translateShader(dxbc);
+         return spirv;
+     };
+-    if (conf.performance)
++    if (ZFG::on())
++        ZFG::initializeExternal(Layer::ovkGetInstanceProcAddr, Layer::ovkInstance(),
++            info.physicalDevice, info.device,
++            static_cast<uint32_t>(info.queue.first), info.queue.second, conf.multiplier - 1);
++    else if (conf.performance)
+         LSFG_3_1P::initializeExternal(Layer::ovkGetInstanceProcAddr, Layer::ovkInstance(),
+             info.physicalDevice, info.device,
+             static_cast<uint32_t>(info.queue.first), info.queue.second,
+@@ -380,7 +387,11 @@ LsContext::LsContext(const Hooks::DeviceInfo& info, VkSwapchainKHR swapchain,
+         outImages.push_back(this->out_n.at(i).handle());
+ 
+     int32_t ctxId;
+-    if (conf.performance)
++    if (ZFG::on())
++        ctxId = ZFG::createContextFromImages(
++            this->frame_0.handle(), this->frame_1.handle(),
++            outImages, extent, format);
++    else if (conf.performance)
+         ctxId = LSFG_3_1P::createContextFromImages(
+             this->frame_0.handle(), this->frame_1.handle(),
+             outImages, extent, format);
+@@ -389,7 +400,7 @@ LsContext::LsContext(const Hooks::DeviceInfo& info, VkSwapchainKHR swapchain,
+             this->frame_0.handle(), this->frame_1.handle(),
+             outImages, extent, format);
+ 
+-    auto* lsfgDeleteContext = conf.performance
++    auto* lsfgDeleteContext = ZFG::on() ? ZFG::deleteContext : conf.performance
+         ? LSFG_3_1P::deleteContext : LSFG_3_1::deleteContext;
+     this->lsfgCtxId = std::shared_ptr<int32_t>(
+         new int32_t(ctxId),
+@@ -846,7 +857,9 @@ VkResult LsContext::present(const Hooks::DeviceInfo& info, const void* pNext, Vk
+     std::vector<int> noOutSems;  // empty
+     setStage("framegen submit");
+     try {
+-        if (conf.performance)
++        if (ZFG::on())
++            ZFG::presentContext(*this->lsfgCtxId);
++        else if (conf.performance)
+             LSFG_3_1P::presentContext(*this->lsfgCtxId, -1, noOutSems);
+         else
+             LSFG_3_1::presentContext(*this->lsfgCtxId, -1, noOutSems);
+diff --git a/src/hooks.cpp b/src/hooks.cpp
+index 681f8e4..626fb83 100644
+--- a/src/hooks.cpp
++++ b/src/hooks.cpp
+@@ -4,6 +4,7 @@
+ #include "utils/utils.hpp"
+ #include "context.hpp"
+ #include "layer.hpp"
++#include "zfg.hpp"
+ 
+ #include <vulkan/vulkan_core.h>
+ 
+@@ -26,6 +27,8 @@ namespace {
+     ///
+     /// Add extensions to the instance create info.
+     ///
++    uint32_t g_instanceApi = VK_API_VERSION_1_0; // the instance version the game got (ZeroFG: at least 1.3)
++
+     VkResult myvkCreateInstance(
+             const VkInstanceCreateInfo* pCreateInfo,
+             const VkAllocationCallbacks* pAllocator,
+@@ -42,6 +45,14 @@ namespace {
+         VkInstanceCreateInfo createInfo = *pCreateInfo;
+         createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+         createInfo.ppEnabledExtensionNames = extensions.data();
++        // ZeroFG records Vulkan 1.3 commands (synchronization2) on the game's device: ask for a 1.3 instance
++        VkApplicationInfo appInfo{ .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO };
++        if (createInfo.pApplicationInfo) appInfo = *createInfo.pApplicationInfo;
++        g_instanceApi = appInfo.apiVersion ? appInfo.apiVersion : VK_API_VERSION_1_0;
++        if (ZFG::on() && g_instanceApi < VK_API_VERSION_1_3) {
++            appInfo.apiVersion = g_instanceApi = VK_API_VERSION_1_3;
++            createInfo.pApplicationInfo = &appInfo;
++        }
+         auto res = Layer::ovkCreateInstance(&createInfo, pAllocator, pInstance);
+         if (res == VK_ERROR_EXTENSION_NOT_PRESENT)
+             throw std::runtime_error(
+@@ -119,6 +130,16 @@ namespace {
+             .pNext = &vk12Supported };
+         VkPhysicalDeviceVulkan12Features extraVk12{
+             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
++        VkPhysicalDeviceVulkan13Features vk13Supported{
++            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
++        VkPhysicalDeviceVulkan13Features extraVk13{
++            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
++        VkPhysicalDeviceProperties physProps{};
++        Layer::ovkGetPhysicalDeviceProperties(physicalDevice, &physProps);
++        const uint32_t deviceApi = std::min(g_instanceApi, physProps.apiVersion);
++        if (ZFG::on() && deviceApi >= VK_API_VERSION_1_3)
++            vk12Supported.pNext = &vk13Supported;
++        bool zfgSync2 = false;
+         if (Layer::ovkGetPhysicalDeviceFeatures(physicalDevice, &supported)) {
+             Layer::ovkGetPhysicalDeviceFeatures2(physicalDevice, &supported2);
+ 
+@@ -131,6 +152,8 @@ namespace {
+ 
+             VkPhysicalDeviceFeatures2* features2InChain = nullptr;
+             VkPhysicalDeviceVulkan12Features* vk12InChain = nullptr;
++            VkPhysicalDeviceVulkan13Features* vk13InChain = nullptr;
++            VkPhysicalDeviceSynchronization2Features* sync2InChain = nullptr;
+             for (auto* node = const_cast<VkBaseOutStructure*>(
+                         reinterpret_cast<const VkBaseOutStructure*>(createInfo.pNext));
+                     node != nullptr; node = node->pNext) {
+@@ -138,6 +161,10 @@ namespace {
+                     features2InChain = reinterpret_cast<VkPhysicalDeviceFeatures2*>(node);
+                 else if (node->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
+                     vk12InChain = reinterpret_cast<VkPhysicalDeviceVulkan12Features*>(node);
++                else if (node->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES)
++                    vk13InChain = reinterpret_cast<VkPhysicalDeviceVulkan13Features*>(node);
++                else if (node->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES)
++                    sync2InChain = reinterpret_cast<VkPhysicalDeviceSynchronization2Features*>(node);
+             }
+ 
+             if (features2InChain != nullptr) {
+@@ -166,10 +193,25 @@ namespace {
+                 extraVk12.pNext = const_cast<void*>(createInfo.pNext);
+                 createInfo.pNext = &extraVk12;
+             }
++
++            // ZeroFG: synchronization2, in whichever struct the game used (one of them only, else ours)
++            if (ZFG::on() && vk13Supported.synchronization2) {
++                zfgSync2 = true;
++                if (vk13InChain != nullptr) vk13InChain->synchronization2 = VK_TRUE;
++                else if (sync2InChain != nullptr) sync2InChain->synchronization2 = VK_TRUE;
++                else {
++                    extraVk13.synchronization2 = VK_TRUE;
++                    extraVk13.pNext = const_cast<void*>(createInfo.pNext);
++                    createInfo.pNext = &extraVk13;
++                }
++            }
+         }
+         // NOLINTEND
+ 
+         auto res = Layer::ovkCreateDevice(physicalDevice, &createInfo, pAllocator, pDevice);
++        if (res == VK_SUCCESS && ZFG::on())
++            ZFG::setDeviceFacts(deviceApi, zfgSync2, supported.shaderStorageImageExtendedFormats,
++                vk12Supported.shaderFloat16);
+         if (res == VK_ERROR_EXTENSION_NOT_PRESENT)
+             throw std::runtime_error(
+                 "Required Vulkan device extensions are not present."
+diff --git a/src/main.cpp b/src/main.cpp
+index f653303..003b0b4 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -2,6 +2,7 @@
+ #include "extract/extract.hpp"
+ #include "utils/benchmark.hpp"
+ #include "utils/utils.hpp"
++#include "zfg.hpp"
+ 
+ #include <unistd.h>
+ 
+@@ -71,16 +72,17 @@ namespace {
+         } catch (const std::exception& e) {
+             std::cerr << "lsfg-vk: An error occurred while trying to write the latest file, exiting:\n";
+             std::cerr << "- " << e.what() << '\n';
+-            exit(EXIT_FAILURE);
++            { Config::activeConf.enable = false; return; } // Thor: no exit
+         }
+ 
+-        // load shaders
++        // load shaders (ZeroFG needs none: no Lossless.dll)
++        if (ZFG::on()) { std::cerr << "lsfg-vk: engine ZeroFG (no Lossless.dll needed)\n"; return; }
+         try {
+             Extract::extractShaders();
+         } catch (const std::exception& e) {
+             std::cerr << "lsfg-vk: An error occurred while trying to extract the shaders, exiting:\n";
+             std::cerr << "- " << e.what() << '\n';
+-            exit(EXIT_FAILURE);
++            { Config::activeConf.enable = false; return; } // Thor: no exit
+         }
+         std::cerr << "lsfg-vk: Shaders extracted successfully.\n";
+ 
+diff --git a/src/utils/utils.cpp b/src/utils/utils.cpp
+index 2d30856..fa94067 100644
+--- a/src/utils/utils.cpp
++++ b/src/utils/utils.cpp
+@@ -33,11 +33,11 @@ std::pair<uint32_t, VkQueue> Utils::findQueue(VkDevice device, VkPhysicalDevice
+     Layer::ovkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount,
+         families.data());
+ 
+-    std::optional<uint32_t> idx;
++    std::optional<uint32_t> idx; VkDeviceQueueCreateFlags qflags{};
+     for (const auto& queueInfo : enabledQueues) {
+         if ((queueInfo.queueFamilyIndex < families.size()) &&
+             (families[queueInfo.queueFamilyIndex].queueFlags & flags)) {
+-            idx = queueInfo.queueFamilyIndex;
++            idx = queueInfo.queueFamilyIndex; qflags = queueInfo.flags;
+             break;
+         }
+     }
+@@ -45,7 +45,14 @@ std::pair<uint32_t, VkQueue> Utils::findQueue(VkDevice device, VkPhysicalDevice
+         throw LSFG::vulkan_error(VK_ERROR_INITIALIZATION_FAILED, "No suitable queue found");
+ 
+     VkQueue queue{};
+-    Layer::ovkGetDeviceQueue(device, *idx, 0, &queue);
++    if (qflags) { // Thor: a queue created with flags (ANGLE: protected-capable) is only reachable via vkGetDeviceQueue2 with the same flags
++        auto get2 = reinterpret_cast<PFN_vkGetDeviceQueue2>(Layer::ovkGetDeviceProcAddr(device, "vkGetDeviceQueue2"));
++        const VkDeviceQueueInfo2 info{ .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2, .flags = qflags, .queueFamilyIndex = *idx, .queueIndex = 0 };
++        if (get2) get2(device, &info, &queue);
++    } else
++        Layer::ovkGetDeviceQueue(device, *idx, 0, &queue);
++    if (!queue)
++        throw LSFG::vulkan_error(VK_ERROR_INITIALIZATION_FAILED, "Queue not available");
+ 
+     auto res = Layer::ovkSetDeviceLoaderData(device, queue);
+     if (res != VK_SUCCESS)
