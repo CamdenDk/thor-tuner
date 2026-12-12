@@ -5,11 +5,14 @@
 **Full control of the AYN Thor from one app. No root needed: install one APK. Magisk is optional.**<br>
 CPU and GPU clocks, refresh rate, frame generation, fan, speakers, both screens, the AYN button, stick lights, sleep, battery, network and storage, all managed for you.
 
-![Version](https://img.shields.io/badge/version-5.4.1-34D399?style=flat-square)
+![Version](https://img.shields.io/badge/version-5.4.2-34D399?style=flat-square)
 ![Root](https://img.shields.io/badge/root-not%20needed-34D399?style=flat-square)
 ![Magisk](https://img.shields.io/badge/Magisk-optional-FF453A?style=flat-square)
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
 ![Install](https://img.shields.io/badge/install-one%20APK%20or%20one%20zip-0A84FF?style=flat-square)
+
+> **Heads-up (5.4.2):** this release may be buggy and fixes are coming soon. **Adaptive HDR** is still being worked on and can look foggy or blurry. **Stick lights** can misbehave in some cases, and **game sound** can sometimes turn off. **Most issues go away after restarting the game.**
+
 
 <a href="https://ko-fi.com/camdendk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
 

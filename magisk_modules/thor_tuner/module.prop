@@ -1,6 +1,6 @@
 id=thor_tuner
 name=Thor Tuner
-version=5.4.1
-versionCode=45
+version=5.4.2
+versionCode=46
 author=Claude
 description=Plug-and-play AYN Thor autopilot with the Thor Tuner app (dual screen): learns every game and keeps it smooth on the lowest CPU/GPU clocks, never above 85C, game-first memory and priority, fast app launches outside games, Thor Manager on the bottom screen (live stats, per-game Autopilot, pause, screenshots, instant replay, per-game gallery, per-game frame generation 2x-4x: needs Zygisk, free ZeroFG built in or your own Lossless.dll picked in the app, per-game brightness for both screens with Join and Auto heat dimming, per-game stick lights), drop-down notifications with tips and battery/RAM/heat warnings, smart standby, sleep saver, system themes and animation speed, fully custom stick lights (static, breath, rainbow, cycle, ambient, temperature, battery, fps, warnings), speaker tuning, low-latency network, storage care and the full Frosty suite.

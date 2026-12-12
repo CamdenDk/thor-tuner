@@ -383,6 +383,9 @@ public class ThorGov {
         int parkEff() { return on("core_park") && !noPark() ? park : 0; }
         int ceil() { return Math.min(Math.min(tceil, pceil), "cool".equals(domMode(this)) ? coolIdx() : 999); } // heat ceiling, power limit and Thor Manager's Cool together
         int coolI = -1;
+        double obsF, obsPrev; long obsAt; // highest clock it really ran at (avg per sample) this 30 s window and the last: what the game needs
+        void obs(double fr, long ms) { if (ms - obsAt >= 30000) { obsPrev = obsAt == 0 ? fr * 99 : obsF; obsF = 0; obsAt = ms; } obsF = Math.max(obsF, fr); }
+        double ran() { return Math.max(obsF, obsPrev); }
         int coolIdx() { if (coolI < 0) { coolI = 0; for (int k = 0; k <= top; k++) if (f[k] <= f[top] * 0.65) coolI = k; } return coolI; } // Cool = at most ~65% of the top clock
         boolean pinned() { return "max".equals(domMode(this)); }
         int effCap() { return Math.min(cap, ceil()); }
@@ -500,7 +503,7 @@ public class ThorGov {
             if (d.gpu) {
                 double busy = num(read(KGSL + "gpu_busy_percentage"), 0) / 100.0;
                 double fr = num(read(KGSL + "devfreq/cur_freq"), d.f[d.effCap()]);
-                d.util = busy * fr / d.f[d.effCap()];
+                d.util = busy * fr / d.f[d.effCap()]; d.obs(busy > 0.02 ? fr : d.f[0], System.currentTimeMillis());
                 continue;
             }
             double mx = 0;
@@ -515,7 +518,7 @@ public class ThorGov {
                 for (int i = 0; i < rows; i++) { long dtt = v[2 * i + 1] - d.tisLast[2 * i + 1]; sum += dtt * (double) v[2 * i]; tw += dtt; }
             d.tisLast = v;
             double avgF = tw > 0 ? sum / tw : num(read(CPUF + d.cpus[0] + "/scaling_cur_freq"), d.f[d.effCap()]);
-            d.util = mx * avgF / d.f[d.effCap()];
+            d.util = mx * avgF / d.f[d.effCap()]; d.obs(avgF, System.currentTimeMillis());
         }
         statLast = cur;
     }
@@ -1065,6 +1068,9 @@ public class ThorGov {
 
     static void startSession(String pkg, String layer) {
         wifiLow(true);
+        if (EMU.matcher(pkg).find()) { if (emuAudT == null) { emuAudT = new Thread(ThorGov::emuAudioLoop, "emuAudio"); emuAudT.setDaemon(true); emuAudT.start(); }
+            if (learn.getProperty(pkg + ".emuaud") == null) { int n = 0; for (Object k : new ArrayList<>(learn.keySet())) { String ks = (String) k; if (ks.startsWith(pkg) && (ks.contains("@") || ks.contains(".jump.") || ks.endsWith(".oku"))) { learn.remove(ks); n++; } } // clocks it learned by fps alone were too low (melonDS prime 595 MHz): start over
+                learn.setProperty(pkg + ".emuaud", "1"); save(learn, D + "/gov_learn.prop"); log(pkg + ": emulator clocks relearned with its sound as the lag signal (" + n + " old values cleared)"); } }
         fgNote(pkg); fgFinalAt = 0; sPkg = pkg; sKey = pkg.equals(vis[0]) ? keyOf(pkg) : pkg; sLayer = layer; sStart = System.currentTimeMillis();
         fpsHist.clear(); good = noGain = upTicks = 0; lastLowered = null; lastRaisedAt = holdUntil = raiseHold = soloUntil = 0; raised.clear(); lowAlso.clear(); hitchAt.clear(); jankStreak = 0; ddrLvl = 0; ddrUp = false; ddrBlock = 0; lightFails = 0; prevJank = 0;
         int hz = baseHz;
@@ -1273,7 +1279,7 @@ public class ThorGov {
         if (up.length() > 0) osd('u', "Sped up " + up + ": game was stuttering");
         else if (dn.length() > 0) osd('d', "Slowed " + dn + ": not needed, still " + fps + " fps");
     }
-    static int jankStreak; static long lastJankAt;
+    static int jankStreak; static long lastJankAt; static volatile long govQuietUntil;
     static volatile long changedAt; // last clock, core or setting change: Thor Manager's red/green dot
     static String capOsd() { StringBuilder b = new StringBuilder(); for (Dom d : doms) b.append(b.length() > 0 ? ", " : "").append(label(d).replace(" CPU", "")).append(' ').append(d.mhz()).append(d.parkEff() > 0 ? " (" + d.parkEff() + " off)" : ""); return b + " MHz"; }
     static String label(Dom d) { return d.gpu ? "GPU" : d.name.equals("cpu0") ? "little CPU" : d.name.equals("cpu3") ? "mid CPU" : "big CPU"; }
@@ -1298,6 +1304,7 @@ public class ThorGov {
         long ms = testMs > 0 ? testMs : System.currentTimeMillis();
         sample(now);
         if (fps < 5 && held(sKey, sPkg) && testFrames == null) return; // still menu of a held game: show it, change no clocks
+        if (ms < govQuietUntil) { prevJank = 0; defTicks = 0; hitchAt.clear(); good = 0; return; } // just thawed (standby, pause): its first frames hitch, not a lag
         fpsHist.addLast(fps); while (fpsHist.size() > 32) fpsHist.removeFirst();
         if (ms - savedAt > 60000) saveCaps();
         if (!on("gov")) { for (Dom d : doms) { d.cap = d.top; d.park = 0; } }
@@ -1330,6 +1337,7 @@ public class ThorGov {
         boolean burst = false;
         if (jank > 0 && prevJank == 0) { hitchAt.addLast(ms); while (ms - hitchAt.peekFirst() > 20000) hitchAt.removeFirst(); if (hitchAt.size() >= 6) { burst = true; hitchAt.clear(); } }
         prevJank = jank;
+        if (!burst && !deficit && testFrames == null && ms - emuLagAt < 1500 && emuS()) burst = true; // emulator sound running dry: behind while fps reads 60
         if (deficit && ++defTicks < (fps < target * 0.7 ? 1 : fps < target * 0.8 ? 2 : 5) && !burst) return; // a big drop (< 70%): raise on the first 250 ms tick // a big drop: raise on the first 250 ms tick (was 2); small: 1 s (was 1.25) // one hitch: wait, neither good nor bad
         if (deficit || burst) {
             defTicks = 0; good = 0;
@@ -1407,6 +1415,7 @@ public class ThorGov {
             // too low, ~80 late frames in 2 min; Warframe's raises are > 20 s apart, so its single steps are unchanged)
             if (jankRaise) { jankStreak = ms - lastJankAt < 12000 ? jankStreak + 1 : 1; lastJankAt = ms; }
             extra = Math.max(extra, jankRaise ? Math.min(2, jankStreak - 1) : 0);
+            if (jankRaise && emuS() && ms - emuLagAt < 1500) { extra = Math.max(extra, 1); for (Dom d : doms) if (emuHot(d) && canRaise(d) && !raised.contains(d)) raised.add(d); } // emulator behind: 2 steps, and the emulation thread's cluster with them
             for (Dom d : raised) {
                 d.undoCap = d.cap; d.undoPark = d.park;
                 if (woke.contains(d)) { d.park = 0; d.cap = Math.min(Math.max(0, d.top - 2), d.ceil()); } // wakes below its top 2 steps (the costliest MHz): RotMG held 60 at 2592; real lag still climbs
@@ -1434,7 +1443,7 @@ public class ThorGov {
         }
         good = jank > 0 ? 0 : good + 1; // a missed frame: no step down right after it
         if (lightAt > 0 && ms - lightAt > 60000) lightFails = 0; // light clocks held a minute: they fit
-        if (!sKey.contains("#fg") && lightScene() && fitsLight()) { // a light area: straight down to the clocks that held light areas before
+        if (!sKey.contains("#fg") && !emuS() && lightScene() && fitsLight()) { // a light area: straight down to the clocks that held light areas before
             if (++lightTicks >= 8 && ms >= holdUntil && ms >= lightBlock) {
                 for (Dom d : doms) if (d.lightLvl != Integer.MIN_VALUE && d.lvl() > d.lightLvl && !(d == rbMid && ms < rbKeep)) setLvl(d, d.lightLvl);
                 lightTicks = 0; lightAt = ms; lastLowered = null; good = 0; settle = 4; markDirty();
@@ -1448,6 +1457,7 @@ public class ThorGov {
             if (!canLower || d == rbMid && ms < rbKeep && d.lvl() <= d.floorLvl) continue;
             if (d.floorLvl == Integer.MIN_VALUE) unknown = true;
             // a busy domain with fps held: its load doesn't show headroom (engines spin a core at 100% at any clock), only fps does
+            if (emuS() && (d.util >= 0.85 || emuHot(d))) continue; // an emulator thread at full load (or its emulation thread >= 75%) needs that clock (its fps won't show it)
             if (d.util >= 0.85) { if ((d.lvl() > d.floorLvl || ms > d.floorRetry) && (busy == null || d.lvl() > busy.lvl())) busy = d; continue; }
             if (d.lvl() > d.floorLvl) { if (pick == null || d.util < pick.util) pick = d; }
             else if ((ms > d.floorRetry || d.util < d.floorUtil * 0.6 && ms - d.probeAt > 60000 || d.util < 0.4 && d.failLvl != d.lvl() && ms - d.probeAt > 30000 && ms - d.bigFailAt > 120000) && (probe == null || d.util < probe.util)) probe = d; // lighter-scene probes at most 1/min // 10 min on it, or a much lighter scene than where it was found
@@ -1456,9 +1466,11 @@ public class ThorGov {
         if (unknown) searching = true;
         if (pick == null) pick = probe;
         if (pick == null && busy != null) { pick = busy; if (busy.lvl() <= busy.floorLvl) probe = busy; } // last: one step, after 12 s clean
-        boolean light = pick != null && pick.util < 0.4, fgS = sKey != null && sKey.contains("#fg"); // nearly idle domain (light scene): step every 1.5 s instead of 3
-        if (fgS) light = false; // frame generation: low CPU load is the GPU doing the extra frames, not headroom
-        if (pick == null || ms < holdUntil || good < (fgS ? 40 : light ? 6 : pick == busy ? 32 : 12) || ms - lastLowerAt < (fgS ? 10000 : light ? 1500 : 3000)) return;
+        boolean light = pick != null && pick.util < 0.4, fgS = sKey != null && sKey.contains("#fg") || emuS(); // nearly idle domain (light scene): step every 1.5 s instead of 3
+        if (fgS) light = false; // frame generation: low CPU load is the GPU doing the extra frames, not headroom; emulators: a quiet menu or pause isn't headroom for the game behind it
+        boolean idle = pick != null && pick.util < 0.1; // (user 2026-12-12: "lowering very slowly, make it more efficient"): steps every 2 s clean; FG/emulators every 4 s, their idle clusters every 2 s
+        if (snapDown(ms)) return;
+        if (pick == null || ms < holdUntil || good < (fgS ? (idle ? 8 : 16) : light ? 4 : pick == busy ? 32 : 8) || ms - lastLowerAt < (fgS ? (idle ? 2000 : 4000) : light ? 1000 : 2000)) return;
         if (pick == probe) { pick.probeAt = ms; boolean lighter = ms <= pick.floorRetry; pick.floorRetry = ms + 600000; log(sKey + (lighter ? " lighter scene (" + Math.round(pick.util * 100) + "% vs " + Math.round(pick.floorUtil * 100) + "%)" : " retesting its floor") + ": trying " + pick.name + " one step lower"); }
         for (Dom d : doms) if (d.util > d.okU && d.util < 0.98) d.okU = okClamp(d.okU + (d.util - d.okU) * 0.2); // 6 s clean at this load: it's fine
         lastBig = false; jumped.clear(); lastParked = pick.effCap() == 0; lastLowUtil = pick.util; lastLowFrom = pick.effCap();
@@ -1468,14 +1480,14 @@ public class ThorGov {
             if (pick != probe && ms >= soloUntil && ms >= lightBlock && pick.util < 0.4 && ms - pick.bigFailAt > 120000 && jumpOk(pick)) to = Math.min(e - 1, needIdx(pick, 0.7)); // light load: straight to 70% load (85% in one jump lagged)
             if (pick != probe && pick.floorLvl != Integer.MIN_VALUE) to = Math.max(to, pick.floorLvl);
             if (pick == probe) to = pick.util < 0.4 && pick.failLvl != pick.lvl() && ms >= soloUntil ? Math.min(e - 1, needIdx(pick, 0.7)) : e - 1; // light and no real lag set this floor (old hitch raises, saved caps): straight to 70% load, every 30 s
-            if (fgS) to = Math.max(to, e - 1); // frame generation: one step per 10 s clean
+            if (fgS) to = Math.min(e - 1, Math.max(e - 3, needIdx(pick, 0.75))); // FG / emulators: up to 3 steps, never past 75% load (fps can't show their headroom, load can)
             if (to >= e) return; // its floor is at the heat ceiling already
             pick.cap = to; lastBig = e - to > 2; if (lastBig) jumped.add(pick);
         }
         // every other domain whose load says it has headroom (not busy, above its floor) goes down with it, up to 2 steps
         lowAlso.clear();
-        if (pick != probe && pick != busy && ms >= soloUntil && !fgS) for (Dom d : doms) {
-            if (d == pick || d.util >= 0.85 || d.lvl() <= d.floorLvl || d.effCap() == 0) continue;
+        if (pick != probe && pick != busy && ms >= soloUntil) for (Dom d : doms) {
+            if (d == pick || d.util >= 0.85 || d.lvl() <= d.floorLvl || d.effCap() == 0 || fgS && (d.util >= 0.6 || emuS() && emuHot(d))) continue; // FG / emulators: only clusters with clear headroom come along
             int e = d.effCap(), to = Math.min(e - 1, d.util < 0.4 && ms >= lightBlock && jumpOk(d) ? needIdx(d, 0.7) : Math.max(e - 2, needIdx(d)));
             if (d.floorLvl != Integer.MIN_VALUE) to = Math.max(to, d.floorLvl);
             if (needIdx(d) >= e || to >= e) continue;
@@ -1487,6 +1499,24 @@ public class ThorGov {
     static long lastRaisedAt, holdUntil, raiseHold, soloUntil; static int prevJank, lastLowFrom, fpsAtRaise; static double lastLowUtil;
     static boolean jankRaise; // the last raise answered hitches, not low fps
     static final List<Dom> raised = new ArrayList<>(), lowAlso = new ArrayList<>(); // domains raised together / lowered with lastLowered
+    // (user 2026-12-12): a domain that has run far under its cap for a minute with fps held doesn't need stepping down 1 at a time:
+    // cap it 1 step over the highest clock it really used (any cluster the emulation thread visits shows up in that peak)
+    static boolean snapDown(long ms) {
+        if (ms < holdUntil || ms - lastRaisedAt < 60000 || good < 40 || ms - lastLowerAt < 2000) return false;
+        Dom best = null; int bestTo = 0;
+        for (Dom d : doms) {
+            if (d.pinned() || d.obsPrev <= 0 || d.obsPrev > d.f[d.top] * 2) continue; // one full window first
+            int to = Math.min(d.top, d.idxAtLeast((long) d.ran()) + 1), e = d.effCap();
+            if (d.floorLvl != Integer.MIN_VALUE) to = Math.max(to, d.floorLvl);
+            if (e - to >= 2 && (best == null || e - to > best.effCap() - bestTo)) { best = d; bestTo = to; }
+        }
+        if (best == null) return false;
+        long was = best.mhz(), ran = Math.round(best.ran() / (best.gpu ? 1e6 : 1e3)); lastParked = false; lastLowFrom = best.effCap(); lastLowUtil = best.util; lastBig = true; jumped.clear(); jumped.add(best); lowAlso.clear();
+        best.cap = bestTo; best.obsPrev = 0; best.obsAt = 0;
+        lastLowered = best; lastLoweredAt = lastLowerAt = ms; good = 0; settle = 4; markDirty();
+        log(sKey + " " + best.name + " ran at most " + ran + " MHz for a minute with fps held: cap " + was + " -> " + best.mhz() + " " + capStr());
+        return true;
+    }
     static void undo(List<Dom> l) { for (Dom d : l) { d.cap = d.undoCap; d.park = d.undoPark; } l.clear(); }
     // n control ticks (250 ms each) with the game drawing fps frames/s, evenly spaced
     static void simTicks(int n, int fps) {
@@ -1697,9 +1727,65 @@ public class ThorGov {
     static boolean sysClocks() { return sPkg != null && sysFor(sPkg); }
     // emulators on Auto run on AYN's clocks (user 2026-12-12: melonDS slowed down with crackling sound while showing 60 fps): an emulator
     // keeps presenting 60 fps when its emulation falls behind, so tuning by presented fps starves it. Cool/Max on the CPU or GPU row still apply.
-    static boolean emuAuto(String p) { String v = user.getProperty(p + ".perf"); return EMU.matcher(p).find() && !"max".equals(v) && !explicit(p + ".cpu") && !explicit(p + ".gpu"); }
-    static boolean explicit(String k) { String v = user.getProperty(k); return "cool".equals(v) || "max".equals(v); }
-    static boolean sysFor(String p) { return "system".equals(user.getProperty(p + ".perf")) || emuAuto(p); }
+    static boolean sysFor(String p) { return "system".equals(user.getProperty(p + ".perf")); } // emulators on Auto are tuned too, with their sound as the lag signal (emuAudioLoop)
+    static boolean emuS() { String p = sPkg; return p != null && EMU.matcher(p).find(); }
+    // Emulators keep presenting 60 fps while the emulation falls behind, so fps can't show their slowdowns (user 2026-12-12: melonDS
+    // slowed with crackling sound at "60 fps"). The crackle itself can: AudioFlinger counts underruns per track (frames it had to fill
+    // with silence because the app wrote too late). Once a second (~50 ms dumpsys, own thread): the emulator's tracks' underrun growth;
+    // more than 20 ms of silence in a second, twice in a row = lag, handled like a stutter streak (raise, hold that level as the floor).
+    static volatile long emuLagAt; static Thread emuAudT;
+    // the emulation thread: an emulator does one frame's work per 1/60 s on one thread; near 100% of its core it can't keep up
+    // (melonDS race starts, Platinum's first 30 s after a save loads = JIT and heavy scenes at clocks lowered in menus). Seen
+    // before the sound breaks, and it names the cluster: >= 90% = lag (2 steps up), >= 75% = that cluster isn't lowered
+    static volatile int emuThrPct, emuThrCpu = -1; static final Map<String, Long> emuJif = new HashMap<>();
+    static boolean emuHot(Dom d) { if (emuThrPct < 75 || d.gpu || d.cpus == null) return false; for (int c : d.cpus) if (c == emuThrCpu) return true; return false; }
+    static int jifPct(long dj, long dtMs) { return (int) Math.round(dj * 1000.0 / dtMs); } // jiffies are 1/100 s: dj over dtMs ms as % of one core (x10 too many read 58% as 580% = always "at its limit")
+    static int[] emuThread(String pid, long dtMs) { // busiest thread: {percent of one core over dtMs, its last CPU}
+        int best = 0, cpu = -1; File[] ts = new File("/proc/" + pid + "/task").listFiles(); if (ts == null) return new int[]{0, -1};
+        Map<String, Long> seen = new HashMap<>();
+        for (File t : ts) { String st = read(t + "/stat"); if (st == null) continue; int e = st.lastIndexOf(')'); if (e < 0) continue; String[] f = st.substring(e + 2).split(" "); if (f.length < 37) continue;
+            long j = num(f[11], 0) + num(f[12], 0); String k = pid + "/" + t.getName(); seen.put(k, j); Long was = emuJif.get(k);
+            if (was != null && dtMs > 0) { int pc = jifPct(j - was, dtMs); if (pc > best) { best = pc; cpu = (int) num(f[36], -1); } } } // 100 jiffies/s: x10 = 1000 ms
+        emuJif.keySet().removeIf(k -> k.startsWith(pid + "/")); emuJif.putAll(seen); return new int[]{Math.min(100, best), cpu}; }
+    // a frozen game's sound track can come back dead: AudioFlinger drops the starving track from its mixer while the game is
+    // stopped and the game's AudioTrack thread then waits in obtainBuffer forever (ARMSX2 2026-12-12: track state A, Active no,
+    // server position frozen, game at 61 fps, silent). Only a new track fixes it; restarting audioserver makes every app rebuild its tracks
+    static volatile java.util.Set<String> audBefore = new HashSet<>();
+    static Map<String, String> audTracks(String dump, String pids, boolean activeOnly) { // track id -> "active state server" for these pids
+        Map<String, String> m = new HashMap<>(); java.util.Set<String> ps = new HashSet<>(Arrays.asList(pids.trim().split(" ")));
+        for (String l : dump.split("\n")) { String[] t = l.trim().split("\\s+"); if (t.length < 23) continue;
+            for (int i = 1; i <= 2; i++) if (t[i].equals("yes") || t[i].equals("no")) { if (ps.contains(t[i + 1]) && (!activeOnly || t[i].equals("yes"))) m.put(t[i - 1], t[i] + " " + t[i + 4] + " " + t[i + 16]); break; } }
+        return m; }
+    static boolean audStuck(java.util.Set<String> before, Map<String, String> a, Map<String, String> b) { // a track that played before the freeze, still "active" but out of the mixer and not moving
+        for (String id : before) { String x = a.get(id), y = b.get(id); if (x != null && x.equals(y) && x.startsWith("no A ")) return true; } return false; }
+    static void audCheck(String pkg, String pids) {
+        java.util.Set<String> before = audBefore; audBefore = new HashSet<>(); if (before.isEmpty()) return;
+        new Thread(() -> { try {
+            Thread.sleep(3000); if (paused || !sbPids.isEmpty()) return;
+            Map<String, String> a = audTracks(sh("dumpsys media.audio_flinger"), pids, false); Thread.sleep(1500);
+            Map<String, String> b = audTracks(sh("dumpsys media.audio_flinger"), pids, false);
+            if (paused || !sbPids.isEmpty() || !audStuck(before, a, b)) return;
+            log(appName(pkg) + " sound stuck after the freeze (track out of the mixer): restarting audioserver"); sh("killall audioserver");
+        } catch (Throwable t) { log("sound check: " + t); } }, "audCheck").start(); }
+    static long emuUnder(String dump, java.util.Set<String> pids, int[] sr) { long u = -1; // sum of the pids' tracks' Underruns column (-1: none active)
+        for (String l : dump.split("\n")) { String[] t = l.trim().split("\\s+"); if (t.length < 23) continue;
+            for (int i = 1; i <= 2; i++) if (t[i].equals("yes") || t[i].equals("no")) { if (pids.contains(t[i + 1])) { if (t[i].equals("yes")) u = Math.max(u, 0) + num(t[i + 20], 0); else if (u < 0) u = -2; sr[0] = Math.max(sr[0], (int) num(t[i + 8], 0)); } break; } }
+        return u < 0 ? -1 : u; }
+    static void emuAudioLoop() {
+        long last = -1, quiet = 0, logAt = 0, logT = 0, pidAt = 0, thrAt = 0; int bad = 0; String lp = null; java.util.Set<String> pids = new HashSet<>();
+        while (true) try {
+            Thread.sleep(1000); long ms = System.currentTimeMillis(); String p = sPkg;
+            if (p == null || !EMU.matcher(p).find() || paused || wantPause || standby || !scrOn || !sbPids.isEmpty()) { last = -1; bad = 0; quiet = ms + 3000; emuThrPct = 0; emuJif.clear(); thrAt = 0; continue; } // track restarts after a pause or wake underrun once
+            if (!p.equals(lp) || ms - pidAt > 10000) { if (!p.equals(lp)) { lp = p; last = -1; quiet = ms + 5000; } pids = new HashSet<>(Arrays.asList(pidsOf(p).split(" "))); pidAt = ms; }
+            { String mp = pidsOf(p).split(" ")[0]; if (!mp.isEmpty()) { int[] th = emuThread(mp, thrAt > 0 ? ms - thrAt : 0); thrAt = ms; emuThrPct = th[0]; emuThrCpu = th[1];
+                if (th[0] >= 90 && ms >= quiet) { emuLagAt = ms; if (ms - logT > 60000) { logT = ms; log(sKey + " emulation thread " + th[0] + "% busy on cpu" + th[1] + ": at its limit, raising clocks"); } } } }
+            int[] sr = {0}; long u = emuUnder(sh("dumpsys media.audio_flinger"), pids, sr);
+            if (u < 0) { last = -1; bad = 0; continue; }
+            long d = last >= 0 ? u - last : 0; last = u;
+            if (ms < quiet || d <= Math.max(240, sr[0] / 100)) { bad = Math.max(0, bad - 1); continue; } // 10 ms of silence a second (melonDS averaged ~20 ms/s while slowing down; 20 ms never fired)
+            if (++bad >= 2) { emuLagAt = ms; if (ms - logAt > 60000) { logAt = ms; log(sKey + " emulator sound running dry (" + d + " frames/s): emulation is behind, raising clocks"); } }
+        } catch (Throwable t) { log("emulator audio watch: " + t); try { Thread.sleep(10000); } catch (InterruptedException e) { } }
+    }
     static void thermalGuard(long ms, int limit) {
         tLimit = limit;
         if (sPkg == null) sysHot = false;
@@ -2051,7 +2137,7 @@ public class ThorGov {
             case "ledbri": if (v == null || reqTdpLog++ % 8 == 0) note(n + "stick brightness " + (v == null ? "as the app sets it" : v + "%") + sv); break;
             case "perf": if ("system".equals(v)) note(n + "AYN's own clocks (Odin High)" + sv); else { changedAt = System.currentTimeMillis(); } break;
             case "cpu": case "gpu": changedAt = System.currentTimeMillis(); markDirty(); log(pkg + " " + k + "=" + (v == null ? "auto" : v));
-                if (!"system".equals(user.getProperty(pkg + ".perf"))) note(n + k.toUpperCase() + " " + (v == null || "off".equals(v) ? (emuAuto(pkg) ? "Auto: AYN's clocks (emulator)" : "Auto: lowest clocks that stay smooth") : "cool".equals(v) ? "Cool: capped at 65%" : "Max: full speed") + sv); break;
+                if (!"system".equals(user.getProperty(pkg + ".perf"))) note(n + k.toUpperCase() + " " + (v == null || "off".equals(v) ? (EMU.matcher(pkg).find() ? "Auto: lowest clocks that keep the emulator at full speed" : "Auto: lowest clocks that stay smooth") : "cool".equals(v) ? "Cool: capped at 65%" : "Max: full speed") + sv); break;
             case "fg": case "fgq": case "fge": { String f = gget(pkg, "fg", "off"), bk = baseKey(pkg), hz = "";
                 if ("fge".equals(k) || "fg".equals(k)) { new File("/data/data/" + pkg + "/cache/zerofg_failed").delete(); new File("/data/data/" + pkg + "/cache/angle_failed").delete(); } // a new choice = try again
                 if ("fg".equals(k)) { // the screen follows: game fps x multiplier. Off = Hz back to Auto
@@ -2141,6 +2227,7 @@ public class ThorGov {
         if (on == paused) return;
         if (on) {
             String pkg = sPkg; if (pkg == null) return;
+            sbFreeze(null, false); // a standby hold first lets go: frozen, the game couldn't answer the focus change the pause screen causes (ANR)
             java.util.concurrent.CountDownLatch l = new java.util.concurrent.CountDownLatch(1);
             final long t0 = System.currentTimeMillis(); ui.post(() -> { long q = System.currentTimeMillis() - t0; pauseWindow(true); log("pause screen: queued " + q + " ms, shown after " + (System.currentTimeMillis() - t0) + " ms"); l.countDown(); });
             boolean up = false; try { up = l.await(6, java.util.concurrent.TimeUnit.SECONDS); Thread.sleep(250); } catch (InterruptedException e) { } // the game handles its focus-lost event first
@@ -2148,10 +2235,10 @@ public class ThorGov {
             if (!up || pauseView == null) { log("pause: the pause screen didn't open in " + (up ? "time" : "6 s") + ", not paused"); ui.post(() -> pauseWindow(false)); note("Couldn't pause " + appName(pkg)); return; }
             long w0 = System.currentTimeMillis(); while (inputPending(pkg) && System.currentTimeMillis() - w0 < 4000) try { Thread.sleep(50); } catch (InterruptedException e) { } // frozen with a focus event unanswered = Android's "isn't responding" 5 s later
             long wq = System.currentTimeMillis() - w0; if (wq > 100) log("pause: waited " + wq + " ms for " + appName(pkg) + " to take its focus change");
-            pausedPids = pidsOf(pkg); if (!pausedPids.isEmpty()) { state.setProperty("paused", pausedPids); save(state, D + "/gov.state"); signal(pausedPids, 19); }
+            pausedPids = pidsOf(pkg); if (!pausedPids.isEmpty()) { state.setProperty("paused", pausedPids); save(state, D + "/gov.state"); audBefore = audTracks(sh("dumpsys media.audio_flinger"), pausedPids, true).keySet(); signal(pausedPids, 19); }
             paused = true; log(pkg + " paused (" + pausedPids + ")"); if (!autoPause) note(appName(pkg) + " paused");
         } else {
-            if (!pausedPids.isEmpty()) signal(pausedPids, 18); pausedPids = ""; state.remove("paused"); save(state, D + "/gov.state");
+            govQuietUntil = System.currentTimeMillis() + 3000; if (!pausedPids.isEmpty()) { signal(pausedPids, 18); audCheck(sPkg, pausedPids); } pausedPids = ""; state.remove("paused"); save(state, D + "/gov.state");
             paused = false; autoPause = false; synchronized (pauseLock) { if (!wantPause) pauseLock.notifyAll(); }
             ui.post(() -> pauseWindow(false)); log("resumed " + sPkg); if (sPkg != null) note(appName(sPkg) + " resumed");
         }
@@ -2994,12 +3081,23 @@ public class ThorGov {
     // standby holds the game (SIGSTOP, no pause screen) and lets it go only once the face has faded out, so it doesn't render
     // through the exit animation and the clock ramp (user 2026-12-12: stutter on wake). The pause's own pids stay separate.
     static volatile String sbPids = ""; static final Object sbFzLock = new Object();
+    // held with an input or focus event unanswered = "isn't responding" 5 s later (user 2026-12-12, melonDS): like pauseGuard, thaw it
+    // just long enough to answer, then hold it again if standby is still up
+    static void sbGuard(String pkg, String p) {
+        while (p.equals(sbPids)) try { Thread.sleep(1000);
+            synchronized (sbFzLock) { if (!p.equals(sbPids) || !inputPending(pkg)) continue; long t0 = System.currentTimeMillis(); signal(p, 18);
+                while (inputPending(pkg) && System.currentTimeMillis() - t0 < 2000) Thread.sleep(40);
+                if (standby && p.equals(sbPids) && !paused) signal(p, 19); else { sbPids = ""; if (pausedPids.isEmpty()) { state.remove("paused"); save(state, D + "/gov.state"); } }
+                log("standby: thawed " + appName(pkg) + " " + (System.currentTimeMillis() - t0) + " ms to answer Android"); }
+        } catch (Throwable t) { log("standby guard: " + t); return; }
+    }
     static void sbFreeze(String pkg, boolean on) { synchronized (sbFzLock) {
         if (on) { if (!standby || paused || wantPause || !sbPids.isEmpty() || !pkg.equals(sPkg)) return;
             String p = pidsOf(pkg); if (p.isEmpty() || !standby) return;
             if (pausedPids.isEmpty()) { state.setProperty("paused", p); save(state, D + "/gov.state"); } // a daemon restart thaws it
-            signal(p, 19); sbPids = p; log("standby: " + appName(pkg) + " held"); }
-        else { String p = sbPids; if (p.isEmpty()) return; if (!paused) signal(p, 18); sbPids = ""; // paused meanwhile: the pause owns it now
+            audBefore = audTracks(sh("dumpsys media.audio_flinger"), p, true).keySet(); signal(p, 19); sbPids = p; log("standby: " + appName(pkg) + " held");
+            new Thread(() -> sbGuard(pkg, p), "sbGuard").start(); }
+        else { String p = sbPids; if (p.isEmpty()) return; if (!paused) { govQuietUntil = System.currentTimeMillis() + 3000; signal(p, 18); audCheck(sPkg, p); } sbPids = ""; // paused meanwhile: the pause owns it now
             if (pausedPids.isEmpty()) { state.remove("paused"); save(state, D + "/gov.state"); } log("standby: game let go"); } } }
     // standby: media muted, sensors off, Battery Saver on (not while charging); each undone on wake/screen off only if we did it
     // (gov.state sb = what was done), so a mute or saver the user set stays. Off the UI thread: shell calls take ~100 ms each.
@@ -3029,7 +3127,7 @@ public class ThorGov {
         } catch (Throwable t) { log("standby power: " + (t instanceof InvocationTargetException ? t.getCause() : t)); } } }, "sbPower").start();
     }
     static void standbyOff() {
-        sbPower(false); ledsWant(true);
+        sbPower(false); ledsWant(true); govQuietUntil = System.currentTimeMillis() + 3500; // waking: no lag judged until the game draws steadily again
         ui.postDelayed(() -> trimMem(false), 1500); // after the outro: trimming first freed the face's GPU buffers, so the exit animation never drew (user 2026-12-12)
         for (Object[] x : sbWins) { Face v = (Face) x[1]; v.gone = true; ui.removeCallbacks(v); v.outro(() -> { try { ((WindowManager) x[0]).removeView(v); } catch (Throwable t) { } }); } // reverse intro, 450 ms
         if (!sbWins.isEmpty()) log("standby off"); sbWins.clear();
@@ -3725,12 +3823,12 @@ public class ThorGov {
             { String v = ug(pkg, "res"); boolean[] on = new boolean[SV[1].length]; for (int o = 0; o < on.length; o++) on[o] = SV[1][o].equals(v);
               boolean rp = pend && !was.startsWith(now.substring(0, now.indexOf('p') + 1)); // only a resolution change needs the restart note here
               choiceRow(c, L, R, 742 * s, "Render resolution", rp ? rh : "Applies when the game starts", rp ? rc : OK, SL[1], SUBL[1], on, 110); }
-            boolean live = pkg.equals(sPkg), ayn = "system".equals(user.getProperty(pkg + ".perf")), emu = !ayn && emuAuto(pkg); String cm = cpuMode(pkg), gm = gpuMode(pkg);
+            boolean live = pkg.equals(sPkg), ayn = "system".equals(user.getProperty(pkg + ".perf")), emu = !ayn && EMU.matcher(pkg).find() && "auto".equals(cpuMode(pkg)); String cm = cpuMode(pkg), gm = gpuMode(pkg);
             int ci = ayn ? 3 : Math.max(0, Arrays.asList("auto", "cool", "max").indexOf(cm)), gi = ayn ? -1 : Math.max(0, Arrays.asList("auto", "cool", "max").indexOf(gm));
-            String ch = emu ? "Emulator: Auto = AYN's clocks (emulators hide slowdowns from the FPS counter)" : live && doms.size() > 3 ? "Now up to " + doms.get(2).mhz() + " MHz" + (sysHot ? " \u00b7 cooling" : "") : "Saved for this game";
+            String ch = emu ? "Emulator: Auto also listens for crackling sound (slowdowns the FPS counter hides)" : live && doms.size() > 3 ? "Now up to " + doms.get(2).mhz() + " MHz" + (sysHot ? " \u00b7 cooling" : "") : "Saved for this game";
             choiceRow(c, L, R, 514 * s, "CPU", ch, sysHot ? ORANGE : OK, new String[]{"Auto", "Cool", "Max", "AYN"},
                 new String[]{"Lowest that stay smooth", "Capped at 65%", "Full speed, hotter", "Odin's own clocks"}, one(4, ci), 240);
-            String gh = ayn || emu ? "AYN mode runs the GPU too" : live && doms.size() > 3 ? "Now up to " + doms.get(3).mhz() + " MHz" : "Saved for this game";
+            String gh = ayn ? "AYN mode runs the GPU too" : live && doms.size() > 3 ? "Now up to " + doms.get(3).mhz() + " MHz" : "Saved for this game";
             choiceRow(c, L, R, 628 * s, "GPU", gh, ayn ? DIM : OK, new String[]{"Auto", "Cool", "Max"},
                 new String[]{"Lowest that stay smooth", "Capped at 65%", "Full speed, hotter"}, one(3, gi), 244);
             float m = (L + R) / 2;
@@ -3971,7 +4069,7 @@ public class ThorGov {
             float h = 10 * s; p.setColor(0xFF1E1E1E); c.drawRoundRect(l, y, r, y + h, h / 2, h / 2, p);
             if (cap >= 0) { p.setColor(0xFF3A3A3A); c.drawRoundRect(l, y, l + (r - l) * cap, y + h, h / 2, h / 2, p); }
             if (fill > 0.005f) { p.setColor(col); c.drawRoundRect(l, y, l + Math.max(h, (r - l) * Math.min(1, fill)), y + h, h / 2, h / 2, p); }
-            if (cap >= 0 && cap < 0.995f) { p.setColor(OK); float cx = l + (r - l) * cap; c.drawRect(cx - 1.5f * s, y - 4 * s, cx + 1.5f * s, y + h + 4 * s, p); }
+            if (cap >= 0) { p.setColor(OK); float cx = Math.min(r - 1.5f * s, l + (r - l) * cap); c.drawRect(cx - 1.5f * s, y - 4 * s, cx + 1.5f * s, y + h + 4 * s, p); } // the tick is always shown, also at the top clock
         }
         void titleR(android.graphics.Canvas c, float r, float t, String v, int col) { txR(c, v, r - 18 * s, t + 33 * s, 19, col, MONOB); }
         float kv(android.graphics.Canvas c, float x, float y, String k, String v, int col) { x += tx(c, k + " ", x, y, 21, DIM, R4); return x + tx(c, v, x, y, 23, col, MONOB) + 26 * s; }
@@ -4056,6 +4154,7 @@ public class ThorGov {
                 float w = tx(c, String.valueOf(cur[i]), l, ct + 112 * s, 38, WHITE, MONOB); tx(c, "MHz", l + w + 8 * s, ct + 112 * s, 17, MUTE, R4);
                 bar(c, l, r, ct + 128 * s, barA[i], capA[i], WHITE);
                 tx(c, Math.round(d.util * 100) + "% load", l, ct + 172 * s, 19, d.util >= 0.85 ? WHITE : DIM, R4);
+                txR(c, "max " + capK[i] + (!d.gpu && i == 2 && capK[i] > d.mhz() ? " (= mid)" : ""), r, ct + 172 * s, 19, OK, MONO); // big's limit follows the mid clock in a game (applyCaps): say so, the tick is higher than its own cap on purpose // the green tick's value: the clock limit now
             }
             // WHAT IT'S DOING: the last 3 actions in plain words, newest on top and brightest, coloured badge per kind
             float at = 714 * s, ab = 862 * s; card(c, L, at, R, ab, "WHAT IT'S DOING");
@@ -4432,6 +4531,8 @@ public class ThorGov {
             gpuDom.util = 0; System.out.println("learn ok");
             for (Dom d : doms) if (d.tceil != d.top) throw new AssertionError("thermal recover " + d.name);
             try { ctlTest(); } catch (Throwable t) { t.printStackTrace(System.out); System.out.flush(); throw t; } System.out.println("control ok");
+            { Dom b = doms.get(2); b.cap = b.top; b.floorLvl = Integer.MIN_VALUE; b.obsPrev = b.f[1]; b.obsF = b.f[0]; holdUntil = lastRaisedAt = lastLowerAt = 0; good = 40; long t = System.currentTimeMillis() + 120000;
+              if (!snapDown(t) || b.cap != 2) throw new AssertionError("snapDown big " + b.cap); b.cap = 3; b.obsPrev = b.f[1]; b.obsF = 0; good = 40; lastLowerAt = 0; if (snapDown(t)) throw new AssertionError("snapDown within 1 step"); b.cap = b.top; System.out.println("snap ok"); }
             quiet = false; System.out.println("thermal ok");
             { String sp0 = sPkg; sPkg = "com.game";
               if (!demote("rip.moth.cocoonshell", 10115, 10200) || demote("com.game", 10200, 10200) || demote("com.game:render", 10200, 10200)
@@ -4477,6 +4578,15 @@ public class ThorGov {
                   elPkg = null; String g0 = elGame; boolean ok = emuLogAt("/data/local/tmp/eltest/files/log", "eltest");
                   if (!ok || !"Luigi's Mansion 2 HD".equals(elGame) || elGen != 2) throw new RuntimeException("emu log: " + elGame + " x" + elGen);
                   elPkg = null; elGame = g0; elGen = 1; System.out.println("emulog ok"); }
+                { String dmp = "    Type     Id Active Client Session Port Id S  Flags   Format Chn mask  SRate ST Usg CT  G db  L dB  R dB  VS dB   Server FrmCnt  FrmRdy F Underruns  Flushed   Latency\n"
+                    + "            360    yes  27660    7177     351 A  0x009 00000001 00000003  32728  3   1  2   -23     0     0     0  000C76CE   1974       0 A     69818        0   57.22 k\n"
+                    + "       S    352     no   2642    6857     343 S  0x600 00000001 00000003  32000  3   e  4   -16     0     0     0  00013362  78690       0 f         0        0   59.18 k\n"
+                    + "             55    yes   2642      73      26 P  0x401 00000001 00000003  48000  3   1  2  -inf    -6    -6     0  0544D7C0  24000   24000 A     36486        0  570.13 k\n";
+                  int[] sr = {0}; long u = emuUnder(dmp, new HashSet<>(Arrays.asList("27660", "27661")), sr), none = emuUnder(dmp, new HashSet<>(Arrays.asList("999")), new int[1]);
+                  if (u != 69818 || sr[0] != 32728 || none != -1) throw new RuntimeException("emu audio " + u + " " + sr[0] + " " + none); { String d = "            405     no  16668    7849     396 A  0x009 00000005 00000003  48000  3   1  2   -14     0     0     0  0054FBC0   4096       0 A     70528        0   55.86 k\n       S    411     no  16668    7897     402 S  0x600 00000001 00000001  44100  3   e  4   -31   -16   -16     0  00003C4B  15435       0 f         0        0   68.36 k\n             56    yes  16668   95993      27 A  0x000 00000005 00000003  48000  3   1  2   -14     0     0     0  00020940   4096    4096 A         0        0  155.30 t";
+              Map<String, String> m = audTracks(d, "16668", false); if (!"no A 0054FBC0".equals(m.get("405")) || !"no S 00003C4B".equals(m.get("411")) || !audTracks(d, "16668", true).keySet().equals(new HashSet<>(Arrays.asList("56")))) throw new RuntimeException("audTracks " + m);
+              if (!audStuck(new HashSet<>(Arrays.asList("405")), m, m) || audStuck(new HashSet<>(Arrays.asList("411", "56")), m, m)) throw new RuntimeException("audStuck"); }
+            if (jifPct(58, 1000) != 58 || jifPct(100, 2000) != 50) throw new RuntimeException("jifPct " + jifPct(58, 1000)); System.out.println("emu audio ok"); }
                 { String v0 = vis[0], tg = topGame; vis[0] = "x.emu"; topGame = "Manhunt_2_USA.iso"; String t1 = gameTitle("x.emu"); topGame = "Super Mario Odyssey [0100000000010000][v0].nsp"; String t2 = gameTitle("x.emu");
                   vis[0] = v0; topGame = tg; if (!"Manhunt 2 USA".equals(t1) || !"Super Mario Odyssey".equals(t2)) throw new RuntimeException("title: " + t1 + " | " + t2); System.out.println("title ok"); }
                 { fpsHist.clear(); for (int i = 0; i < 10; i++) fpsHist.add(30); fpsHist.add(60); fpsHist.add(60); for (int i = 0; i < 6; i++) fpsHist.add(0);
