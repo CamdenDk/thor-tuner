@@ -14,7 +14,11 @@ CPU and GPU clocks, refresh rate, frame generation, fan, speakers, both screens,
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
 ![Install](https://img.shields.io/badge/install-one%20APK%20or%20one%20zip-0A84FF?style=flat-square)
 
-> **Heads-up (5.5.0):** **Adaptive HDR** is still being worked on and can look foggy or blurry. If something misbehaves, **restarting the game usually fixes it**, and please [report it](https://github.com/CamdenDk/thor-tuner/issues/new/choose).
+> **Known issues (5.5.0):**
+> - **Sound may cut out** sometimes while using the module. It comes back on by itself after a little while. This is a known bug and will be fixed in the next update.
+> - **Adaptive HDR** can look foggy or blurry. Restarting the game usually fixes it, and a fix is coming in the next update.
+>
+> Something else misbehaving? Please [report it](https://github.com/CamdenDk/thor-tuner/issues/new/choose).
 
 > **Next update:** the next version of Thor Tuner should land in about a week (around Dec 20, 2026).
 >
