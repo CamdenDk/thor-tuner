@@ -1,0 +1,37 @@
+name: Bug report
+description: Something in Thor Tuner isn't working
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Thor Tuner version
+      placeholder: e.g. 5.5.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How is it installed?
+      options:
+        - APK only (no root)
+        - Magisk module (rooted)
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you expected, what happened instead, and the game or screen if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Open ...\n2. Tap ...\n3. ..."
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or logs
+      description: Drag files here if you have any.

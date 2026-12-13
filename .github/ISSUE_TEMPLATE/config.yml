@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions, ideas and feedback
+    url: https://github.com/CamdenDk/thor-tuner/discussions
+    about: Ask questions or suggest features in Discussions.

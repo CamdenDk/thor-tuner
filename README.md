@@ -11,10 +11,11 @@ CPU and GPU clocks, refresh rate, frame generation, fan, speakers, both screens,
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
 ![Install](https://img.shields.io/badge/install-one%20APK%20or%20one%20zip-0A84FF?style=flat-square)
 
-> **Heads-up (5.5.0):** **Adaptive HDR** is still being worked on and can look foggy or blurry. If something misbehaves, **restarting the game usually fixes it**, and please report it.
+> **Heads-up (5.5.0):** **Adaptive HDR** is still being worked on and can look foggy or blurry. If something misbehaves, **restarting the game usually fixes it**, and please [report it](https://github.com/CamdenDk/thor-tuner/issues/new/choose).
 
->
 > **Next update:** the next version of Thor Tuner should land in about a week (around Dec 20, 2026).
+>
+> **Found a bug?** [Open a bug report](https://github.com/CamdenDk/thor-tuner/issues/new/choose). **Questions, ideas or feedback?** [Join the Discussions](https://github.com/CamdenDk/thor-tuner/discussions).
 
 <a href="https://ko-fi.com/camdendk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
 
