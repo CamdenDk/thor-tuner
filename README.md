@@ -13,6 +13,8 @@ CPU and GPU clocks, refresh rate, frame generation, fan, speakers, both screens,
 
 > **Heads-up (5.5.0):** **Adaptive HDR** is still being worked on and can look foggy or blurry. If something misbehaves, **restarting the game usually fixes it**, and please report it.
 
+>
+> **Next update:** the next version of Thor Tuner should land in about a week (around Dec 20, 2026).
 
 <a href="https://ko-fi.com/camdendk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
 
