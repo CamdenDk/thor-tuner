@@ -1,5 +1,5 @@
 package android.graphics;
-public class Paint {
+public class Paint { public void setFontFeatureSettings(String s) {}
   public Paint() {} public Paint(int flags) {}
   public enum Style { FILL, STROKE, FILL_AND_STROKE }
   public enum Join { MITER, ROUND, BEVEL } public enum Cap { BUTT, ROUND, SQUARE } public void setStrokeCap(Cap c) {}

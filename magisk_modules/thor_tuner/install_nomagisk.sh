@@ -14,7 +14,7 @@ touch $BS; chmod 755 $BS
 grep -q '/data/thor_tuner/boot_nomagisk.sh' $BS || echo 'sh /data/thor_tuner/boot_nomagisk.sh &' >> $BS
 
 mkdir -p /data/adb/thor_tuner
-if pgrep -f "$M/tt.sh _gov" >/dev/null 2>&1; then
+if pgrep -f "tt.sh _gov$" >/dev/null 2>&1; then
   # update over a running install: the governor loop restarts itself with the new dex in 5 s; the rest after a reboot
   for p in $(pidof app_process app_process64); do grep -q ThorGov /proc/$p/cmdline 2>/dev/null && kill $p; done
   echo "Thor Tuner updated without Magisk. Reboot once to finish the update."

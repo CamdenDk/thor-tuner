@@ -5,13 +5,13 @@
 **Full control of the AYN Thor from one app. No root needed: install one APK. Magisk is optional.**<br>
 CPU and GPU clocks, refresh rate, frame generation, fan, speakers, both screens, the AYN button, stick lights, sleep, battery, network and storage, all managed for you.
 
-![Version](https://img.shields.io/badge/version-5.4.2-34D399?style=flat-square)
+![Version](https://img.shields.io/badge/version-5.5.0-34D399?style=flat-square)
 ![Root](https://img.shields.io/badge/root-not%20needed-34D399?style=flat-square)
 ![Magisk](https://img.shields.io/badge/Magisk-optional-FF453A?style=flat-square)
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
 ![Install](https://img.shields.io/badge/install-one%20APK%20or%20one%20zip-0A84FF?style=flat-square)
 
-> **Heads-up (5.4.2):** this release may be buggy and fixes are coming soon. **Adaptive HDR** is still being worked on and can look foggy or blurry. **Stick lights** can misbehave in some cases, and **game sound** can sometimes turn off. **Most issues go away after restarting the game.**
+> **Heads-up (5.5.0):** **Adaptive HDR** is still being worked on and can look foggy or blurry. If something misbehaves, **restarting the game usually fixes it**, and please report it.
 
 
 <a href="https://ko-fi.com/camdendk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
@@ -113,6 +113,7 @@ Game priority keeps the game at its no-load smoothness even when background apps
 
 The **Game Governor** is a background daemon that reads real frame timing from SurfaceFlinger and tunes the hardware frame by frame, instead of pinning clocks with a fixed performance mode.
 
+- **Verified clock changes.** Every clock cap is read back from the kernel after it is written. A cap the kernel doesn't take is retried with backoff, logged, and shown in red in the app ("asked X, not taken") instead of being reported as applied. The app shows the cap the kernel actually enforces.
 - **Frame-paced CPU/GPU clocks.** Each CPU cluster and the GPU sit at the lowest clock that still hits the game's target fps. Clocks rise immediately on lag or hitches, fall slowly, and any step that causes stutter is undone.
 - **Learns every game.** Clocks, light and heavy scene levels, CPU vs GPU bottleneck and heat behaviour are saved per game and per refresh rate, so the next session starts already tuned. Emulators are tracked per ROM (Dolphin, Eden, GameNative, GameHub and DroidDeck titles each get their own profile).
 - **Adaptive 60/120 Hz.** Auto runs menus and low-fps scenes at 60 Hz and switches to 120 Hz only when the game can hold it. A game that draws no more than 60 fps at 120 Hz is remembered and gets just one 120 Hz check per session (at launch, or when it resumes after it stopped drawing, e.g. after changing emulator settings) instead of repeated tries, so the screens don't blink from needless switching while you play.
@@ -135,11 +136,11 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 <div align="center">
 <table>
 <tr>
-<td align="center"><img src="docs/screenshots/manager-monitor.png" alt="Thor Manager monitor during Roblox: 60 of 60 fps with 1% low 60, 56 C, 6.2 of 16 GB RAM, flat 16.7 ms frame time with 0 late frames, clocks well below max, battery 77% with 5h 33m left" width="400"><br><sub><b>Monitor</b>: live stats and what the governor is doing</sub></td>
-<td align="center"><img src="docs/screenshots/manager-performance.png" alt="Game settings, Performance page: frame rate with only 120 available while frame generation is on, frame generation 2x, quality and engine, then CPU, GPU and render resolution" width="400"><br><sub><b>Performance</b>: frame rate and frame generation together, clocks, resolution</sub></td>
+<td align="center"><img src="docs/screenshots/manager-monitor.png" alt="Thor Manager monitor during Warframe: 60 of 60 fps with 1% low 60, 50 C, 4.9 of 16 GB RAM, flat 16.7 ms frame time with 0 late frames, clocks well below max, and the governor's last actions" width="400"><br><sub><b>Monitor</b>: live stats and what the governor is doing</sub></td>
+<td align="center"><img src="docs/screenshots/manager-performance.png" alt="Game settings, Performance page: frame rate, frame generation with quality and engine, then CPU, GPU and render resolution" width="400"><br><sub><b>Performance</b>: frame rate and frame generation together, clocks, resolution</sub></td>
 </tr>
 <tr>
-<td align="center"><img src="docs/screenshots/manager-display.png" alt="Game settings, Display page: top and bottom brightness cards with Join and Auto, colour, Adaptive HDR and twenty screen filter tiles" width="400"><br><sub><b>Display</b>: top and bottom brightness, colour, Adaptive HDR, 20 filters</sub></td>
+<td align="center"><img src="docs/screenshots/manager-display.png" alt="Game settings, Display page: Top screen and Bottom screen brightness cards with Join and Auto, Colour saturation, Adaptive HDR and twenty screen filter tiles" width="400"><br><sub><b>Display</b>: top and bottom screen brightness, colour, Adaptive HDR, 20 filters</sub></td>
 <td align="center"><img src="docs/screenshots/manager-controls.png" alt="Game settings, Controls page: button layout, turbo buttons, gyro aim and crosshair" width="400"><br><sub><b>Controls</b>: button layout, turbo, gyro aim, crosshair</sub></td>
 </tr>
 <tr>
@@ -148,9 +149,11 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 </tr>
 <tr>
 <td align="center"><img src="docs/screenshots/manager-lights.png" alt="Game settings, Lights page: Default, Auto, Colour or Off, ten colour swatches and a brightness slider" width="400"><br><sub><b>Lights</b>: Auto, a colour or off, and brightness, per game</sub></td>
-<td align="center"><img src="docs/screenshots/manager-capture.png" alt="Game settings, Capture page: instant replay, screenshot and save clip" width="400"><br><sub><b>Capture</b>: instant replay, screenshot, save clip (plus a per-game Gallery tab)</sub></td>
+<td align="center"><img src="docs/screenshots/manager-capture.png" alt="Game settings, Capture page: instant replay, Screenshot takes Both screens or Top screen, screenshot and save clip" width="400"><br><sub><b>Capture</b>: instant replay, screenshots of both screens or the top, save clip (plus a per-game Gallery tab)</sub></td>
 </tr>
 </table>
+
+<div align="center"><img src="docs/screenshots/manager-join.png" alt="Display page brightness cards: separate Top screen and Bottom screen sliders, and below, after Join, one Both screens slider with Auto and Join on it" width="620"><br><sub><b>Join</b>: the two brightness cards slide together into one slider for both screens, and apart again</sub></div>
 <br><br>
 <img src="docs/screenshots/notifications.png" alt="Three notification pills: settings applied for a game, a tip, and a red low battery warning" width="560">
 <br><sub>Notifications on the top screen: settings applied, a loading tip, a warning</sub>
@@ -160,8 +163,8 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 <img src="docs/screenshots/app-controls.png" alt="Controls page: button layout, AYN button and bottom-screen keyboard settings" width="820">
 </div>
 
-- **Thor Manager.** A live dashboard on the bottom screen while you play: game name, battery, power draw, FPS with 1% low and latency, temperature trend, RAM, frame-time graph, per-cluster clocks and load, and a log of what the governor is doing. Its game settings have eight tabs with large touch targets, each row with a short note and its recommended choice: **Performance** (frame rate and frame generation together, then CPU/GPU Autopilot and render resolution), **Display** (**top and bottom brightness** with **Join** (one slider moves both) and **Auto** (both dim as the Thor heats up), **saturation**, Adaptive HDR and the 20 screen filters with live colour previews), **Lights** (stick lights for this game: Auto, one of 10 colours or off, and their brightness), **Controls** (button layout, turbo, gyro aim, crosshair), **Audio** (media **volume** and speaker sound), **Power** (the **fan** slider with Automatic, and the power limit), **Capture** (instant replay, screenshot, save clip) and **Gallery** (this game's screenshots and clips, with a viewer). The game pauses by itself while Game settings is open and carries on when you go back to the monitor. It follows the System theme accent, with sliding tab pills, ring gauges, page slides and a flash plus a light haptic tick on every press. A banner confirms every change. Moved during a game, they are saved for that game, applied every time it starts, and your normal values come back when it closes. Without a game they just change the system values.
-- **Game tools on the monitor.** Under the stats: **Pause** (freezes any game, even ones with no pause menu, behind an animated pause screen; Start or Resume carries on, and taps on the game are absorbed so a touch game doesn't resume by accident), **Screenshot** (top screen, to Pictures/Screenshots, with a flash and the shot shrinking into the corner) and **Save clip** (with instant replay on, saves the last 20-40 s to Movies as one MP4, and shows where it went). A blinking **Live** chip shows while instant replay records. The status line shows your play time and average power draw for the game.
+- **Thor Manager.** A live dashboard on the bottom screen while you play: game name, battery, power draw, FPS with 1% low and latency, temperature trend, RAM, frame-time graph, per-cluster clocks and load, and a log of what the governor is doing. Its game settings have eight tabs with large touch targets, each row with a short note and its recommended choice: **Performance** (frame rate and frame generation together, then CPU/GPU Autopilot and render resolution), **Display** (**Top screen** and **Bottom screen brightness** with **Join** (the two cards slide together into one slider for both screens) and **Auto** (both dim as the Thor heats up, on by default), **saturation**, Adaptive HDR and the 20 screen filters with live colour previews), **Lights** (stick lights for this game: Auto, one of 10 colours or off, and their brightness), **Controls** (button layout, turbo, gyro aim, crosshair), **Audio** (media **volume** and speaker sound), **Power** (the **fan** slider with Automatic, and the power limit), **Capture** (instant replay, screenshot, save clip) and **Gallery** (this game's screenshots and clips, with a viewer). The game pauses by itself while Game settings is open and carries on when you go back to the monitor. It follows the System theme accent, with sliding tab pills, ring gauges, page slides and a flash plus a light haptic tick on every press. A banner confirms every change. Moved during a game, they are saved for that game, applied every time it starts, and your normal values come back when it closes. Without a game they just change the system values.
+- **Game tools on the monitor.** Under the stats: **Pause** (freezes any game, even ones with no pause menu, behind an animated pause screen; Start or Resume carries on, and taps on the game are absorbed so a touch game doesn't resume by accident), **Screenshot** (both screens stacked into one picture by default, or just the top screen, picked on the Capture page; Thor Manager hides for the shot and comes straight back; saved to Pictures/Screenshots with a flash and the shot shrinking into the corner) and **Save clip** (with instant replay on, saves the last 20-40 s to Movies as one MP4, and shows where it went). A blinking **Live** chip shows while instant replay records. The status line shows your play time and average power draw for the game.
 - **Controls, per game (all optional, off by default).** On the Controls page:
   - **Button layout:** Auto (Nintendo layout for Nintendo emulators, as before), Xbox / PS5, or Nintendo.
   - **Turbo** on A, B, X, Y, L1 or R1: hold the button and it repeats about 12 times a second.

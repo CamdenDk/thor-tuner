@@ -572,7 +572,7 @@ const H={ts:[],fps:[],tgt:[],t:[],w:[],cur:[[],[],[],[]],cap:[[],[],[],[]]};
 function record(){const L=S.gov_live;if(!L||!L.ts||L.ts===H.last)return;H.last=L.ts;
   const push=(a,v)=>{a.push(v);if(a.length>N)a.shift()};
   push(H.ts,L.ts);push(H.fps,L.pkg?L.fps:null);push(H.tgt,L.pkg?L.target:null);push(H.t,L.t);push(H.w,L.w);
-  for(let k=0;k<4;k++){push(H.cur[k],(L.cur||[])[k]);push(H.cap[k],(L.caps||[])[k])}}
+  for(let k=0;k<4;k++){push(H.cur[k],(L.cur||[])[k]);push(H.cap[k],(L.kcap||L.caps||[])[k])}}
 function tile(id,k){return`<div class="tile"><div class="k">${k}</div><div class="v" id="${id}">-</div><div class="s" id="${id}s"></div></div>`}
 function chartBox(id,title,sm){return`<div class="ch${sm?" sm":""}"><div class="hd">${title}<span class="r" id="${id}r"></span></div><canvas id="${id}"></canvas>${sm?"":`<div class="ft"><span>3 min ago</span><span>now</span></div>`}</div>`}
 function liveCard(ov){
@@ -611,7 +611,7 @@ function renderLive(){
   $("#lapp").textContent=!S.govd?"Governor not running":L.pkg?(appNames[L.pkg]||L.pkg):L.screen===0?"Screen off":"No game running";
   if(L.pkg&&!appNames[L.pkg])labelsFor([L.pkg]);
   $("#lst").textContent=S.govd?(L.state||"").replace(/ \([^)]*\)/,""):"";
-  setT("tf",run?`${L.fps}<small>/ ${L.target}</small>`:"-",run?(L.jank?`${L.jank} late frame${L.jank>1?"s":""} this second`:"every frame on time"):"",run?(L.fps<L.target*0.9?"hot":"ok"):"");
+  setT("tf",run&&L.still?"still":run?`${L.fps}<small>/ ${L.target}</small>`:"-",run&&L.still?"picture not moving":run?(L.jank?`${L.jank} late frame${L.jank>1?"s":""} this second`:"every frame on time"):"",run?(L.still||L.fps>=L.target*0.9?"ok":"hot"):"");
   const lim=L.lim||80;setT("tt",L.t!=null?`${L.t>=lim-2?"⚠ ":""}${L.t}<small>°C</small>`:"-",L.t>=lim-2?(L.t>=lim?"too hot: clocks cut":"too hot: cooling down"):`limit ${lim}°C · fan full at ${L.pkg?lim-6:lim-3}°C`,"");if(L.t!=null&&$("#tt"))$("#tt").style.color=heatCol(L.t,lim-20,lim-10,lim-2);
   setT("tw",L.w!=null?`${L.chg?"+":"−"}${L.w}<small>W</small>`:"-",S.bat!=null?`${L.chg?"charging":"on battery"} · ${S.bat}% · ${S.bat_t}°C`:"");
   const gb=v=>(v/1024).toFixed(1);
@@ -630,7 +630,7 @@ function renderLive(){
   rr("cF",run?`<b>${L.fps}</b> / ${L.target} fps`:"");rr("cT",L.t!=null?`<b>${L.t}</b>°C`:"");
   for(let k=0;k<4;k++){const tp=(L.tops||[])[k]||1,u=(L.util||[])[k],pk=(L.park||[])[k];
     chart("cc"+k,H.cur[k],H.cap[k],0,tp," MHz");
-    rr("cc"+k,L.cur?`<b>${L.cur[k]}</b> / cap ${L.caps[k]} MHz${u!=null&&L.pkg?` · load ${u}%`:""}${pk?` · ${pk} off`:""}`:"")}}
+    const kc=(L.kcap||L.caps||[])[k],ka=(L.caps||[])[k];rr("cc"+k,L.cur?`<b>${L.cur[k]}</b> / cap ${kc} MHz${(L.kerr||[])[k]?` · <b style="color:#f66">asked ${ka}, not taken</b>`:kc<ka?` · kernel limit (asked ${ka})`:""}${u!=null&&L.pkg?` · load ${u}%`:""}${pk?` · ${pk} off`:""}`:"")}}
 // what the governor learned per game: caps it holds fps at (per refresh rate), CPU/GPU bound
 const appNames={};function labelsFor(p){try{Object.assign(appNames,JSON.parse(Root.labels(p.join(","))))}catch(e){}}
 // emulator game key: pkg#file name -> readable title (drops the title id, version and extension)

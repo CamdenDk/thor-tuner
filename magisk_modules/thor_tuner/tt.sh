@@ -23,6 +23,7 @@ load() {
   [ -f $CFG ] && . $CFG
   [ -f $D/state ] && . $D/state
 }
+start_once() { pgrep -f "tt.sh $1\$" >/dev/null || { setsid sh $M/tt.sh $1 </dev/null >/dev/null 2>&1 & }; }   # a tt.sh loop unless one runs (any install path)
 state_set() { touch $D/state; sed -i "/^$1=/d" $D/state; echo "$1=$2" >> $D/state; }
 now() { date +%s; }
 # notification in the shade (posted as the shell user: a root-uid post is dropped). $1 tag, $2 text
@@ -318,9 +319,13 @@ json_status() {
 cmd_set() {
   case " $KEYS " in *" $1 "*) ;; *) echo "bad key"; return 1;; esac
   case "$2" in ''|*[!a-z0-9-]*) echo "bad value"; return 1;; esac
+  # one writer at a time: the app runs each tap in its own process, two at once lost a line of config.prop (sed -i + append)
+  # and applied out of order. A lock left by a killed process is broken after 60 s.
+  cs_w=0; until mkdir $D/set.lock 2>/dev/null; do cs_w=$((cs_w+1)); [ $cs_w -ge 600 ] && { log "set: stale lock broken"; rm -rf $D/set.lock; cs_w=0; }; sleep 0.1; done
   touch $CFG; sed -i "/^$1=/d" $CFG; echo "$1=$2" >> $CFG
   load; log "set $1=$2"
   type apply_$1 >/dev/null 2>&1 && apply_$1
+  rmdir $D/set.lock 2>/dev/null
   case "$REBOOT_KEYS" in *" $1 "*) echo reboot;; *) echo ok;; esac
 }
 
@@ -395,15 +400,19 @@ case "$1" in
     apply_all >/dev/null 2>&1; install_app; apply_bottom_keys >/dev/null 2>&1
     ( theme_check ) >/dev/null 2>&1 &
     rm -f $D/inst.busy; rmdir $D/lock 2>/dev/null
-    setsid sh $M/tt.sh _sched </dev/null >/dev/null 2>&1 &
-    apply_dexopt_install
-    setsid sh $M/frosty/service.sh </dev/null >/dev/null 2>&1 &
-    setsid sh $M/tt.sh _gov </dev/null >/dev/null 2>&1 &
-    rm -f $RB/dropcache_stop; [ "$ram_boost" = 1 ] && { setsid sh $M/tt.sh _ramloop </dev/null >/dev/null 2>&1 & }
+    # each loop once, whichever install (Magisk or /data/thor_tuner) started it: a second boot (installer re-run, both installs present) doubled them
+    start_once _sched; apply_dexopt_install
+    pgrep -f 'frosty/service.sh' >/dev/null || { setsid sh $M/frosty/service.sh </dev/null >/dev/null 2>&1 & }
+    start_once _gov
+    rm -f $RB/dropcache_stop; [ "$ram_boost" = 1 ] && start_once _ramloop
     log "boot: applied" ;;
   _gov)  # performance daemon (clocks, refresh rate, fan, bottom screen); restarted if it ever exits
     # cpus 1-2 (little): the daemon must not load the mid/big cores whose load it measures
-    while true; do CLASSPATH=$M/thorgov.dex taskset 6 app_process / ThorGov >>$D/gov.out 2>&1; log "gov daemon exited ($?), restarting"; sleep 5; done ;;
+    while true; do [ $(stat -c %s $D/gov.out 2>/dev/null || echo 0) -gt 262144 ] && mv -f $D/gov.out $D/gov.out.1   # stack traces only, but never unbounded
+      CLASSPATH=$M/thorgov.dex taskset 6 app_process / ThorGov >>$D/gov.out 2>&1; r=$?
+      [ $r = 3 ] && { log "gov: another governor daemon is already running, this loop stops"; break; }   # its instance lock (/dev/tt_gov.lock)
+      [ $r = 4 ] && { log "gov: unsupported hardware (see gov.log), governor not started"; break; }
+      log "gov daemon exited ($r), restarting"; sleep 5; done ;;
   _dsploop) dsp_loop ;;
   _ramloop) ram_loop ;;
   _sched) sched_loop ;;

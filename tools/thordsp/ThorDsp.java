@@ -77,6 +77,7 @@ public class ThorDsp {
             if (inputGain(0) != 14 || inputGain(1) != 27 || bassPost(0) != 7 || bassPost(1) != 3) throw new AssertionError("volume tracking");
             preset = "bass"; if (bassPost(1) != 7) throw new AssertionError("bass preset");
             preset = "night"; if (inputGain(1) != 22 || bassPost(1) != 0) throw new AssertionError("night preset"); preset = "std";
+            if (retryMs(0) != 0 || retryMs(1) != 2000 || retryMs(4) != 16000 || retryMs(50) != 30000) throw new AssertionError("retry backoff");
             System.out.println("ok"); return;
         }
         android.os.Looper.prepareMainLooper();
@@ -87,7 +88,16 @@ public class ThorDsp {
         android.content.Context ctx = (android.content.Context) at.getMethod("getSystemContext").invoke(thread);
         AudioManager am = (AudioManager) ctx.getSystemService("audio");
         DynamicsProcessing dp = null;
-        int lastVol = -1, tick = 0;
+        int lastVol = -1, tick = 0, fails = 0; long retryAt = 0;
+        // Events instead of a blind 300 ms poll: output changes (public API) and volume changes (VolumeGroupCallback, system API) wake the
+        // loop at once. The 300 ms poll only slows to a 1 s safety check (audioserver restart, lost control) once a volume event has
+        // really arrived on this device; if the callbacks are missing or never fire, nothing changes
+        android.os.HandlerThread ht = new android.os.HandlerThread("dspEvents"); ht.start(); android.os.Handler h = new android.os.Handler(ht.getLooper());
+        try { am.registerAudioDeviceCallback(new android.media.AudioDeviceCallback() {
+                public void onAudioDevicesAdded(AudioDeviceInfo[] a) { kick(false); } public void onAudioDevicesRemoved(AudioDeviceInfo[] r) { kick(false); } }, h); }
+        catch (Throwable t) { System.out.println("device events unavailable: " + t); }
+        try { am.registerVolumeGroupCallback(h::post, new AudioManager.VolumeGroupCallback() { public void onAudioVolumeGroupChanged(int group, int flags) { kick(true); } }); }
+        catch (Throwable t) { System.out.println("volume events unavailable, polling: " + t); }
         Class<?> sys = Class.forName("android.provider.Settings$System"); Object cr = ctx.getClass().getMethod("getContentResolver").invoke(ctx);
         java.lang.reflect.Method gs = sys.getMethod("getString", Class.forName("android.content.ContentResolver"), String.class);
         while (true) {
@@ -95,20 +105,28 @@ public class ThorDsp {
                 if (!ps.equals(preset)) { preset = ps; lastVol = -1; System.out.println("preset " + ps); } } catch (Throwable t) { }
             boolean want = onSpeaker(am), ok = false;
             if (dp != null) try { ok = dp.getEnabled() && dp.hasControl(); } catch (Throwable t) {}
-            if (want && !ok) { // first start, audioserver restart, or another app took the effect
+            long now = System.currentTimeMillis();
+            if (want && !ok && now >= retryAt) { // first start, audioserver restart, or another app took the effect
                 if (dp != null) try { dp.release(); } catch (Throwable t) {}
                 dp = null;
                 lastVol = -1;
-                try { dp = create(); System.out.println(System.currentTimeMillis() + " on, control=" + dp.hasControl()); }
-                catch (Throwable t) { System.out.println("create failed: " + t); }
+                // no control (another app owns the session-0 effect) or create failing (audioserver down): retried backed off, not
+                // released and recreated every 300 ms (audio churn, endless log)
+                boolean got = false;
+                try { dp = create(); got = dp.hasControl(); } catch (Throwable t) { if (fails < 3 || fails % 20 == 0) System.out.println("create failed: " + t); }
+                fails = got ? 0 : fails + 1; retryAt = now + retryMs(fails);
+                if (got || fails <= 3 || fails % 20 == 0) System.out.println(now + (got ? " on, control=true" : " no control (" + fails + "x), retry in " + retryMs(fails) / 1000 + " s"));
             } else if (!want && dp != null) {
                 try { dp.release(); } catch (Throwable t) {}
-                dp = null;
+                dp = null; fails = 0; retryAt = 0;
                 System.out.println(System.currentTimeMillis() + " off (external output)");
             }
             int vol = am.getStreamVolume(3); // STREAM_MUSIC
-            if (dp != null && vol != lastVol) try { tune(dp, vol / (float) am.getStreamMaxVolume(3)); lastVol = vol; System.out.println("vol " + vol); } catch (Throwable t) { System.out.println("tune failed: " + t); }
-            Thread.sleep(300);
+            if (dp != null && vol != lastVol) try { tune(dp, vol / (float) am.getStreamMaxVolume(3)); lastVol = vol; System.out.println("vol " + vol); } catch (Throwable t) { System.out.println("tune failed: " + t); lastVol = vol; } // retried at the next volume change or recreate, not every loop
+            synchronized (wake) { if (!kicked) wake.wait(volEvents ? 1000 : 300); kicked = false; }
         }
     }
+    static long retryMs(int fails) { return fails == 0 ? 0 : Math.min(30000, 1000L << Math.min(fails, 5)); }
+    static final Object wake = new Object(); static boolean kicked; static volatile boolean volEvents;
+    static void kick(boolean vol) { if (vol && !volEvents) { volEvents = true; System.out.println("volume events seen: safety check every 1 s"); } synchronized (wake) { kicked = true; wake.notifyAll(); } }
 }

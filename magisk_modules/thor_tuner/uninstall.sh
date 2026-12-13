@@ -7,6 +7,7 @@ sh $M/frosty/uninstall.sh   # Frosty's own full revert (unfreeze GMS, doze, kern
 g() { sed -n "s/^$1=//p" $D/gov.state 2>/dev/null; }
 sl=$(g slept); for t in $sl; do case $t in fz*) echo 0 > /sys/fs/cgroup/uid_${t#fz}/cgroup.freeze;; esac; done   # removed mid-sleep: thaw the frozen game
 bp=$(g base_perf); bf=$(g base_fan); bh=$(g base_hz); ot=$(g odin_tcc)
+sb=$(g sb); pd=$(g pad); ld=$(g led)   # removed mid-standby / mid-game: what the daemon would have restored itself (these outlive a reboot)
 rs=$(sed -nE 's/\.(res|fps)=[0-9]*$//p' $D/gov_user.prop 2>/dev/null | sort -u)   # Thor Manager game settings live in device_config/game modes
 ( until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done; sleep 5
   [ -n "$bp" ] && { settings put system performance_mode $bp; setprop persist.vendor.debug.mode $bp; }
@@ -16,6 +17,10 @@ rs=$(sed -nE 's/\.(res|fps)=[0-9]*$//p' $D/gov_user.prop 2>/dev/null | sort -u) 
   case "$sl" in *airplane*) cmd connectivity airplane-mode disable;; esac
   case "$sl" in *wifi*) cmd wifi set-wifi-enabled enabled;; esac; case "$sl" in *bt*) cmd bluetooth_manager enable;; esac
   case "$sl" in *saver*) cmd power set-mode 0;; esac
+  case "$sb" in *sensors*) service call sensor_privacy 9 i32 0;; esac; case "$sb" in *saver*) cmd power set-mode 0;; esac
+  case "$sb" in *mute*) pm set-user-restriction no_unmute_device 0;; esac   # AudioService stores master mute as this user restriction (kept across reboots)
+  [ -n "$pd" ] && { settings put system temp_abxy_layout_mode $pd; settings put system flip_button_layout $([ "$pd" = 0 ] && echo 1 || echo 0); settings put system no_create_gamepad_button_layout $([ "$pd" = 2 ] && echo 1 || echo 0); }   # = padWrite()
+  [ -n "$ld" ] && settings put system led_light_brightness_percent $ld
   for t in $sl; do case $t in rb*=*) t=${t#rb}; cmd appops set ${t%%=*} RUN_ANY_IN_BACKGROUND ${t#*=};; esac; done
   for p in $rs; do cmd game reset $p; device_config delete game_overlay $p; done
   [ -n "$bh" ] && { settings put system peak_refresh_rate $bh.0; settings put system min_refresh_rate $bh.0; }

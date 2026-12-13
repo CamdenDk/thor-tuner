@@ -44,7 +44,9 @@ static std::string prop(const std::string& all, const std::string& pkg, const ch
 }
 static std::string readFile(const char* p, size_t max) {
     std::string s; int fd = open(p, O_RDONLY | O_CLOEXEC); if (fd < 0) return s;
-    char b[8192]; ssize_t r; while ((r = read(fd, b, sizeof b)) > 0 && s.size() < max) s.append(b, r); close(fd); return s;
+    char b[8192]; ssize_t r; while ((r = read(fd, b, sizeof b)) > 0 && s.size() <= max) s.append(b, r); close(fd);
+    if (s.size() > max) s.clear(); // over the limit = not used (a cut-off copy over 64 MB was rejected by the receiver: frame gen silently off)
+    return s;
 }
 
 // root companion: package -> "" (off) or env lines, then the DLL bytes (empty for ZeroFG)
@@ -55,7 +57,8 @@ static void companion(int fd) {
     std::string all = readFile(PROP, 1 << 20), fg = prop(all, pkg, "fg", "off"), eng = prop(all, pkg, "fge", "auto");
     if (!(fg == "2" || fg == "3" || fg == "4") || access(LAYER_SO, R_OK) != 0) { sendStr(fd, env) && sendStr(fd, dll); return; }
     std::string q = prop(all, pkg, "fgq", "max");
-    if (eng != "zerofg") for (const char* p : DLLS) if ((dll = readFile(p, 64 << 20)).size() > 1 << 20) break;
+    // a Windows DLL (MZ header) over 1 MB: anything else named Lossless.dll (a download page, a cut-off copy) is skipped, not handed to the layer
+    if (eng != "zerofg") for (const char* p : DLLS) { dll = readFile(p, 64 << 20); if (dll.size() > 1 << 20 && dll.compare(0, 2, "MZ") == 0) break; dll.clear(); }
     if (dll.size() > 1 << 20) // Max: full-res motion; Balanced: 75%; Eco: half + lsfg performance mode
         env = "LSFG_MULTIPLIER=" + fg + "\nLSFG_FLOW_SCALE=" + (q == "eco" ? "0.50" : q == "bal" ? "0.75" : "1.00") + "\nLSFG_PERFORMANCE_MODE=" + (q == "eco" ? "1" : "0")
             + "\nLSFG_HDR_MODE=0\nLSFG_EXPERIMENTAL_PRESENT_MODE=fifo\n";
@@ -102,7 +105,7 @@ public:
             if (access(mk.c_str(), F_OK) == 0) rename(mk.c_str(), bad.c_str());
             if (access(bad.c_str(), F_OK) == 0) { LOGI("%s: ZeroFG crashed this game before, frame generation off", pkg.c_str()); return; }
         }
-        if (cfg.find("THOR_ANGLE=1") != std::string::npos) { // crash guard: angle_try is cleared by ThorGov after 20 s of play; still here = it died under ANGLE
+        if (cfg.find("THOR_ANGLE=1") != std::string::npos) { // crash guard: angle_try is cleared by ThorGov once the game draws >= 10 fps for 8 s; still here = it died under ANGLE
             std::string mk = tmp + "/angle_try", bad = tmp + "/angle_failed";
             if (access(mk.c_str(), F_OK) == 0) rename(mk.c_str(), bad.c_str());
             if (access(bad.c_str(), F_OK) == 0) { LOGI("%s: crashed under ANGLE before, frame generation off", pkg.c_str()); return; }

@@ -28,8 +28,8 @@ grep -q "sh /data/thor_tuner/boot_nomagisk.sh &" "$mod/install_nomagisk.sh" || f
 grep -q "sys.boot_completed" "$mod/boot_nomagisk.sh" || fail "boot hook does not wait for Android"
 
 # 4b. pservice re-runs boot_start.sh on every restart: boot hook and installer must not start a second set of daemons.
-grep -q 'pgrep -f "$M/tt.sh _gov"' "$mod/boot_nomagisk.sh" || fail "boot hook has no already-running guard"
-grep -q 'pgrep -f "$M/tt.sh _gov"' "$mod/install_nomagisk.sh" || fail "installer has no already-running guard"
+grep -q 'pgrep -f "tt.sh _gov$"' "$mod/boot_nomagisk.sh" || fail "boot hook has no already-running guard"
+grep -q 'pgrep -f "tt.sh _gov$"' "$mod/install_nomagisk.sh" || fail "installer has no already-running guard"
 grep -q '/data/thor_tuner/boot_nomagisk.sh|d' "$mod/uninstall_nomagisk.sh" || fail "uninstall leaves the autostart line"
 
 # 5. tt.sh is Magisk-optional: guards present, no unconditional magisk/su that would break a no-root device.
