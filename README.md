@@ -16,7 +16,7 @@ CPU and GPU clocks, refresh rate, frame generation, fan, speakers, both screens,
 
 > **Known issues (5.5.0):**
 > - **Sound may cut out** sometimes while using the module. It comes back on by itself after a little while. This is a known bug and will be fixed in the next update.
-> - **Adaptive HDR** can look foggy or blurry. Restarting the game usually fixes it, and a fix is coming in the next update.
+> - **Adaptive HDR** can look foggy or blurry. This is a known bug and will be fixed in the next update.
 >
 > Something else misbehaving? Please [report it](https://github.com/CamdenDk/thor-tuner/issues/new/choose).
 
