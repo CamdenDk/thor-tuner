@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
-  <img src="docs/logo-light.svg" alt="Thor Tuner for the AYN Thor" height="96">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.gif">
+  <img src="docs/logo-light.gif" alt="Thor Tuner for the AYN Thor" width="377">
 </picture>
 
 **Full control of the AYN Thor from one app. No root needed: install one APK. Magisk is optional.**<br>
