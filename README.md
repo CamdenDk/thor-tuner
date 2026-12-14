@@ -14,12 +14,6 @@ CPU and GPU clocks, refresh rate, frame generation, fan, speakers, both screens,
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
 ![Install](https://img.shields.io/badge/install-one%20APK%20or%20one%20zip-0A84FF?style=flat-square)
 
-> **Known issues (5.5.0):**
-> - **Sound may cut out** sometimes while using the module. It comes back on by itself after a little while. This is a known bug and will be fixed in the next update.
-> - **Adaptive HDR** can look foggy or blurry. This is a known bug and will be fixed in the next update.
->
-> Something else misbehaving? Please [report it](https://github.com/CamdenDk/thor-tuner/issues/new/choose).
-
 > **Next update:** the next version of Thor Tuner should land in about a week (around Dec 20, 2026).
 >
 > **Found a bug?** [Open a bug report](https://github.com/CamdenDk/thor-tuner/issues/new/choose). **Questions, ideas or feedback?** [Join the Discussions](https://github.com/CamdenDk/thor-tuner/discussions).
