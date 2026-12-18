@@ -5,6 +5,8 @@
   <img src="docs/Thor%20Tuner%20Dark.gif" alt="Thor Tuner for the AYN Thor">
 </picture>
 
+# Thor Tuner for the AYN Thor
+
 **Full control of the AYN Thor from one app. No root needed: install one APK. Magisk is optional.**<br>
 CPU and GPU clocks, refresh rate, frame generation, fan, speakers, both screens, the AYN button, stick lights, sleep, battery, network and storage, all managed for you.
 
