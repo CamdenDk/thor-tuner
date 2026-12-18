@@ -24,7 +24,7 @@
 #                  5 the decision   6 acting   7 only one copy   8 the notification
 #                  9 the main loop
 
-VERSION=8.9
+VERSION=9.0
 umask 022                         # the log has to be readable over adb
 
 # ---- 1. Paths -------------------------------------------------------------------------
@@ -393,6 +393,7 @@ block_off() {
 
 # plus, both parts, with one log line saying what happened. $1 says why it runs now.
 plus_now() {
+  way_back_due=1                  # the RAM is to go back once the app is closed (see restore_now)
   online_parked_blocks
   move_movable_blocks
   count_offline_blocks
@@ -428,9 +429,12 @@ find_restore_blocks() {
 # switched on as Movable. A switch-off gets 5 seconds at most. A block the kernel refuses
 # stays in Normal. -> $restored, $restore_left (blocks still in Normal)
 restore_blocks() {
-  restored=0; restore_left=0
+  restored=0; restore_left=0; restore_late=0
   for n in $restore_list; do
-    if ! block_off "$n" online_kernel; then
+    # on the way out there is a time limit ($restore_until): blocks not tried by then stay
+    if [ -n "$restore_until" ] && [ "${SECONDS:-$(date +%s)}" -ge "$restore_until" ]; then
+      restore_left=$((restore_left + 1)); restore_late=$((restore_late + 1))
+    elif ! block_off "$n" online_kernel; then
       restore_left=$((restore_left + 1))
     elif { echo online_movable > "$MEMSYS/memory$n/state"; } 2>/dev/null; then
       restored=$((restored + 1))
@@ -461,6 +465,7 @@ read_pools() {
 restore_now() {
   restore_retry_in=0
   [ "$PLUS" = 1 ] && [ "$PLUS_ZONE" = normal ] && [ "$PLUS_RESTORE" = 1 ] || return 0
+  [ "$1" = retry ] || way_back_due=
   find_restore_blocks
   [ -n "$restore_list" ] || return 0
   read_pools; pools_before=$pools_kb
@@ -540,16 +545,48 @@ own_lock() {
 }
 
 # On the way out, however the script ends: a block that was switched off on its way to the
-# other zone goes back on, the notification watcher and the notification go, and so does the
-# lock if it is this copy's.
+# other zone goes back on, the RAM plus moved goes back if no game is open, the notification
+# watcher and the notification go, and so does the lock if it is this copy's.
 cleanup() {
+  # a second stop must not cut the way out short. A handler, not '' (ignore): an ignored
+  # signal would be ignored by the programs started from here too, and timeout could no
+  # longer stop a block that hangs.
+  trap : INT TERM HUP
   [ -n "$off_block" ] && { echo "$off_back" > "$MEMSYS/memory$off_block/state"; } 2>/dev/null
+  off_block=
+  restore_on_exit
   if [ -n "$watch_pid" ]; then
     pkill -P "$watch_pid" 2>/dev/null
     kill "$watch_pid" 2>/dev/null
   fi
   [ "$NOTIFY" = on ] && [ "$note_up" = 1 ] && note_cancel
   own_lock && rm -rf "$LOCKD"
+}
+
+# Stopped after plus moved RAM and before it gave it back (Stop in the menu, the notification
+# swiped away, dropcache_stop.sh): it goes back now, the way it does once the app closes, so
+# the power saving can park it again. With the game still open it stays where it is, and the next
+# start gives it back. A copy that is replaced by a newer one leaves it to that one. After 20
+# seconds no more blocks are tried (one that is being moved still gets its 5), so a stop
+# doesn't hang; those that were not tried go back at the next start.
+restore_on_exit() {
+  [ "$PLUS" = 1 ] && [ "$PLUS_ZONE" = normal ] && [ "$PLUS_RESTORE" = 1 ] || return 0
+  [ "$way_back_due" = 1 ] || return 0     # nothing moved, or it went back already
+  lock_pid=
+  [ -r "$LOCKD/pid" ] && read -r lock_pid < "$LOCKD/pid"
+  [ -z "$lock_pid" ] || [ "$lock_pid" = $$ ] || return 0
+  findapp
+  if [ -n "$app_pid" ]; then
+    find_restore_blocks
+    [ -n "$restore_list" ] && log "stopped while $app_name is open: the RAM stays in Normal until the next start"
+    return 0
+  fi
+  restore_until=$(( ${SECONDS:-$(date +%s)} + 20 ))
+  restore_late=0
+  restore_now stopped
+  restore_until=
+  [ "$restore_late" -gt 0 ] && log "stopped: $restore_late blocks were not tried in time, the next start gives them back"
+  return 0
 }
 
 # ---- 8. The notification --------------------------------------------------------------
@@ -627,7 +664,7 @@ main() {
   fi
 
   app_pid=; app_name=; seen_pid=; seen_name=; checks=0; last_pass=0; off_block=
-  restore_in=1; restore_why="no app open at start"; restore_retry_in=0
+  restore_in=1; restore_why="no app open at start"; restore_retry_in=0; restore_until=; way_back_due=
   kept_kb=0; last_drop=-100000; drops=0; failed=0
   cache_at_drop_kb=0; last_freed_kb=$REREAD_KB       # no drop yet, nothing to compare with
   last_beat=-100000; beat_total=0

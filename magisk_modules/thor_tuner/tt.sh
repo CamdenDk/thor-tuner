@@ -10,7 +10,7 @@ LOG=$D/tuner.log
 APP=dev.claude.thortuner
 mkdir -p $D
 
-KEYS="launch_boost led_ambient speaker wifi_lowlatency tcp_tune fq_codel io_sched io_tune art_props dexopt_install dexopt_auto dexopt_mode clean_auto clean_days clean_app_cache clean_ext_cache clean_logs clean_thumbs clean_empty_dirs clean_trim gov gov_hz gov_fan fan_profile temp_limit gov_sleep sleep_saver sleep_freeze lid_guard bottom_blank bottom_pause bottom_dash bottom_delay ayn_dash bottom_keys home_kill core_park game_prio mem_tune ram_boost pad_layout gov_floor standby standby_s led_mode led_game led_c1 led_c2 led_c3 led_c4 led_link led_speed led_bri led_lowbatt led_heat led_charge"
+KEYS="launch_boost led_ambient speaker wifi_lowlatency tcp_tune fq_codel io_sched io_tune art_props dexopt_install dexopt_auto dexopt_mode clean_auto clean_days clean_app_cache clean_ext_cache clean_logs clean_thumbs clean_empty_dirs clean_trim gov gov_hz gov_fan fan_profile temp_limit gov_sleep sleep_saver sleep_freeze lid_guard bottom_blank bottom_pause bottom_dash bottom_delay ayn_dash bottom_keys home_kill core_park game_prio mem_tune ram_boost pad_layout gov_floor standby standby_s led_mode led_game led_c1 led_c2 led_c3 led_c4 led_link led_speed led_bri led_lowbatt led_heat led_charge crash_send"
 REBOOT_KEYS=" speaker art_props "
 CORE="com.google.android.gms com.google.android.gsf com.android.systemui com.google.android.inputmethod.latin com.android.phone com.android.providers.media.module"  # never background-restricted
 
@@ -56,8 +56,12 @@ dsp_loop() {
   cp $M/thordsp.dex /data/local/tmp/thordsp.dex; chmod 644 /data/local/tmp/thordsp.dex
   while load; [ "$speaker" = 1 ]; do
     # shortcut: with Magisk ThorDsp runs as system (uid 1000); without it, as root (pservice) - audio APIs accept root here. Upgrade if a route rejects root.
-    if [ "$HAVE_SU" = 1 ]; then su 1000 -c 'CLASSPATH=/data/local/tmp/thordsp.dex app_process / ThorDsp' >/data/local/tmp/thordsp.log 2>&1
-    else CLASSPATH=/data/local/tmp/thordsp.dex app_process / ThorDsp >/data/local/tmp/thordsp.log 2>&1; fi
+    # log appended (was overwritten at each start: a restart hid why the last one ended), rotated at 64 KB
+    DL=/data/local/tmp/thordsp.log; [ "$(stat -c %s $DL 2>/dev/null || echo 0)" -gt 65536 ] && mv -f $DL $DL.1
+    echo "$(date '+%F %T') ThorDsp start" >> $DL
+    if [ "$HAVE_SU" = 1 ]; then su 1000 -c 'CLASSPATH=/data/local/tmp/thordsp.dex app_process / ThorDsp' >>$DL 2>&1
+    else CLASSPATH=/data/local/tmp/thordsp.dex app_process / ThorDsp >>$DL 2>&1; fi
+    r=$?; echo "$(date '+%F %T') ThorDsp exited ($r)" >> $DL; crash_note "speaker DSP" $r $DL
     sleep 5
   done
 }
@@ -74,19 +78,30 @@ apply_speaker() {
 apply_wifi_lowlatency() {
   # the modes themselves are switched by the governor, on only while a game runs (always-on cost ~0.3 W)
   cmd wifi force-low-latency-mode disabled; cmd wifi force-hi-perf-mode disabled
-  [ "$wifi_lowlatency" = 1 ] && { settings put global wifi_scan_always_enabled 0; settings put global ble_scan_always_enabled 0; }
+  # v5.6 audit: background Wi-Fi/Bluetooth scanning is put back as it was when the setting goes off (it stayed off for good before)
+  B=$D/scan_stock
+  if [ "$wifi_lowlatency" = 1 ]; then
+    [ -f $B ] || echo "$(settings get global wifi_scan_always_enabled) $(settings get global ble_scan_always_enabled)" > $B
+    settings put global wifi_scan_always_enabled 0; settings put global ble_scan_always_enabled 0
+  elif [ -f $B ]; then
+    read w b < $B; case $w in 0|1) settings put global wifi_scan_always_enabled $w ;; esac; case $b in 0|1) settings put global ble_scan_always_enabled $b ;; esac; rm -f $B
+  fi
 }
 apply_tcp_tune() {
-  P=/proc/sys/net
+  P=/proc/sys/net; B=$D/tcp_stock
+  # v5.6 audit: the values found before the first change are saved and put back when off (it wrote fixed "stock" numbers and left rmem_max/wmem_max raised)
+  # (a value already at ours, e.g. updated while on, is saved only once it reads different: after the next reboot)
+  for f in ipv4/tcp_rmem=4096_1048576_16777216 ipv4/tcp_wmem=4096_1048576_16777216 core/rmem_max=16777216 core/wmem_max=16777216 ipv4/tcp_notsent_lowat=16384 core/netdev_max_backlog=5000 ipv4/tcp_slow_start_after_idle=0 ipv4/tcp_fastopen=3 ipv4/tcp_mtu_probing=1; do
+    t=${f#*=}; f=$P/${f%%=*}; [ -f $f ] || continue; grep -q "^$f " $B 2>/dev/null && continue; v=$(cat $f | tr -s ' \t' ' '); [ "$v" = "$(echo $t | tr _ ' ')" ] || echo "$f $v" >> $B; done
   if [ "$tcp_tune" = 1 ]; then  # bigger windows for speed, small unsent queue + no idle slow-start for latency
     echo 4096 1048576 16777216 > $P/ipv4/tcp_rmem; echo 4096 1048576 16777216 > $P/ipv4/tcp_wmem
     echo 16777216 > $P/core/rmem_max; echo 16777216 > $P/core/wmem_max
     echo 16384 > $P/ipv4/tcp_notsent_lowat; echo 5000 > $P/core/netdev_max_backlog
     echo 0 > $P/ipv4/tcp_slow_start_after_idle; echo 3 > $P/ipv4/tcp_fastopen; echo 1 > $P/ipv4/tcp_mtu_probing
-  else  # stock values (network_settings_backup.txt)
-    echo 524288 1048576 2097152 > $P/ipv4/tcp_rmem; echo 524288 1048576 4194304 > $P/ipv4/tcp_wmem
-    echo 4294967295 > $P/ipv4/tcp_notsent_lowat; echo 1000 > $P/core/netdev_max_backlog
-    echo 1 > $P/ipv4/tcp_slow_start_after_idle; echo 1 > $P/ipv4/tcp_fastopen; echo 0 > $P/ipv4/tcp_mtu_probing
+  else
+    while read f v; do case $f in $P/*) echo "$v" > $f ;; esac; done < $B 2>/dev/null
+    for f in ipv4/tcp_notsent_lowat=4294967295 core/netdev_max_backlog=1000 ipv4/tcp_slow_start_after_idle=1 ipv4/tcp_fastopen=1 ipv4/tcp_mtu_probing=0; do  # not saved yet: the Thor's stock
+      grep -q "^$P/${f%%=*} " $B 2>/dev/null || echo ${f#*=} > $P/${f%%=*}; done
   fi
 }
 apply_fq_codel() {  # fair queueing + CoDel on each Wi-Fi tx queue: less bufferbloat = lower ping/jitter under load
@@ -197,14 +212,173 @@ fdedupe() {  # Frosty's restart doesn't stop the previous monitor: keep only the
 cmd_fset() {
   case " $FKEYS " in *" $1 "*) ;; *) echo "bad key"; return 1;; esac
   fval "$1" "$2" || { echo "bad value"; return 1; }
-  if grep -q "^$1=" $FP; then sed -i "s|^$1=.*|$1=$2|" $FP; else echo "$1=$2" >> $FP; fi
+  # v5.6 audit: one Frosty change at a time (two taps at once raced on sed -i of user_prefs and shared one fset.out); stale lock broken after 90 s
+  fs_w=0; until mkdir $D/fset.lock 2>/dev/null; do fs_w=$((fs_w+1)); [ $fs_w -ge 900 ] && { log "fset: stale lock broken"; rm -rf $D/fset.lock; fs_w=0; }; sleep 0.1; done
+  if grep -q "^$1=" $FP; then sed "s|^$1=.*|$1=$2|" $FP > $FP.tt && mv -f $FP.tt $FP; else echo "$1=$2" >> $FP; fi
   log "frosty $1=$2"
   # output to a file, not a pipe: daemons Frosty (re)starts keep the fd open and a pipe would never close
   frosty_apply "$1" "$2" </dev/null >$D/fset.out 2>&1
   fdedupe
-  grep -qx reboot $D/fset.out && echo reboot || echo ok
+  grep -qx reboot $D/fset.out && r=reboot || r=ok
+  rmdir $D/fset.lock 2>/dev/null; echo $r
 }
 fjson() { awk -F= -v keys="$FKEYS" 'BEGIN{n=split(keys,k," ")} {v[$1]=$2} END{printf "\"fr\":{"; for(i=1;i<=n;i++) printf "\"%s\":\"%s\",",k[i],v[k[i]]; printf "\"_\":0},"}' $FP; }
+
+# ---------- health + repair (v5.6): what is and isn't working, per part, and a one-tap repair for what can be fixed
+# health: one line per part "id<TAB>state<TAB>name<TAB>why<TAB>repair" ; state ok | fail | warn | off (turned off) | na (not supported here)
+hl() { printf '%s\t%s\t%s\t%s\t%s\n' "$@"; }
+up1() { pgrep -f "$1" >/dev/null; }
+health() {
+  load; today=$(date '+%m-%d')
+  if command -v magisk >/dev/null 2>&1; then hl root ok "Root" "Magisk $(magisk -v 2>/dev/null | cut -d: -f1)" ""
+  else hl root ok "Root" "No Magisk: AYN's root service (pservice)" ""; fi
+  if [ "$gov" != 1 ]; then hl gov off "Autopilot" "Turned off in Performance" ""
+  elif up1 '^app_process / ThorGov'; then
+    a=$(( $(now) - $(stat -c %Y /dev/tt_gov.json 2>/dev/null || echo 0) ))
+    n=$(grep "^$today.*gov daemon exited" $LOG 2>/dev/null | grep -vcE '\((143|137)\)')   # 143/137 = stopped on purpose (update, repair)
+    if [ $a -gt 30 ]; then hl gov fail "Autopilot" "Running but not answering (no status for ${a} s)" gov
+    elif [ "${n:-0}" -gt 2 ]; then hl gov warn "Autopilot" "Running, restarted $n times today after a crash (sent with error reports)" ""
+    else hl gov ok "Autopilot" "Running: clocks, fan, refresh rate, standby, Thor Manager" ""; fi
+  elif grep -q "unsupported hardware" $LOG 2>/dev/null; then hl gov na "Autopilot" "This device isn't an AYN Thor (SD8G2): the governor stays off" ""
+  else hl gov fail "Autopilot" "Not running" gov; fi
+  if [ "$speaker" != 1 ]; then hl dsp off "Speaker DSP" "Speaker tuning is off" ""
+  elif up1 '^app_process / ThorDsp'; then
+    if tail -n 3 /data/local/tmp/thordsp.log 2>/dev/null | grep -q "lost the effect\|effect gone"; then hl dsp warn "Speaker DSP" "Running, re-attaching its sound effect" ""
+    else hl dsp ok "Speaker DSP" "Running on the speaker output" ""; fi
+  else hl dsp fail "Speaker DSP" "Not running" dsp; fi
+  z=$(getprop ro.dalvik.vm.native.bridge)
+  case "$z" in *zygisk*) [ -s $D/Lossless.dll ] && hl fg ok "Frame generation" "Zygisk on, Lossless.dll installed" "" || hl fg warn "Frame generation" "Zygisk on, Lossless.dll not set (Thor Manager > Frame generation)" "" ;;
+    *) hl fg na "Frame generation" "Needs Magisk with Zygisk on (Magisk > Settings > Zygisk, then reboot)" "" ;; esac
+  if [ "$standby" != 1 ]; then hl standby off "Standby" "Turned off" ""
+  elif up1 '^app_process / ThorGov'; then hl standby ok "Standby" "Handled by the Autopilot daemon" ""
+  else hl standby fail "Standby" "Needs the Autopilot daemon, which isn't running" gov; fi
+  if [ -z "$(settings get system led_light_brightness_percent 2>/dev/null | grep -v null)" ]; then hl lights na "Lights" "This firmware has no stick light setting" ""
+  else hl lights ok "Lights" "Stick lights: $(settings get system led_light_brightness_percent | awk '{printf "%d%%", $1*100+0.5}')" ""; fi
+  up1 'tt.sh _sched' && hl sched ok "Scheduler" "Cleaning and app compile timers" "" || hl sched fail "Scheduler" "Not running: timed cleaning and compiling stopped" sched
+  if [ "$dexopt_install" = 1 ]; then up1 'inotifyd .*onapp.sh' && hl watch ok "Install watcher" "New apps get compiled" "" || hl watch fail "Install watcher" "Not running: new apps won't be compiled" watch
+  else hl watch off "Install watcher" "Compile on install is off" ""; fi
+  if [ -f $D/frosty/tmp/applied ]; then hl frosty ok "Frosty" "Battery and background tweaks applied" ""
+  elif up1 'frosty/service.sh'; then hl frosty warn "Frosty" "Still applying" ""
+  else hl frosty fail "Frosty" "Not applied" frosty; fi
+  # kernel values against what the settings ask for
+  bad=
+  [ "$io_sched" = 1 ] && ! grep -q '\[mq-deadline\]' /sys/block/sda/queue/scheduler 2>/dev/null && bad="$bad I/O scheduler,"
+  [ "$io_tune" = 1 ] && [ "$(cat /sys/block/sda/queue/read_ahead_kb 2>/dev/null)" != 128 ] && bad="$bad read-ahead,"
+  [ "$tcp_tune" = 1 ] && [ "$(cat /proc/sys/net/ipv4/tcp_notsent_lowat)" != 16384 ] && bad="$bad TCP tuning,"
+  [ "$fq_codel" = 1 ] && ip link show wlan0 2>/dev/null | grep -q 'state UP' && ! tc qdisc show dev wlan0 2>/dev/null | grep -q fq_codel && bad="$bad Wi-Fi queue,"
+  [ "$wifi_lowlatency" = 1 ] && [ "$(settings get global wifi_scan_always_enabled)" = 1 ] && bad="$bad Wi-Fi scanning,"
+  [ -n "$bad" ] && hl kernel fail "System values" "Not in force:${bad%,} (something changed them back)" kernel || hl kernel ok "System values" "Every system value matches your settings" ""
+  # settings file: unreadable lines, keys twice, a write lock left behind by a killed process
+  cb=$(grep -cvE '^([a-z0-9_]+=[a-z0-9-]*)?$' $CFG 2>/dev/null); cd=$(sed -n 's/=.*//p' $CFG 2>/dev/null | sort | uniq -d | grep -c .)
+  st=; for l in $D/set.lock $D/fset.lock; do [ -d $l ] && [ $(( $(now) - $(stat -c %Y $l) )) -gt 120 ] && st=1; done
+  [ -d $D/lock ] && [ $(( $(now) - $(stat -c %Y $D/lock) )) -gt 7200 ] && st=1
+  if [ "${cb:-0}" -gt 0 ] || [ "${cd:-0}" -gt 0 ] || [ -n "$st" ]; then hl config fail "Settings file" "$([ "${cb:-0}" -gt 0 ] && echo "$cb broken line(s) ")$([ "${cd:-0}" -gt 0 ] && echo "$cd setting(s) saved twice ")$([ -n "$st" ] && echo "a stuck save lock")" config
+  else hl config ok "Settings file" "Saved settings read back fine" ""; fi
+  # other Magisk modules that fight over the same things
+  cf=; for m in /data/adb/modules/*; do id=${m##*/}; [ "$id" = thor_tuner ] && continue; [ -f $m/disable ] || [ -f $m/remove ] && continue
+    case "$id" in *frosty*|*clearbox*|*ClearBox*|*uperf*|*scene*|*fde*|*ktweak*|*KTweak*|*lkt*|*thermal*|*governor*|*fps*|*FPS*|*gpu_turbo*|thor_louder_speaker|*audio*|*dolby*|*viper*|*Viper*) cf="$cf $(sed -n 's/^name=//p' $m/module.prop 2>/dev/null | head -c 40)," ;; esac; done
+  [ -d /data/thor_tuner ] && [ -d /data/adb/modules/thor_tuner ] && cf="$cf the No Magisk install (/data/thor_tuner),"
+  [ -n "$cf" ] && hl modules warn "Other modules" "May fight Thor Tuner:${cf%,}. Disable them in Magisk if something acts up" "" || hl modules ok "Other modules" "No conflicting modules" ""
+  fr=$(( $(df -k /data | awk 'NR==2{print $4}') / 1024 ))
+  [ $fr -lt 1024 ] && hl storage warn "Storage" "Only $fr MB free: logs, clips and compiling may fail" "" || hl storage ok "Storage" "$(( fr / 1024 )) GB free" ""
+}
+repair() {
+  load; r=
+  case " $1 " in *" all "*|*" config "*) # keep the last value of each key, drop unreadable lines; stale locks off
+    cs_w=0; until mkdir $D/set.lock 2>/dev/null; do cs_w=$((cs_w+1)); [ $cs_w -ge 50 ] && { rm -rf $D/set.lock; cs_w=0; }; sleep 0.1; done
+    grep -E '^[a-z0-9_]+=[a-z0-9-]*$' $CFG 2>/dev/null | awk -F= '{v[$1]=$0; if(!($1 in o)){o[$1]=++n; k[n]=$1}} END{for(i=1;i<=n;i++) print v[k[i]]}' > $CFG.tt && mv -f $CFG.tt $CFG
+    rmdir $D/set.lock 2>/dev/null; rm -rf $D/fset.lock; [ -d $D/lock ] && [ $(( $(now) - $(stat -c %Y $D/lock) )) -gt 7200 ] && rmdir $D/lock; r="$r settings," ;; esac
+  case " $1 " in *" all "*|*" kernel "*) apply_all >/dev/null 2>&1; r="$r system values," ;; esac
+  case " $1 " in *" all "*|*" gov "*) [ "$gov" = 1 ] && { up1 '^app_process / ThorGov' && ! [ $(( $(now) - $(stat -c %Y /dev/tt_gov.json 2>/dev/null || echo 0) )) -gt 30 ] || { pkill -f '^app_process / ThorGov'; sleep 1; start_once _gov; r="$r Autopilot,"; }; } ;; esac
+  case " $1 " in *" all "*|*" dsp "*) [ "$speaker" = 1 ] && ! up1 '^app_process / ThorDsp' && { pkill -f 'tt.sh _dsploop'; apply_speaker >/dev/null 2>&1; r="$r Speaker DSP,"; } ;; esac
+  case " $1 " in *" all "*|*" sched "*) up1 'tt.sh _sched' || { start_once _sched; r="$r scheduler,"; } ;; esac
+  case " $1 " in *" all "*|*" watch "*) [ "$dexopt_install" = 1 ] && ! up1 'inotifyd .*onapp.sh' && { apply_dexopt_install >/dev/null 2>&1; r="$r install watcher,"; } ;; esac
+  case " $1 " in *" all "*|*" frosty "*) [ -f $D/frosty/tmp/applied ] || up1 'frosty/service.sh' || { setsid sh $M/frosty/service.sh </dev/null >/dev/null 2>&1 & r="$r Frosty,"; } ;; esac
+  chmod 755 /data/adb/service.d 2>/dev/null
+  log "repair ($1):${r%,}"; echo "ok${r%,}"
+}
+
+# ---------- battery (v5.6): health over time, charging, gaming time, background drain and sleep reports (both written by ThorGov)
+batt_json() {
+  B=/sys/class/power_supply/battery; f=$(cat $B/charge_full 2>/dev/null || echo 0); d=$(cat $B/charge_full_design 2>/dev/null || echo 0); cy=$(cat $B/cycle_count 2>/dev/null || echo -1)
+  t=$(date +%Y-%m-%d); [ "$f" -gt 0 ] && ! grep -q "^$t " $D/batt_hist.tsv 2>/dev/null && echo "$t $f $cy" >> $D/batt_hist.tsv   # one capacity reading a day
+  printf '{"full":%s,"design":%s,"cycles":%s,"pct":%s,"status":"%s","ua":%s,"uv":%s,"temp":%s,"ttf":%s,' $f $d $cy $(cat $B/capacity) "$(cat $B/status)" $(cat $B/current_now) $(cat $B/voltage_now) $(cat $B/temp) $(cat $B/time_to_full_now 2>/dev/null || echo -1)
+  # average watts of recent unplugged game sessions (History index: column 10 avgW, 13 charged)
+  printf '"game_w":%s,' $(tail -n 30 $D/sessions/index.tsv 2>/dev/null | awk -F'\t' '$13==0 && $10>0.5 {s+=$10; n++} END{printf "%.2f", n ? s/n : 0}')
+  printf '"hist":['; tail -n 120 $D/batt_hist.tsv 2>/dev/null | awk '{printf "%s[\"%s\",%s,%s]", (NR>1?",":""), $1, $2, $3}'; printf '],'
+  printf '"drain":['; n=$(now); awk -F'\t' -v n=$n '$1 > n - 86400 {c[$2]+=$3; w[$2]++} END{for (p in c) printf "%s\t%d\t%d\n", p, c[p], w[p]}' $D/drain.tsv 2>/dev/null | sort -t"$(printf '\t')" -k2 -nr | head -n 6 | awk -F'\t' '{printf "%s[\"%s\",%s,%s]", (NR>1?",":""), $1, $2, $3}'; printf '],'
+  printf '"sleeps":['; tail -n 12 $D/sleep.tsv 2>/dev/null | awk -F'\t' '{printf "%s[%s,%s,%s,%s,%s,\"%s\"]", (NR>1?",":""), $1, $2, $3, $4, $5, $6}'; printf ']}\n'
+}
+
+# ---------- crash logs (v5.6): a daemon that died on its own (not stopped: 0, 143 TERM, 137 KILL) leaves its last output in crash.log;
+# ThorGov adds its own uncaught exceptions. The app sends new entries (scrubbed like reports) when "Send crash logs" is on, then acks.
+crash_note() { case $2 in 0|143|137) return ;; esac; [ "$(stat -c %s $D/crash.log 2>/dev/null || echo 0)" -gt 262144 ] && { mv -f $D/crash.log $D/crash.log.1; rm -f $D/crash.sent; }
+  { echo "=== $(date '+%F %T') $1 exited ($2), module $(sed -n 's/^version=//p' $M/module.prop)"; tail -n 40 $3 2>/dev/null | grep -vxE 'Terminated ?|Killed ?'; } >> $D/crash.log; }
+crashes() {  # crashes new: unsent part (stdin: L lines as for report) | crashes ack <size>: mark sent up to there | crashes count
+  c=$D/crash.log; sz=$(stat -c %s $c 2>/dev/null || echo 0); at=$(cat $D/crash.sent 2>/dev/null || echo 0); [ "$at" -gt "$sz" ] && at=0
+  case "$1" in
+    new) [ $sz -gt $at ] || return 0; cat > $D/crash.in; echo "size $sz"; tail -c +$((at + 1)) $c | head -c 60000 | rep_scrub $D/crash.in; rm -f $D/crash.in ;;
+    add) { echo "=== $(date '+%F %T') app crash, module $(sed -n 's/^version=//p' $M/module.prop)"; head -c 65536; } >> $c; echo ok ;;
+    ack) case "$2" in ''|*[!0-9]*) echo "bad size";; *) echo $2 > $D/crash.sent; echo ok;; esac ;;
+    *) [ $sz -gt $at ] && tail -c +$((at + 1)) $c | grep -c '^===' || echo 0 ;;
+  esac; }
+
+# ---------- error reports (v5.6): logs + settings + device info in one zip for a GitHub issue, with personal info taken out.
+# report pkgs: app packages named in the logs (the app looks up their names, to scrub those too)
+# report make: stdin "L<TAB>pkg<TAB>label" lines + "N<TAB>text" (what happened); writes the zip to Download, prints its path then the
+# short summary for the issue text. Scrubbed: every non-system app package and its name (app1, App1...), the game inside an emulator,
+# e-mail addresses, IP/MAC addresses, the serial number. Never included: app lists, gov_user.prop (ROM names), accounts, gallery files.
+REP_FILES="$D/gov.log $D/tuner.log $D/gov.out $D/boot.out /data/local/tmp/thordsp.log $D/crash.log"
+rep_pkgs() { cat $REP_FILES 2>/dev/null | grep -oE '(com|org|net|io|dev|app|me|tv|jp|de|uk|ru|cn|xyz|info|rip|air|br|eu|fr|kr|it|co|games|vn|in)\.[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*' | grep -vE '^(com\.android|com\.google\.android|android|com\.odin|com\.ayn|dev\.claude|com\.qualcomm|com\.qti|org\.codeaurora|vendor|app\.wayfinder)\b' | sort -u | head -n 300; }
+rep_scrub() {  # $1 labels file; stdin -> stdout
+  awk -v LF="$1" -v SER="$(getprop ro.serialno)" '
+    BEGIN { while ((getline l < LF) > 0) { split(l, x, "\t"); if (x[1] == "L" && length(x[3]) > 2) { nl++; lab[nl] = x[3]; pk[x[2]] = 1 }
+              } ; for (i = 1; i <= nl; i++) { a = lab[i]; gsub(/[^A-Za-z0-9]/, "", a); lab2[i] = a } }
+    function app(p) { if (!(p in id)) id[p] = ++n; return "app" id[p] }
+    { line = $0
+      if (SER != "") while ((i = index(line, SER)) > 0) line = substr(line, 1, i - 1) "[serial]" substr(line, i + length(SER))
+      for (i = 1; i <= nl; i++) { while ((j = index(line, lab[i])) > 0) line = substr(line, 1, j - 1) "App" i substr(line, j + length(lab[i]))
+        if (length(lab2[i]) > 3) while ((j = index(line, lab2[i])) > 0) line = substr(line, 1, j - 1) "App" i substr(line, j + length(lab2[i])) }
+      out = ""
+      while (match(line, /(com|org|net|io|dev|app|me|tv|jp|de|uk|ru|cn|xyz|info|rip|air|br|eu|fr|kr|it|co|games|vn|in)\.[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*(#[^ ,:;)]*)?/)) {
+        p = substr(line, RSTART, RLENGTH); h = index(p, "#"); q = h ? substr(p, 1, h - 1) : p
+        keep = q ~ /^(com\.android|com\.google\.android|android|com\.odin|com\.ayn|dev\.claude|com\.qualcomm|com\.qti|org\.codeaurora|vendor|app\.wayfinder)([.]|$)/
+        out = out substr(line, 1, RSTART - 1) (keep ? q : app(q)) (h ? "#game" : ""); line = substr(line, RSTART + RLENGTH) }
+      line = out line
+      gsub(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]+/, "[email]", line)
+      gsub(/([0-9a-fA-F][0-9a-fA-F]:){5}[0-9a-fA-F][0-9a-fA-F]/, "[mac]", line)
+      gsub(/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/, "[ip]", line)
+      gsub(/ThorTuner_[A-Za-z0-9]+_/, "ThorTuner_app_", line)
+      print line }'
+}
+rep_make() {
+  load; R=/data/local/tmp/ttreport; rm -rf $R $R.zip; mkdir -p $R; cat > $R.in
+  sc() { rep_scrub $R.in; }
+  tail -n 3000 $D/gov.log 2>/dev/null | sc > $R/gov.log; tail -n 1500 $LOG 2>/dev/null | sc > $R/tuner.log
+  tail -n 600 $D/gov.out 2>/dev/null | grep -vxE 'Terminated ?|Killed ?' | sc > $R/gov.out
+  for x in boot.out crash.log; do [ -f $D/$x ] && tail -n 400 $D/$x | sc > $R/$x; done
+  tail -n 300 /data/local/tmp/thordsp.log 2>/dev/null | sc > $R/thordsp.log
+  cp $CFG $R/config.prop 2>/dev/null; cp $FP $R/frosty_prefs.txt 2>/dev/null
+  health > $R/health.txt 2>&1
+  { echo "module $(sed -n 's/^version=//p' $M/module.prop) ($(sed -n 's/^versionCode=//p' $M/module.prop)) at $M"
+    echo "app $(dumpsys package $APP | sed -n 's/^ *versionName=//p' | head -n 1)"
+    echo "device $(getprop ro.product.manufacturer) $(getprop ro.product.model) / Android $(getprop ro.build.version.release) / build $(getprop ro.build.display.id)"
+    echo "kernel $(uname -r)"; echo "root $(magisk -v 2>/dev/null || echo 'no Magisk (pservice)')"
+    echo "zygisk $(getprop ro.dalvik.vm.native.bridge)"; echo "uptime $(cut -d' ' -f1 /proc/uptime) s"
+    echo "battery $(cat /sys/class/power_supply/battery/capacity)% $(cat /sys/class/power_supply/battery/status)"
+  } > $R/device.txt
+  sed -n 's/^N\t//p' $R.in | head -c 4000 | sc > $R/what_happened.txt
+  o=/sdcard/Download/ThorTuner_report_$(date +%Y%m%d_%H%M%S).zip
+  CLASSPATH=$M/thorgov.dex app_process / ThorGov zip $R.zip $R >/dev/null 2>&1 && cp $R.zip $o && chmod 664 $o || { echo "ERROR could not make the zip"; rm -rf $R $R.zip $R.in; return 1; }
+  am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$o" >/dev/null 2>&1
+  echo "$o"
+  # issue text: what happened, device, health problems, last errors
+  echo "**What happened**"; [ -s $R/what_happened.txt ] && cat $R/what_happened.txt || echo "(not given)"; echo
+  echo "**Device**"; sed 's/^/    /' $R/device.txt; echo
+  echo "**Health**"; awk -F'\t' '$2!="ok"{print "    " $3 ": " $2 " - " $4}' $R/health.txt; echo
+  echo "**Last errors**"; grep -hE 'CRASH|Exception|ERROR|exited \(|failed' $R/gov.log $R/tuner.log 2>/dev/null | grep -vE '\((143|137)\)' | tail -n 12 | cut -c1-220 | sed 's/^/    /'
+  log "error report saved: ${o##*/}"; rm -rf $R $R.zip $R.in
+}
 
 # ---------- jobs ----------
 lock() { mkdir $D/lock 2>/dev/null || { log "skip $1: another job running"; return 1; }; }
@@ -313,6 +487,7 @@ json_status() {
   printf '"qdisc":"%s","io":"%s","data_free_gb":%s,' "$(tc qdisc show dev wlan0 | awk '/parent/{print $2; exit}')" "$(sed 's/.*\[\(.*\)\].*/\1/' /sys/block/sda/queue/scheduler)" $(( $(df -k /data | awk 'NR==2{print $4}') / 1048576 ))
   [ "$1" = full ] && printf '"dexopt_todo":%s,' $(dexopt_todo | grep -c .)
   printf '"govd":%s,"gov_live":%s,' $(up '^app_process / ThorGov') "$(cat /dev/tt_gov.json 2>/dev/null || echo '{}')"
+  printf '"ver":"%s",' "$(sed -n 's/^version=//p' $M/module.prop)"
   printf '"busy":%s}\n' $([ -d $D/lock ] && echo 1 || echo 0)
 }
 
@@ -362,11 +537,16 @@ theme_check() {  # boot: the saved theme still active? (an OTA or overlay reset 
 }
 # ---------- system settings page (v5.0)
 sys_get() {
-  printf '{"anim":"%s","timeout":"%s","font":"%s","night":"%s","battpct":"%s","touch":"%s","haptic":"%s","stayon":"%s","rotate":"%s","theme":"%s"}\n' \
+  printf '{"anim":"%s","timeout":"%s","font":"%s","night":"%s","battpct":"%s","touch":"%s","haptic":"%s","stayon":"%s","rotate":"%s","theme":"%s",' \
     "$(settings get global window_animation_scale)" "$(settings get system screen_off_timeout)" "$(settings get system font_scale)" \
     "$(cmd uimode night 2>/dev/null | grep -q yes && echo 1 || echo 0)" "$(settings get system status_bar_show_battery_percent)" \
     "$(settings get system sound_effects_enabled)" "$(settings get system haptic_feedback_enabled)" "$(settings get global stay_on_while_plugged_in)" \
     "$(settings get system accelerometer_rotation)" "$(cat $D/theme 2>/dev/null || echo oled)"
+  # v5.6 more settings (none of them is something Thor Tuner itself changes)
+  sg() { v=$(settings get $1 $2); [ "$v" = null ] && v=$3; printf '%s' "$v"; }
+  printf '"secs":"%s","locknotif":"%s","mono":"%s","chgsnd":"%s","locksnd":"%s","hold":"%s","loc":"%s"}\n' \
+    "$(sg secure clock_seconds 0)" "$(sg secure lock_screen_show_notifications 1)" "$(sg system master_mono 0)" "$(sg secure charging_sounds_enabled 1)" \
+    "$(sg system lockscreen_sounds_enabled 1)" "$(sg secure long_press_timeout 400)" "$(cmd location is-location-enabled 2>/dev/null | grep -q true && echo 1 || echo 0)"
 }
 sys_set() {
   case "$2" in ''|*[!0-9.]*) echo "bad value"; return 1 ;; esac
@@ -380,19 +560,30 @@ sys_set() {
     haptic) settings put system haptic_feedback_enabled $2 ;;
     stayon) settings put global stay_on_while_plugged_in $([ "$2" = 1 ] && echo 7 || echo 0) ;;
     rotate) settings put system accelerometer_rotation $2 ;;
+    secs) settings put secure clock_seconds $2 ;;
+    locknotif) settings put secure lock_screen_show_notifications $2 ;;
+    mono) settings put system master_mono $2 ;;
+    chgsnd) settings put secure charging_sounds_enabled $2 ;;
+    locksnd) settings put system lockscreen_sounds_enabled $2 ;;
+    hold) case $2 in 400|1000|1500) settings put secure long_press_timeout $2 ;; *) echo "bad value"; return 1 ;; esac ;;
+    loc) cmd location set-location-enabled $([ "$2" = 1 ] && echo true || echo false) ;;
     *) echo "bad key"; return 1 ;; esac
   log "system: $1 = $2"; echo ok
 }
 # ---------- gallery (v5.0): Thor Tuner's screenshots and clips; the app reads the files itself (storage permission granted here)
 gal_ok() { case "$1" in /sdcard/Pictures/Screenshots/ThorTuner_*.png|/sdcard/Movies/ThorTuner_*.mp4) case "$1" in *[\'\"\;\$\`\\\ ]*|*..*) return 1 ;; esac; return 0 ;; esac; return 1; }
+# v5.6 fix: MediaStore keeps /storage/emulated/0 paths, so a /sdcard path never matched (Share and the library delete never worked)
 gal_uri() { case $1 in *.mp4) b=content://media/external/video/media ;; *) b=content://media/external/images/media ;; esac
-  id=$(content query --uri $b --projection _id --where "_data='$1'" 2>/dev/null | sed -n 's/.*_id=\([0-9]*\).*/\1/p' | head -1); [ -n "$id" ] && echo $b/$id; }
+  id=$(content query --uri $b --projection _id --where "_data='/storage/emulated/0/${1#/sdcard/}'" 2>/dev/null | sed -n 's/.*_id=\([0-9]*\).*/\1/p' | head -1); [ -n "$id" ] && echo $b/$id; }
 
 case "$1" in
   boot)
     load; [ -f $D/state ] || { state_set last_clean $(now); state_set last_dexopt $(now); }   # first jobs one interval after install
     grep -q '^led_ambient=0' $CFG 2>/dev/null && ! grep -q '^led_mode=' $CFG && echo led_mode=system >> $CFG   # 5.1: ambient off -> Odin's picker
     rm -f $D/pending
+    # v5.6 bug fix (Battery Saver on after boot): Android keeps Battery Saver on across a reboot (low_power_sticky), so one that Thor
+    # Tuner turned on for standby/sleep came back at boot with nobody to turn it off. ThorGov leaves saver.ours while its saver is on
+    [ -f $D/saver.ours ] && { cmd power set-mode 0 >/dev/null 2>&1; rm -f $D/saver.ours; log "boot: Battery Saver that Thor Tuner had turned on is off again"; }
     if ! command -v magisk >/dev/null 2>&1; then                 # no Magisk: run the post-fs-data overlays ourselves
       sh $M/post-fs-data.sh >/dev/null 2>&1
       [ "$speaker" = 1 ] && setprop ctl.restart audioserver     # overlay bound late; make audioserver re-read it
@@ -412,7 +603,7 @@ case "$1" in
       CLASSPATH=$M/thorgov.dex taskset 6 app_process / ThorGov >>$D/gov.out 2>&1; r=$?
       [ $r = 3 ] && { log "gov: another governor daemon is already running, this loop stops"; break; }   # its instance lock (/dev/tt_gov.lock)
       [ $r = 4 ] && { log "gov: unsupported hardware (see gov.log), governor not started"; break; }
-      log "gov daemon exited ($r), restarting"; sleep 5; done ;;
+      log "gov daemon exited ($r), restarting"; crash_note governor $r $D/gov.out; sleep 5; done ;;
   _dsploop) dsp_loop ;;
   _ramloop) ram_loop ;;
   _sched) sched_loop ;;
@@ -433,6 +624,19 @@ case "$1" in
     done < $M/recommended_frosty.prop
     rm -f $D/rec.out; log "recommended: $rec_n changed"; echo $rec_r ;;
   status) json_status $2 ;;
+  health) health ;;
+  battery) batt_json ;;
+  openpage) p=$(cat $D/open_page 2>/dev/null); rm -f $D/open_page; case "$p" in *[!a-z]*|'') ;; *) echo "$p" ;; esac ;;
+  crashes) crashes $2 $3 ;;
+  report) case "$2" in pkgs) rep_pkgs ;; make) rep_make ;; *) echo "bad request" ;; esac ;;
+  repair) case "$2" in all|config|kernel|gov|dsp|sched|watch|frosty) repair $2 ;; *) echo "bad part" ;; esac ;;
+  sessions)  # performance history (ThorGov writes $D/sessions): list = index.tsv newest first | clear | <id> = that session's 2 s rows
+    case "$2" in
+      ''|list) [ -f $D/sessions/index.tsv ] && sed '1!G;h;$!d' $D/sessions/index.tsv; true ;;
+      clear) rm -rf $D/sessions; log "history cleared"; echo ok ;;
+      *[!0-9]*) echo "bad id"; exit 1 ;;
+      *) cat $D/sessions/$2.csv 2>/dev/null || echo "none" ;;
+    esac ;;
   set) cmd_set "$2" "$3" ;;
   fset) cmd_fset "$2" "$3" ;;
   run)
@@ -487,6 +691,10 @@ case "$1" in
   share) gal_ok "$2" || { echo "bad path"; exit 1; }; u=$(gal_uri "$2"); [ -z "$u" ] && { am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$2" >/dev/null 2>&1; echo "not in the media library yet, try again"; exit 0; }
     case $2 in *.mp4) ty=video/mp4 ;; *) ty=image/png ;; esac
     am start -a android.intent.action.SEND -t $ty --eu android.intent.extra.STREAM $u --grant-read-uri-permission -f 0x10000000 >/dev/null 2>&1 && echo ok || echo "no app to share with" ;;
+  gopen|gsetas) gal_ok "$2" || { echo "bad path"; exit 1; }; u=$(gal_uri "$2"); [ -z "$u" ] && { am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$2" >/dev/null 2>&1; echo "not in the media library yet, try again"; exit 0; }
+    case $2 in *.mp4) ty=video/mp4 ;; *) ty=image/png ;; esac   # v5.6 Thor Manager gallery: open in the gallery app / "Set as" (wallpaper, contact photo...)
+    a=android.intent.action.VIEW; [ "$1" = gsetas ] && a=android.intent.action.ATTACH_DATA
+    am start -a $a -d $u -t $ty --grant-read-uri-permission -f 0x10000001 >/dev/null 2>&1 && echo ok || echo "no app for that" ;;
   gdel) gal_ok "$2" || { echo "bad path"; exit 1; }; u=$(gal_uri "$2"); rm -f "$2"; [ -n "$u" ] && content delete --uri $u >/dev/null 2>&1; log "gallery: deleted ${2##*/}"; echo ok ;;
   fgdll)  # Lossless Scaling's Lossless.dll for frame generation (user 2026-12-12: set it from the app): status | set <file> (picked in the app) | find
     f=$D/Lossless.dll; z=nozygisk; case "$(getprop ro.dalvik.vm.native.bridge)" in *zygisk*) z=zygisk ;; esac
@@ -499,5 +707,5 @@ case "$1" in
         cp "$src" $f.new && chmod 600 $f.new && mv $f.new $f && { log "frame generation: Lossless.dll installed ($sz bytes)"; echo "ok $sz $z"; } || echo "copy failed" ;;
       *) if [ -s $f ]; then echo "ok $(stat -c %s $f) $z"; else echo "none 0 $z"; fi ;;
     esac ;;
-  *) echo "usage: tt.sh boot|status [full]|set k v|fset K v|run clean|dexopt|trim|relearn|list get|set name|bg list|set|log|flog|glog|rlog|learned|theme [name]|sys get|set k v|gallery|share f|gdel f|fgdll [set f|find]" ;;
+  *) echo "usage: tt.sh boot|status [full]|set k v|fset K v|run clean|dexopt|trim|relearn|list get|set name|bg list|set|log|flog|glog|rlog|learned|theme [name]|sys get|set k v|gallery|share f|gdel f|fgdll [set f|find]|sessions [id|clear]|health|repair part|report pkgs|make|crashes [new|ack n|add]" ;;
 esac

@@ -104,7 +104,7 @@ public class ThorDsp {
             if (tick++ % 3 == 0) try { String ps = (String) gs.invoke(null, cr, "thor_dsp_preset"); if (ps == null || !Arrays.asList("bass", "voice", "night").contains(ps)) ps = "std";
                 if (!ps.equals(preset)) { preset = ps; lastVol = -1; System.out.println("preset " + ps); } } catch (Throwable t) { }
             boolean want = onSpeaker(am), ok = false;
-            if (dp != null) try { ok = dp.getEnabled() && dp.hasControl(); } catch (Throwable t) {}
+            if (dp != null) try { ok = dp.getEnabled() && dp.hasControl(); if (!ok && fails == 0) System.out.println(System.currentTimeMillis() + " lost the effect (enabled=" + dp.getEnabled() + ", control=" + dp.hasControl() + ")"); } catch (Throwable t) { System.out.println(System.currentTimeMillis() + " effect gone: " + t); }
             long now = System.currentTimeMillis();
             if (want && !ok && now >= retryAt) { // first start, audioserver restart, or another app took the effect
                 if (dp != null) try { dp.release(); } catch (Throwable t) {}

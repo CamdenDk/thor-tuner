@@ -1,5 +1,5 @@
 package android.view;
-public class View {
+public class View { public int getVisibility() { return 0; }
   public ViewGroup.LayoutParams getLayoutParams() { return null; }
   public View(android.content.Context c) {}
   public interface OnTouchListener { boolean onTouch(View v, MotionEvent e); }

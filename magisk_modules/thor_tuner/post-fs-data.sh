@@ -2,7 +2,8 @@
 M=${0%/*}; D=/data/adb/thor_tuner
 # Magisk only runs executable service.d / post-fs-data.d scripts; /data/adb perms get reset to 666 (seen after re-root),
 # which silently stopped the OLED theme, wallpaper keeper and home guard. post-fs-data runs before service.d.
-chmod 755 /data/adb/service.d /data/adb/post-fs-data.d /data/adb/service.d/*.sh /data/adb/post-fs-data.d/*.sh 2>/dev/null
+# v5.6 audit: only our own scripts (it made every script there executable, other modules' and the user's disabled ones too)
+chmod 755 /data/adb/service.d 2>/dev/null; for f in thor_oled_theme thor_haptics_fix thor_home_guard thor_net_opt thor_wallpaper_keep; do [ -f /data/adb/service.d/$f.sh ] && chmod 755 /data/adb/service.d/$f.sh; done
 . $M/config.default; [ -f $D/config.prop ] && . $D/config.prop
 
 # Speaker tweak: audio overlays bind-mounted here (not magic mount) so the app can switch them; takes effect on reboot.

@@ -64,6 +64,12 @@ input[type=number]{width:76px;font-family:var(--mono)}
 .btn:active{opacity:.7}
 .btns{display:flex;gap:10px;flex-wrap:wrap;padding:12px 0 4px}
 .meta{color:var(--dim);font-size:12.5px;padding-top:6px}
+.ib{width:18px;height:18px;padding:0;border-radius:50%;border:1px solid var(--line2);background:none;color:var(--dim);font:700 10.5px/16px Inter;margin-left:8px;vertical-align:1px;cursor:pointer;outline:none;transition:background .2s,color .2s,border-color .2s}
+.ib.on{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}.ib:active{transform:scale(.9)}
+.info{margin-top:7px;padding:9px 11px;border-radius:10px;background:#0f0f0f;border:1px solid var(--line);font-size:12.5px;line-height:1.5;color:var(--dim);animation:pin .3s var(--ez) both}
+.info .kv{display:flex;gap:6px 16px;flex-wrap:wrap;margin-top:5px}.info .kv span{white-space:nowrap}.info b{color:var(--text);font-weight:600}
+mark.hl{background:rgba(255,255,255,.16);background:color-mix(in srgb,var(--acc,#fff) 32%,transparent);color:inherit;border-radius:3px;padding:0 1px;box-shadow:0 0 0 1px color-mix(in srgb,var(--acc,#fff) 40%,transparent)}
+.lnk{color:var(--text);text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px;cursor:pointer}.lnk:active{opacity:.6}
 textarea{width:100%;height:130px;background:#000;color:var(--text);border:1px solid var(--line2);border-radius:8px;padding:9px;font:12.5px/1.5 var(--mono);resize:vertical;outline:none;margin-top:6px}
 pre{background:#000;border:1px solid var(--line);border-radius:8px;padding:10px;font:11.5px/1.55 var(--mono);color:#bdbdbd;max-height:420px;overflow:auto;white-space:pre-wrap;margin-top:8px}
 .note{border:1px solid #3a3a3a;border-radius:12px;padding:11px 14px;margin-bottom:14px;font-size:13.5px;display:none}
@@ -137,7 +143,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 /* gallery */
 .ggrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
 .thumb{position:relative;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:#0b0b0b;border:1px solid var(--line);transition:transform .12s}
-.thumb img,.thumb video{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.thumb img,.thumb video{width:100%;height:100%;object-fit:cover;object-position:top;display:block;pointer-events:none}
 .thumb .cap{position:absolute;left:0;right:0;bottom:0;padding:16px 9px 6px;background:linear-gradient(transparent,rgba(0,0,0,.85));font-size:11.5px;color:#ddd}
 .thumb .play{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px;border-radius:50%;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center}
 .thumb .play::after{content:"";border-left:14px solid #fff;border-top:9px solid transparent;border-bottom:9px solid transparent;margin-left:4px}
@@ -285,6 +291,7 @@ body.bot{padding:10px 12px 12px;gap:8px;overflow:hidden;font-size:13px}
 const CATS=[
  {id:"dash",ic:"◉",name:"Home"},
  {id:"gallery",ic:"▣",name:"Gallery"},
+ {id:"history",ic:"▤",name:"History"},
  {id:"theme",ic:"◑",name:"System theme"},
  {id:"system",ic:"⚙",name:"System"},
  {id:"perf",ic:"◎",name:"Performance",sub:"System-wide. Thor Tuner runs clocks, cores, memory and heat by itself: it learns every game and adapts while you play. To take over one game's CPU, GPU, cores or memory, open Thor Manager (AYN button) > Game settings > Performance.",learned:true,cards:[
@@ -292,7 +299,10 @@ const CATS=[
    ["t","gov","Autopilot","Picks the lowest CPU and GPU clocks that keep every frame on time, per game, live. Parks spare cores and puts the game first. Keeps the Thor under the heat limit"],
    ["t","launch_boost","Fast app launches","Apps and games open at full CPU speed, then drop back to cool clocks"],
    ["t","mem_tune","Memory tuning","Faster page reclaim; closes cached apps if a game runs short of RAM"],
-   ["t","ram_boost","RAM boost","Frees cache and GPU-usable RAM for games in the RAM boost list"]]],
+   ["t","ram_boost","RAM boost","Frees cache and GPU-usable RAM for games in the RAM boost list"],
+   ["t","core_park","Park spare cores","Cores a game doesn't need are switched off while it runs",null,{parent:"gov"}],
+   ["t","game_prio","Game first","Background apps get less CPU while a game runs",null,{parent:"gov"}],
+   ["t","gov_floor","Steady clocks","Busy cores never drop to idle mid-game: fewer hitches, a little more power",null,{parent:"gov"}]]],
   ["Refresh rate",[
    ["t","gov_hz","Per-game refresh rate","Follows Thor Manager or the per-app list; heat never changes it"]],
    [["Relearn all games","run relearn"]]],
@@ -370,7 +380,8 @@ const CATS=[
    ["f","SOO_KILL_PANEL_LPM","Panel low-power mode","","",{parent:"ENABLE_SCREEN_OFF_OPT"}],
    ["f","SOO_RESTORE_ON_UNLOCK","Restore on unlock","","",{parent:"ENABLE_SCREEN_OFF_OPT"}],
    ["f","SOO_CONN_DELAY","Delay (min)","","num",{parent:"ENABLE_SCREEN_OFF_OPT"}],
-   ["f","SOO_RAM_CLEAN_MODE","RAM clean","",["off","safe","aggressive","extreme"],{parent:"ENABLE_SCREEN_OFF_OPT"}]]],
+   ["f","SOO_RAM_CLEAN_MODE","RAM clean","",["off","safe","aggressive","extreme"],{parent:"ENABLE_SCREEN_OFF_OPT"}],
+   ["f","SOO_RAM_CLEAN_DELAY","RAM clean after (min)","Minutes after screen off, when RAM clean is on","num",{parent:"ENABLE_SCREEN_OFF_OPT"}]]],
   ["Battery saver",[
    ["f","ENABLE_BATTERY_SAVER","Battery saver tuner","Chooses what Android's Battery Saver does"],
    ["f","BSS_FORCE_STANDBY","Force standby","","",{parent:"ENABLE_BATTERY_SAVER"}],
@@ -419,6 +430,7 @@ const CATS=[
    ["f","DISABLE_PAYMENTS","Freeze payments","Wallet, Google Pay, NFC"],
    ["f","DISABLE_WEARABLES","Freeze wearables","Wear OS, Google Fit"],
    ["f","DISABLE_GAMES","Freeze Play Games","Play Games services"]]]]},
+ {id:"health",ic:"✚",name:"Health"},
  {id:"bg",ic:"◐",name:"Apps"},
  {id:"log",ic:"≡",name:"Logs"}];
 // Recommended values (recommended.prop / recommended_frosty.prop): each row says Recommended or Optional
@@ -428,6 +440,7 @@ const $=q=>document.querySelector(q),$$=q=>document.querySelectorAll(q);
 function tt(a,stdin){return new Promise(r=>{const id=++seq;cbs[id]=r;Root.tt(id,a,stdin||null)})}
 function done(id,o){const f=cbs[id];delete cbs[id];f&&f(o)}
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),1900)}
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]); // v5.6 audit: app names, ROM and file names are not ours: never raw into innerHTML (this page has a root bridge)
 function el(h){const d=document.createElement("div");d.innerHTML=h.trim();return d.firstChild}
 function val(kind,k){return kind==="f"?S.fr[k]:S[k]}
 function ago(ts){if(!ts)return"never";const d=Math.floor((S.now-ts)/86400);return d<1?"today":d+" day"+(d>1?"s":"")+" ago"}
@@ -446,6 +459,8 @@ const IP={dash:'<path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 15l4-5"/><circle cx
  privacy:'<path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/>',
  bg:'<rect x="4" y="4" width="6" height="6" rx="1.6"/><rect x="14" y="4" width="6" height="6" rx="1.6"/><rect x="4" y="14" width="6" height="6" rx="1.6"/><rect x="14" y="14" width="6" height="6" rx="1.6"/>',
  log:'<path d="M9 6h11M9 12h11M9 18h7M4.5 6h.1M4.5 12h.1M4.5 18h.1"/>',
+ history:'<path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/>',
+ health:'<path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>',
  tour:'<circle cx="12" cy="12" r="9"/><path d="M9.6 9.5a2.5 2.5 0 0 1 4.7 1.2c0 1.8-2.3 2-2.3 3.5M12 17.2v.1"/>',
  rec:'<path d="M12 3l2.3 5.4L20 9l-4.3 3.9L17 19l-5-3-5 3 1.3-6.1L4 9l5.7-.6z"/>',search:'<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
  bolt:'<path d="M13 2.5L5.5 13.5h5.5L10 21.5l8.5-11.5h-6z" fill="currentColor" stroke="none"/>'};
@@ -481,12 +496,70 @@ function control(kind,k,extra){
   if(extra==="preview")return`<div class="ledpv"><i></i><i></i></div>`;
   if(extra==="num")return`<div class="step"><button data-d="-1">−</button><input type="number" min="${NUMR[k]?NUMR[k][0]:1}" max="${NUMR[k]?NUMR[k][1]:365}" data-kind="${kind}" data-k="${k}"><button data-d="1">+</button></div>`;
   return`<input type="checkbox" class="sw" data-kind="${kind}" data-k="${k}">`}
+// v5.6 setting info (the "i" next to a setting): [what it does in plain words, impact]. Now and Recommended come from the live values
+const INFO={gov:["Instead of running the chip flat out, Thor Tuner watches every frame and gives the game just enough speed. Same smoothness, less heat and power.","Cooler, longer battery, same fps"],
+ launch_boost:["Opening an app is the moment you notice slowness, so the CPU goes to full speed for a few seconds, then calms down.","Faster opening, tiny battery cost"],
+ mem_tune:["Android frees memory sooner and closes apps you left in the background when a game needs room.","Fewer stutters in big games"],
+ ram_boost:["Before a listed game starts, memory held by caches is handed back so the game and its graphics get more room.","Fewer stutters and reloads"],
+ gov_hz:["Each game gets the refresh rate set for it (60 or 120 Hz). Heat never lowers it behind your back.","120 Hz smoother, 60 Hz saves battery"],
+ gov_fan:["The fan follows the temperature: faster when hot, and it slows down gently so it doesn't keep changing pitch.","Quieter when cool, cooler when busy"],
+ fan_profile:["How eager the fan is. Quiet lets the Thor run a bit warmer; Cool spins up earlier.","Noise against temperature"],
+ temp_limit:["The hottest the Thor may get. Before it's reached the fan speeds up, then the screen dims a little, then clocks come down.","Lower = cooler to hold, maybe fewer fps"],
+ ENABLE_KERNEL_TWEAKS:["Small changes to how Linux shares the CPU, and switches off debug features nobody uses on a handheld.","Slightly smoother, slightly better battery"],
+ ENABLE_RAM_OPTIMIZER:["Tunes when memory is cleaned up and written to storage, so there's free memory before a game asks for it.","Fewer hitches when memory is tight"],
+ MULTITASK_ENABLED:["Decides how many apps Android keeps ready in the background. More = faster switching, less = more memory for the game.","Switching speed against game memory"],
+ ENABLE_BLUR_DISABLE:["The frosted-glass blur behind menus and the shade is turned off. Menus look flat, the GPU does less.","Less GPU work, small battery gain"],
+ ENABLE_SYSTEM_PROPS:["Hidden Android switches for logging and profiling are turned off.","Small battery and speed gain"],
+ ENABLE_LOG_KILLING:["Android constantly writes logs nobody reads. This stops them.","Less background work. Off makes bug reports harder"],
+ bottom_blank:["When the app on top doesn't use the bottom screen, it goes black so it doesn't waste power. Double tap to wake it.","Saves battery"],
+ bottom_dash:["Instead of going black, the bottom screen shows live fps, clocks, temperatures and battery while you play.","Handy info, a little more power than black"],
+ bottom_pause:["The Thor's launcher keeps drawing under dual-screen emulators. This pauses it.","Less GPU work in DS/3DS games"],
+ standby:["Left alone for a while, both screens show just the time and battery on black, at the lowest clocks. Any button brings it back.","Big battery saving when idle"],
+ speaker:["Clearer, louder speakers: an equaliser, a compressor that evens out loud and quiet parts, and a limiter so it never distorts.","Louder, clearer sound"],
+ gov_sleep:["With the screen off, clocks drop to the minimum and spare cores park.","Less drain while asleep"],
+ sleep_saver:["A few seconds after the screen goes off, radios and sensors switch off and Android goes into deep idle. Everything comes back when you wake it.","Much less drain while asleep; no notifications until wake"],
+ sleep_freeze:["Closing the lid freezes the game where it is, so it uses no power until you open it.","No drain from the game. Online games may disconnect"],
+ lid_guard:["If something wakes the Thor while the lid is closed, it goes straight back to sleep.","Stops drain from accidental wakes"],
+ ENABLE_DEEP_DOZE:["Android's power saving for idle apps, made stronger: apps wake up less and hold the CPU awake less.","Better standby battery. Some notifications come late"],
+ ENABLE_CUSTOM_APP_DOZE:["Apps you list lose their 'always allowed to run' pass and nap like everything else.","Better battery from those apps"],
+ ENABLE_SCREEN_OFF_OPT:["Turns off the radios and sensors you pick while the screen is off.","Less drain while asleep"],
+ ENABLE_BATTERY_SAVER:["Picks what Android's Battery Saver switches off when it's on.","Stronger Battery Saver"],
+ wifi_lowlatency:["Wi-Fi normally naps between packets to save power. During games it stays awake, so ping is lower and steadier.","Lower ping in online games, ~0.3 W while playing"],
+ tcp_tune:["Bigger network buffers and quicker connection setup, so downloads are faster and ping spikes are rarer.","Faster downloads, steadier online games"],
+ fq_codel:["When something downloads, game traffic no longer waits behind it in the Wi-Fi queue.","Low ping even during downloads"],
+ io_sched:["Changes the order storage reads are handled so small, urgent reads (a game loading a texture) don't wait.","Fewer loading hitches"],
+ io_tune:["Storage reads ahead a bigger chunk at a time, which suits big game and ROM files.","Faster loading"],
+ dexopt_auto:["Apps are turned into fast native code in the background while the Thor is idle, instead of while you use them.","Apps start and run faster"],
+ dexopt_mode:["How much of each app gets compiled. Speed = everything (faster, more storage); profile = only what you use.","Speed against storage space"],
+ dexopt_install:["Compiles an app right after it's installed. Not needed if Compile when idle is on.","Faster first launch, brief heat after installs"],
+ art_props:["Compiling apps runs on the small cores only, so it never heats up the big ones you game on.","Cooler while apps compile"],
+ clean_auto:["While the Thor sleeps, caches, old logs and leftovers are cleared on a schedule. A notification says how much was freed.","More free storage"],
+ clean_empty_dirs:["Removes empty folders. Some emulators expect their empty folders, so it's off by default.","Tidier storage"],
+ clean_trim:["Tells the storage which blocks are free so it stays fast over time.","Keeps storage fast"],
+ ENABLE_KILL_TRACKING:["Google's tracking and usage reporting settings are switched off.","More privacy, less background work"],
+ DISABLE_TELEMETRY:["Google's ads, tracking and analytics services are frozen (not deleted).","Privacy and battery. Turn off to undo"],
+ DISABLE_BACKGROUND:["Background updaters, font sync and device management are frozen.","Battery. Some auto-updates stop"],
+ DISABLE_LOCATION:["Location helpers (geofencing, places, activity recognition) are frozen.","Battery and privacy. Location-based features stop"],
+ DISABLE_CONNECTIVITY:["Nearby, Cast and Quick Share are frozen.","Battery. Those features stop until turned off"],
+ DISABLE_CLOUD:["Google sync, backup, autofill and check-in are frozen.","Battery. Backups and sync stop"],
+ DISABLE_PAYMENTS:["Wallet, Google Pay and NFC payments are frozen.","Battery. Tap to pay stops"],
+ DISABLE_WEARABLES:["Wear OS and Google Fit services are frozen.","Battery. Watches won't connect"],
+ DISABLE_GAMES:["Google Play Games services are frozen.","Battery. Games using Play Games sign-in or cloud saves may complain"],
+ pad_layout:["Nintendo games use the layout printed on the buttons; other games get Xbox/PlayStation; apps stay as they are.","Right buttons in every game"],
+ home_kill:["An AYN press or Home fully closes the game instead of leaving it in the background.","Frees memory; the game restarts next time"],
+ core_park:["While a game runs, CPU cores it doesn't need are switched off instead of idling.","Less heat and power"],
+ game_prio:["Apps in the background get a smaller share of the CPU while you play, so they can't steal time from the game.","Fewer stutters from background work"],
+ gov_floor:["A core that is busy in a game is never allowed to drop all the way to idle between frames, so the next frame doesn't start slow.","Fewer hitches, a little more power"],
+ bottom_keys:["Typing happens on the bottom screen, so the keyboard doesn't cover the app on top.","Full top screen while typing"]};
+function infoHtml(kind,k,extra){const i=INFO[k],v=val(kind,k),r=REC[k],nm=x=>x===undefined||x===""?"-":Array.isArray(extra)?x:x==="1"&&extra!=="num"?"On":x==="0"&&extra!=="num"?"Off":x;
+  return `<div class="info">${i?`<div>${i[0]}</div>`:""}<div class="kv"><span>Now <b>${esc(nm(v))}</b></span>${r!==undefined?`<span>Recommended <b>${esc(nm(r))}</b></span>`:""}${i&&i[1]?`<span>Impact <b>${i[1]}</b></span>`:""}</div></div>`}
 function settingsCard(title,rows,btns,last){
   const card=el(`<div class="card"><h3>${title}</h3></div>`);
   for(const [kind,k,label,desc,ex,opt] of rows){
     const extra=Array.isArray(ex)||["num","color","colorx","preview"].includes(ex)?ex:null,rb=ex==="reboot",p=opt&&opt.parent||"";
     const r=REC[k],rt=r===undefined||extra==="num"&&!p?"":r==="0"?'<span class="tag">optional</span>':r==="1"||extra==="num"?'<span class="tag rec">recommended</span>':'<span class="tag rec">rec: '+r+'</span>';
-    card.appendChild(el(`<div class="row${p?" child":""}" data-parent="${p}" data-pkind="${kind}"><span class="badge">APPLIED ✓</span><div class="t"><div>${label}${rb?'<span class="tag">reboot</span>':""}${rt}</div>${desc?`<small>${desc}</small>`:""}</div>${control(kind,k,extra)}</div>`));
+    card.appendChild(el(`<div class="row${p?" child":""}" data-parent="${p}" data-pkind="${kind}"><span class="badge">APPLIED ✓</span><div class="t"><div>${label}<button class="ib" aria-label="About this setting">i</button>${rb?'<span class="tag">reboot</span>':""}${rt}</div>${desc?`<small>${desc}</small>`:""}</div>${control(kind,k,extra)}</div>`));
+    const ib=card.lastChild.querySelector(".ib"),tx=card.lastChild.querySelector(".t");ib.onclick=e=>{e.stopPropagation();buzz(8);const o=tx.querySelector(".info");if(o){o.remove();ib.classList.remove("on")}else{tx.insertAdjacentHTML("beforeend",infoHtml(kind,k,extra));ib.classList.add("on")}};
   }
   if(btns){const b=el(`<div class="btns"></div>`);for(const [l,a] of btns){const x=el(`<button class="btn sec">${l}</button>`);x.onclick=()=>tt(a).then(()=>{toast(l.endsWith(" now")?l.replace(" now","")+" started":"Done");setTimeout(refresh,1500)});b.appendChild(x)}card.appendChild(b);if(last)card.appendChild(el(`<div class="meta" data-last="${last}"></div>`))}
   return card}
@@ -509,6 +582,8 @@ function showNow(){
   const C=$("#content");C.innerHTML="";C.scrollTop=0;C.dataset.page=cur;
   if(cur==="dash")return dashboard(C);
   if(cur==="gallery")return gallery(C);
+  if(cur==="history")return historyPage(C);
+  if(cur==="health")return healthPage(C);
   if(cur==="theme")return themePage(C);
   if(cur==="system")return systemPage(C);
   if(cur==="log")return logs(C);
@@ -516,9 +591,10 @@ function showNow(){
   let c=CATS.find(x=>x.id===cur);
   if(cur==="search"){ // every matching setting, grouped by page and card
     const cards=[];for(const p of CATS)for(const [t,rows] of p.cards||[]){const m=rows.filter(r=>norm(r[2]+" "+r[3]+" "+t).includes(norm(query)));if(m.length)cards.push([p.name+" · "+t,m])}
-    c={name:"Search",sub:cards.length?"":"No setting matches “"+query+"”.",cards}}
+    c={name:"Search",sub:cards.length?"":"No setting matches “"+esc(query)+"”.",cards}}
   head(C,c.name,c.sub);
   C.appendChild(el(`<div class="note" id="rb"><b>Reboot needed</b> for changes marked "reboot".</div>`));
+  if(c.id==="battery"){const bx=el(`<div></div>`);C.appendChild(bx);batteryCards(bx)}
   const g=el(`<div class="cols"></div>`);C.appendChild(g);
   const col=[...Array(C.clientWidth>=600&&c.cards.length>1?2:1)].map(()=>g.appendChild(document.createElement("div"))),h=col.map(()=>0);
   for(const [title,rows,btns,last] of c.cards){const i=h.indexOf(Math.min(...h));h[i]+=2+rows.filter(r=>!(r[5]&&r[5].parent)).length+rows.filter(r=>r[5]&&r[5].parent).length*.6+(btns?2:0);col[i].appendChild(settingsCard(title,rows,btns,last))}
@@ -526,7 +602,21 @@ function showNow(){
   if(c.lists){const l=listsCard(c.lists);l.style.marginTop="12px";C.appendChild(l)}
   $$("[data-k]").forEach(i=>i.onchange=()=>setKey(i));
   wireControls(C);$("#rb").style.display=reboot?"block":"none";render();
+  if(cur==="search"){const k=norm(query),X=[...SYSR.map(r=>[r[1],r[2],"system"]),["System theme","Colour presets for the whole Thor","theme"],["Animation speed","How fast windows and transitions move","theme"],
+      ["Send crash logs to developer","Crash logs sent automatically, personal info taken out","health"],["Report a problem","Logs in one zip for a GitHub issue","health"],["Repair","Fix parts that stopped working","health"],
+      ["Battery health","Capacity, charging, gaming time left, drain, sleep","battery"]].filter(x=>norm(x[0]+" "+x[1]).includes(k));
+    if(X.length){const h=C.querySelector(".sub");if(h&&!c.cards.length)h.textContent="";const o=el(`<div class="card" style="margin-top:12px"><h3>On other pages</h3></div>`);
+      for(const [n,d,p] of X){const r=el(`<div class="row"><div class="t"><div>${esc(n)}</div><small>${esc((CATS.find(x=>x.id===p)||{}).name||"")} · ${esc(d)}</small></div><button class="btn sec">Open</button></div>`);r.querySelector("button").onclick=()=>go(p);o.appendChild(r)}
+      C.appendChild(o)}
+    hilite(C,query)}
 }
+// v5.6 search highlighting: the matched words in each result's name, description and card title ("wifi" marks "Wi-Fi", like the search)
+function hilite(root,q){const k=norm(q);if(!k)return;const re=new RegExp(k.split("").map(ch=>ch.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("[^a-z0-9]*"),"gi");
+  const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{acceptNode:n=>{const p=n.parentElement;return p&&p.closest(".t,h3")&&!p.closest("mark,select,option,button,input")?1:2}}),ns=[];
+  while(w.nextNode())ns.push(w.currentNode);
+  for(const n of ns){const t=n.nodeValue;re.lastIndex=0;if(!re.test(t))continue;re.lastIndex=0;const f=document.createDocumentFragment();let i=0,m;
+    while((m=re.exec(t))&&m[0]){f.append(t.slice(i,m.index));const e=document.createElement("mark");e.className="hl";e.textContent=m[0];f.append(e);i=m.index+m[0].length}
+    f.append(t.slice(i));n.replaceWith(f)}}
 async function setKey(i){
   const v=i.type==="checkbox"?(i.checked?1:0):i.type==="color"?i.value.slice(1).toLowerCase():i.value,f=i.dataset.kind==="f";
   const nr=NUMR[i.dataset.k]||[1,365];if(i.type==="number"&&!(+v>=nr[0]&&+v<=nr[1])){toast(nr[0]+" to "+nr[1]);fb(i,false);return}
@@ -560,12 +650,140 @@ async function bgApps(C){
   rows.sort((a,b)=>(names[a[0]]||a[0]).localeCompare(names[b[0]]||b[0]));
   card.innerHTML=`<h3>Apps · ${rows.length}</h3><div class="row" style="border-top:0;color:var(--mute);font-size:12px"><div class="t"></div><span style="width:46px;text-align:center">Battery</span><span style="width:46px;text-align:center">Data</span></div>`;
   for(const [p,u,b,d] of rows){
-    const r=el(`<div class="row" data-app="${(names[p]||"")+" "+p}"><div class="t"><div>${names[p]||p}</div><small>${p}</small></div><input type="checkbox" class="sw" data-w="bat"${b==="1"?" checked":""}><input type="checkbox" class="sw" data-w="data"${d==="1"?" checked":""}></div>`);
+    const r=el(`<div class="row" data-app="${esc((names[p]||"")+" "+p)}"><div class="t"><div>${esc(names[p]||p)}</div><small>${esc(p)}</small></div><input type="checkbox" class="sw" data-w="bat"${b==="1"?" checked":""}><input type="checkbox" class="sw" data-w="data"${d==="1"?" checked":""}></div>`);
     r.querySelectorAll("input").forEach(i=>i.onchange=async()=>{i.disabled=true;const o=(await tt(`bg set ${p} ${i.dataset.w} ${i.checked?1:0}`)).trim();i.disabled=false;if(o!=="ok"){i.checked=!i.checked;toast(o)}else toast((names[p]||p)+": background "+(i.dataset.w==="bat"?"battery":"data")+(i.checked?" on":" off"))});
     card.appendChild(r);
   }
   q.oninput=()=>{const v=q.value.toLowerCase();card.querySelectorAll("[data-app]").forEach(r=>r.style.display=r.dataset.app.toLowerCase().includes(v)?"":"none")};
+  if(window.bgFind){q.value=bgFind;bgFind="";q.oninput()} // v5.6: from the Battery page's drain list
 }
+// ---- Battery (v5.6): health over time, charging, gaming time left, apps draining in the background, battery used in sleep
+const hmin=m=>{m=Math.max(0,Math.round(m));return m>=60?Math.floor(m/60)+" h "+(m%60?m%60+" min":""):m+" min"};
+async function batteryCards(C){
+  let B;try{B=JSON.parse(await tt("battery"))}catch(e){return}
+  const g=el(`<div class="grid" style="margin-bottom:12px"></div>`);C.appendChild(g);
+  const chg=/Charging|Full/.test(B.status),w=Math.abs(B.ua*B.uv)/1e12,hp=B.design>0?B.full/B.design*100:0,wh=B.pct/100*B.full/1e6*3.87,gw=B.game_w>0.5?B.game_w:0;
+  const a=el(`<div class="card" style="grid-column:1/-1"><h3>Battery</h3><div class="tiles">${tile("bh","Health")}${tile("bc","Charge")}${tile("bw",chg?"Charging":"Using")}${tile("bt","Temperature")}${tile("bg","Gaming time left")}</div><div class="meta" id="bhm"></div></div>`);g.appendChild(a);
+  setT("bh",hp?Math.round(hp)+"%":"-",B.full?`${Math.round(B.full/1000)} of ${Math.round(B.design/1000)} mAh`:"");
+  setT("bc",B.pct+"%",B.cycles>=0?B.cycles+" charge cycle"+(B.cycles===1?"":"s"):"");
+  setT("bw",w.toFixed(1)+" W",chg?(B.status==="Full"?"full":B.ttf>0?"full in "+hmin(B.ttf/60):""):(B.ua/1000).toFixed(0).replace("-","")+" mA");
+  setT("bt",(B.temp/10).toFixed(0)+"°C",B.temp>=450?"hot: charging slows down":B.temp>=400?"warm":"normal",B.temp>=450?"hot":"");
+  setT("bg",gw?hmin(wh/gw*60):"-",gw?`at ${gw.toFixed(1)} W, your recent games`:"play a game unplugged to learn it");
+  const H=B.hist||[];let hm="Health is the charge the battery holds now against when it was new. Under 80% it's worn.";
+  if(H.length>1){const d=(H[H.length-1][1]-H[0][1])/B.design*100;hm+=` Since ${H[0][0]}: ${d>=0?"+":""}${d.toFixed(1)}%.`}
+  $("#bhm").textContent=hm;
+  // apps draining in the background (last 24 h) and battery used while asleep
+  const pk=[...new Set([...(B.drain||[]).map(x=>x[0]),...(B.sleeps||[]).flatMap(x=>String(x[5]||"").split(",").filter(Boolean).map(y=>y.split(":")[0]))])];
+  let nm={};try{nm=JSON.parse(Root.labels(pk.join(",")))}catch(e){}const N=p=>nm[p]||p;
+  const d=el(`<div class="card"><h3>Draining in the background</h3></div>`);g.appendChild(d);
+  if(!(B.drain||[]).length)d.appendChild(el(`<div class="meta" style="padding:0">No app used much CPU in the background in the last 24 hours.</div>`));
+  for(const [p,sec,n] of B.drain||[]){const r=el(`<div class="row"><div class="t"><div>${esc(N(p))}</div><small>${hmin(sec/60)} of CPU in the background · last 24 h</small></div><button class="btn sec">Background</button></div>`);
+    r.querySelector("button").onclick=()=>{window.bgFind=N(p);go("bg")};d.appendChild(r)}
+  const sl=el(`<div class="card"><h3>Battery used while asleep</h3></div>`);g.appendChild(sl);
+  const S2=(B.sleeps||[]).slice().reverse();
+  if(!S2.length)sl.appendChild(el(`<div class="meta" style="padding:0">Close the lid or turn the screen off for 10 minutes: battery used while asleep shows up here.</div>`));
+  for(const [t0,t1,p0,p1,c,ap] of S2.slice(0,6)){const h=(t1-t0)/3600,used=p0-p1,r=h>0?used/h:0,top=String(ap||"").split(",").filter(Boolean)[0];
+    sl.appendChild(el(`<div class="row"><div class="t"><div>${when(t0)} · ${hmin(h*60)}</div><small>${c?"charged while asleep":`${p0}% → ${p1}% · ${used<=0?"nothing used":r.toFixed(1)+"% an hour"}`}${top?` · busiest: ${esc(N(top.split(":")[0]))}`:""}</small></div><span style="font:600 12.5px Inter;color:${!c&&r>2?"var(--hot)":"var(--ok)"}">${c?"-":r>2?"High":"Normal"}</span></div>`))}
+}
+// ---- History (v5.6, user: HIGH PRIORITY): every game session the governor recorded ($D/sessions via tt.sh sessions): frame rate, 1% and
+// 0.1% lows (from every frame's time), temperature, power and battery; per-game averages; tap a session for its report with charts
+const HX=s=>{const f=s.split("\t");return{id:+f[0],pkg:f[1],name:f[2],dur:+f[3],fps:+f[4],low1:+f[5],low01:+f[6],t:+f[7],tmax:+f[8],w:+f[9],b0:+f[10],b1:+f[11],chg:f[12]==="1",hz:+f[13],frames:+f[14],key:f[15]||f[1]}};
+const dur=s=>s>=3600?Math.floor(s/3600)+"h "+Math.floor(s%3600/60)+"m":s>=60?Math.floor(s/60)+"m "+(s%60)+"s":s+"s";
+const hTitle=x=>x.key&&x.key.includes("#")?gameName(x.key):x.name;
+const when=id=>{const d=new Date(id*1000),n=new Date();const t=d.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});return d.toDateString()===n.toDateString()?"Today "+t:new Date(n-864e5).toDateString()===d.toDateString()?"Yesterday "+t:d.toLocaleDateString([], {day:"numeric",month:"short"})+" "+t};
+// ---- Health (v5.6): every part of Thor Tuner, running / not working / off / not supported and why; repair; error reports; About
+const HST={ok:["Working","var(--ok)"],warn:["Check","#f5a524"],fail:["Not working","var(--hot)"],off:["Off","var(--mute)"],na:["Not supported","var(--mute)"]};
+let HL=null;
+async function healthGet(){HL=(await tt("health")).trim().split(/\n/).map(l=>l.split("\t")).filter(x=>x.length>=4&&HST[x[1]]).map(([id,st,nm,why,fix])=>({id,st,nm,why,fix:fix||""}));return HL}
+const hBad=L=>(L||[]).filter(x=>x.st==="fail"||x.st==="warn").length;
+async function healthPage(C){
+  head(C,"Health","What is running on this Thor and what isn't, and why. Repair fixes what it can by itself; nothing else changes.");
+  const g=el(`<div class="grid"></div>`);C.appendChild(g);
+  const c=el(`<div class="card" style="grid-column:1/-1"><h3>Status</h3><div class="meta">Checking…</div></div>`);g.appendChild(c);
+  const draw=async()=>{const L=await healthGet();if(cur!=="health")return;const n=hBad(L),fix=L.some(x=>x.fix);
+    c.innerHTML=`<h3>Status</h3><div class="meta" style="padding:0 0 6px">${n?`${n} part${n>1?"s need":" needs"} attention`:"Everything that is turned on is working"}</div>`;
+    for(const x of L){const [lab,col]=HST[x.st];
+      const r=el(`<div class="row"><span class="badge">REPAIRED ✓</span><div class="t"><div><span class="dot" style="background:${col}"></span>${esc(x.nm)}</div><small>${esc(x.why)}</small></div><span style="color:${col};font:600 12.5px Inter;white-space:nowrap">${lab}</span>${x.fix?`<button class="btn sec">Repair</button>`:""}</div>`);
+      if(x.fix)r.querySelector("button").onclick=async e=>{const b=e.currentTarget;b.disabled=true;b.textContent="Repairing…";const o=(await tt("repair "+x.fix)).trim();fb(b,o.startsWith("ok"),"repaired");setTimeout(draw,2500)};
+      c.appendChild(r)}
+    const bb=el(`<div class="btns" style="padding-top:10px">${fix?`<button class="btn">Repair all</button>`:""}<button class="btn sec">Check again</button></div>`);c.appendChild(bb);
+    const bs=bb.querySelectorAll("button");if(fix)bs[0].onclick=async e=>{e.currentTarget.disabled=true;busy("Repairing…");const o=(await tt("repair all")).trim();busy("");toast(o.startsWith("ok")?"Repaired"+(o.length>2?": "+o.slice(2).trim():""):o);setTimeout(draw,2500)};
+    bs[bs.length-1].onclick=()=>{buzz(8);c.querySelector(".meta").textContent="Checking…";draw()}};
+  draw();
+  // error report: zip in Download + a prefilled GitHub issue; the user sees the text and sends it themselves, every time
+  const rp=el(`<div class="card" style="grid-column:1/-1"><h3>Report a problem</h3><div class="meta" style="padding:0">Something not working? Make a report: logs, settings and device info in one zip, with personal info taken out (app and game names, packages, e-mail, IP and MAC addresses, serial number). You see it before anything is sent.</div><textarea placeholder="What happened? (optional)" style="height:80px;font-family:Inter"></textarea><div class="btns" style="padding-top:8px"><button class="btn">Make report</button></div><div class="rbox"></div></div>`);g.appendChild(rp);
+  rp.querySelector(".btn").onclick=()=>makeReport(rp.querySelector("textarea").value,rp.querySelector(".rbox"));
+  // crash logs: sent by themselves (scrubbed the same way) unless turned off
+  let inbox=false;try{inbox=Root.crashInbox()}catch(e){}
+  const cr=el(`<div class="card" style="grid-column:1/-1${inbox?"":";display:none"}"><h3>Crash logs</h3><div class="row"><span class="badge">APPLIED ✓</span><div class="t"><div>Send crash logs to developer</div><small>When Thor Tuner crashes, its log is sent automatically so it can be fixed. Personal info is taken out first.</small></div><input type="checkbox" class="sw"${(S.crash_send||"1")==="1"?" checked":""}></div></div>`);g.appendChild(cr);
+  const cb=cr.querySelector("input");cb.onchange=async()=>{const o=(await tt(`set crash_send ${cb.checked?1:0}`)).trim();fb(cb,o==="ok");if(o!=="ok"){toast(o);cb.checked=!cb.checked}else S.crash_send=cb.checked?"1":"0"};
+  // About: version, source, and a quiet support link (no pop-ups, nothing gated)
+  const ab=el(`<div class="card" style="grid-column:1/-1"><h3>About</h3><div class="meta" style="padding:0">Thor Tuner ${esc(S.ver||"")} · <a class="lnk" data-u="https://github.com/CamdenDk/thor-tuner/">GitHub</a> · <a class="lnk" data-u="https://ko-fi.com/camdendk">Support me on Ko-fi</a></div></div>`);g.appendChild(ab);
+  ab.querySelectorAll(".lnk").forEach(a=>a.onclick=()=>{buzz(8);if(!Root.open(a.dataset.u))toast("Couldn't open the browser")});
+}
+async function makeReport(note,box){
+  busy("Making the report…");
+  try{
+    const pk=(await tt("report pkgs")).trim();let lab={};try{lab=JSON.parse(Root.labels(pk.split(/\n/).join(",")))}catch(e){}
+    let sin=Object.entries(lab).map(([p,l])=>"L\t"+p+"\t"+String(l).replace(/[\t\r\n]/g," ")).join("\n")+"\n";
+    if(note.trim())sin+="N\t"+note.replace(/[\t\r\n]+/g," ").slice(0,3000)+"\n";
+    const o=await tt("report make",sin);busy("");
+    if(!o.startsWith("/sdcard/")){toast("Couldn't make the report");return}
+    const nl=o.indexOf("\n"),file=o.slice(0,nl).trim().split("/").pop(),body=o.slice(nl+1).trim();
+    box.innerHTML=`<div class="meta">Saved <b>Download/${esc(file)}</b>. Nothing has been sent. This is the text that goes with it:</div><pre style="max-height:260px;overflow:auto;margin-top:6px">${esc(body)}</pre><div class="btns" style="padding-top:8px"><button class="btn">Send on GitHub</button><button class="btn sec">Cancel</button></div>`;buzz(12);
+    const [sb,cb]=box.querySelectorAll("button");cb.onclick=()=>{buzz(8);box.innerHTML=""};
+    sb.onclick=()=>{const t=(note.trim()||"Error report").replace(/\s+/g," ").slice(0,70),b=body.slice(0,3000)+"\n\n**Report file**: attach `"+file+"` from the Download folder here.";
+      if(Root.open("https://github.com/CamdenDk/thor-tuner/issues/new?title="+encodeURIComponent(t)+"&body="+encodeURIComponent(b))){toast("Attach the zip on GitHub, then Submit");box.innerHTML=""}else toast("Couldn't open the browser")};
+  }catch(e){busy("");toast("Couldn't make the report")}
+}
+async function historyPage(C,open){
+  head(C,"History","Every game session: frame rate, 1% lows, temperature, power and battery. Your last 150 sessions are kept on the Thor.");
+  const L=(await tt("sessions")).trim().split(/\n/).filter(l=>/^\d+\t/.test(l)).map(HX);
+  if(cur!=="history")return;
+  if(!L.length){C.appendChild(el(`<div class="card"><h3>Sessions</h3><div class="meta" style="padding:6px 0">Nothing recorded yet. Play a game for at least 30 seconds and it shows up here.</div></div>`));return}
+  if(open){const x=L.find(s=>s.id===open);if(x)return historyReport(C,x)}
+  const g={};for(const s of L){const k=hTitle(s);(g[k]=g[k]||{k,n:0,d:0,f:0,l:0,t:0,w:0,wd:0}).n++;const a=g[k];a.d+=s.dur;a.f+=s.fps*s.dur;a.l+=s.low1*s.dur;a.t+=s.t*s.dur;if(s.w>0){a.w+=s.w*s.dur;a.wd+=s.dur}}
+  let h=`<table class="tbl"><tr><th>Game</th><th>Sessions</th><th>Played</th><th>Avg fps</th><th>1% low</th><th>Avg temp</th><th>Avg power</th></tr>`;
+  for(const a of Object.values(g).sort((x,y)=>y.d-x.d))h+=`<tr><td>${esc(a.k)}</td><td>${a.n}</td><td>${dur(a.d)}</td><td>${(a.f/a.d).toFixed(1)}</td><td>${(a.l/a.d).toFixed(1)}</td><td>${Math.round(a.t/a.d)}°C</td><td>${a.wd?(a.w/a.wd).toFixed(1)+" W":"-"}</td></tr>`;
+  const pg=el(`<div class="card" style="margin-bottom:12px"><h3>Average per game</h3>${h}</table></div>`);C.appendChild(pg);
+  const c=el(`<div class="card"><h3>Sessions · ${L.length}</h3></div>`);C.appendChild(c);
+  for(const s of L){const bd=s.chg?"charging":s.b0>=0&&s.b1>=0?(s.b0-s.b1)+"% battery":"";
+    const r=el(`<div class="row" style="cursor:pointer"><div class="t"><div>${esc(hTitle(s))}</div><small>${when(s.id)} · ${dur(s.dur)}${bd?" · "+bd:""}</small></div><span class="mono" style="text-align:right;font-size:12.5px"><b style="font-size:15px">${s.fps.toFixed(0)}</b> fps<br><span style="color:var(--dim)">1% low ${s.low1.toFixed(0)}</span></span><span style="color:var(--mute);font-size:18px">›</span></div>`);
+    r.onclick=()=>{buzz(8);const C2=$("#content");C2.innerHTML="";C2.scrollTop=0;historyReport(C2,s)};c.appendChild(r)}
+  const bx=el(`<div class="btns"><button class="btn sec">Clear history</button></div>`);c.appendChild(bx);
+  {const b=bx.querySelector("button");let arm=0;b.onclick=async()=>{if(!arm){arm=setTimeout(()=>{arm=0;b.textContent="Clear history"},4000);b.textContent="Tap again to delete every session";buzz(8);return}clearTimeout(arm);arm=0;await tt("sessions clear");toast("History cleared");show()}}
+}
+async function historyReport(C,s){
+  C.appendChild(el(`<div><h2 class="sec">${esc(hTitle(s))}</h2><p class="sub">${when(s.id)} · ${dur(s.dur)} · ${s.hz||"-"} Hz${s.key.includes("#")?" · in "+esc(s.name):""}</p></div>`));
+  const back=el(`<div class="btns" style="padding:0 0 10px"><button class="btn sec">‹ All sessions</button></div>`);back.querySelector("button").onclick=()=>{buzz(8);show()};C.appendChild(back);
+  const bd=s.chg?"charging":s.b0>=0&&s.b1>=0?(s.b0-s.b1)+"%":"-";
+  C.appendChild(el(`<div class="card" style="margin-bottom:12px"><h3>Summary</h3><div class="tiles">${tile("rf","Avg FPS")}${tile("rl","1% low")}${tile("rl2","0.1% low")}${tile("rt","Temperature")}${tile("rw","Power")}${tile("rb","Battery")}</div></div>`));
+  setT("rf",s.fps.toFixed(1),s.frames?s.frames.toLocaleString()+" frames":"");setT("rl",s.low1.toFixed(1),s.low1?"worst 1%":"");setT("rl2",s.low01.toFixed(1),"worst 0.1%");
+  setT("rt",s.t+"<small>°C</small>","peak "+s.tmax+"°C",s.tmax>=((S.gov_live||{}).lim||85)-2?"hot":"");setT("rw",s.w>0?s.w.toFixed(1)+"<small>W</small>":"-",s.w>0?"average on battery":"charging");
+  setT("rb",bd,s.chg?"":s.b0+"% → "+s.b1+"%"+(s.b0>s.b1&&s.dur>300?" · "+((s.b0-s.b1)/(s.dur/3600)).toFixed(0)+"%/h":""));
+  const cc=el(`<div class="card"><h3>Over the session</h3><div class="charts">${["Frame rate","Worst frame (ms)","Temperature","Power","Battery","CPU / GPU clock"].map((t,i)=>`<div class="ch"><div class="hd">${t}<span class="r" id="hr${i}"></span></div><canvas id="hc${i}"></canvas><div class="ft"><span>start</span><span>${dur(s.dur)}</span></div></div>`).join("")}</div></div>`);C.appendChild(cc);
+  const rows=(await tt("sessions "+s.id)).trim().split(/\n/).slice(1).map(l=>l.split(",").map(Number)).filter(r=>r.length>=8);
+  if(!rows.length){cc.appendChild(el(`<div class="meta">No samples saved for this session.</div>`));return}
+  const col=k=>rows.map(r=>r[k]),T=col(0),avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
+  const draw=()=>{const ser=[[col(1),0,Math.max(60,...col(1))," fps",s.hz],[col(2),0,Math.max(50,...col(2))," ms"],[col(3),Math.min(...col(3))-3,Math.max(...col(3))+3,"°C"],[col(4),0,Math.max(5,...col(4))," W"],[col(5),Math.max(0,Math.min(...col(5))-2),Math.min(100,Math.max(...col(5))+2),"%"],[col(6),0,Math.max(...col(6),1)," MHz",null,col(7)]];
+    ser.forEach(([d,lo,hi,u,ref,d2],i)=>{hchart("hc"+i,d,lo,hi,u,T,d2);const e=$("#hr"+i);if(e)e.innerHTML=i===5?`<b>${Math.round(avg(d))}</b> CPU · ${Math.round(avg(d2))} GPU MHz`:`avg <b>${(Math.round(avg(d)*10)/10)}</b>${u}`})};
+  draw();C.querySelectorAll("canvas").forEach(cv=>{const f=e=>{const r=cv.getBoundingClientRect();cv._hx=(e.clientX-r.left)/r.width;draw()};cv.onpointermove=f;cv.onpointerdown=f;cv.onpointerleave=()=>{cv._hx=null;draw()}});
+}
+// a whole session's series (same look as the live charts: 2 px line, recessive grid, crosshair readout); d2 = second series (GPU), dashed
+function hchart(id,data,lo,hi,unit,T,d2){
+  const cv=$("#"+id);if(!cv)return;const dpr=devicePixelRatio||1,W=cv.clientWidth,Hh=cv.clientHeight;if(!W)return;
+  if(cv.width!==W*dpr||cv.height!==Hh*dpr){cv.width=W*dpr;cv.height=Hh*dpr}
+  const x=cv.getContext("2d");x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,W,Hh);const n=data.length;
+  const pl=34,pr=4,pt=6,pb=6,iw=W-pl-pr,ih=Hh-pt-pb,X=i=>pl+iw*i/Math.max(1,n-1),Y=v=>pt+ih*(1-(v-lo)/(hi-lo||1));
+  x.font="11px 'JB Mono',monospace";x.fillStyle="#616161";x.strokeStyle="#1c1c1c";x.lineWidth=1;
+  for(const v of [lo,(lo+hi)/2,hi]){const y=Math.round(Y(v))+.5;x.beginPath();x.moveTo(pl,y);x.lineTo(W-pr,y);x.stroke();x.fillText(Math.round(v),0,y+4)}
+  const line=d=>{x.beginPath();d.forEach((v,i)=>{const px=X(i),y=Y(Math.max(lo,Math.min(hi,v)));i?x.lineTo(px,y):x.moveTo(px,y)});x.stroke()};
+  if(d2){x.strokeStyle=getComputedStyle(document.body).getPropertyValue("--ref");x.setLineDash([4,3]);x.lineWidth=1;line(d2);x.setLineDash([])}
+  x.strokeStyle=getComputedStyle(document.documentElement).getPropertyValue("--acc")||"#fff";x.lineWidth=2;x.lineJoin=x.lineCap="round";line(data);
+  if(cv._hx!=null&&n){const i=Math.max(0,Math.min(n-1,Math.round((cv._hx*W-pl)/iw*(n-1)))),v=data[i],px=X(i),py=Y(Math.max(lo,Math.min(hi,v)));
+    x.strokeStyle="#555";x.lineWidth=1;x.beginPath();x.moveTo(px+.5,pt);x.lineTo(px+.5,Hh-pb);x.stroke();x.fillStyle="#fff";x.beginPath();x.arc(px,py,4,0,7);x.fill();
+    const t=`${v}${unit}${d2?" · GPU "+d2[i]+" MHz":""} · ${dur(T[i]||0)}`;x.font="600 11.5px 'JB Mono',monospace";const tw=x.measureText(t).width+12,tx=Math.min(W-pr-tw,Math.max(pl,px-tw/2));
+    x.fillStyle="#f2f2f2";x.beginPath();x.roundRect?x.roundRect(tx,pt,tw,19,6):x.rect(tx,pt,tw,19);x.fill();x.fillStyle="#000";x.fillText(t,tx+6,pt+13.5)}}
 // ---- live dashboard: history of governor samples (1/s, last 3 min), stat tiles, charts
 const DOM=["Little","Mid","Big","GPU"],N=180;
 const H={ts:[],fps:[],tgt:[],t:[],w:[],cur:[[],[],[],[]],cap:[[],[],[],[]]};
@@ -654,12 +872,12 @@ function learnedCard(){
     const mhz=(v,k)=>k===3?Math.round(v/1e6):Math.round(v/1e3),bn=b=>{b=+b;return b>30?"GPU":b<-30?"CPU":"mixed"};
     let h=`<table class="tbl"><tr><th>Game</th><th>Hz</th>${DOM.map(d=>`<th>${d}</th>`).join("")}<th>Bottleneck</th></tr>`;
     for(const r of rows.sort((a,b)=>(appNames[a.pkg]||a.pkg).localeCompare(appNames[b.pkg]||b.pkg)))for(const hz of Object.keys(r.hz).sort((a,b)=>b-a)){const v=r.hz[hz];
-      h+=`<tr><td>${r.key.includes("#")?gameName(r.key):appNames[r.pkg]||r.pkg}<small>${r.key.includes("#")?"in "+(appNames[r.pkg]||r.pkg):r.pkg}</small></td><td>${hz}</td>${[0,1,2,3].map(k=>`<td>${mhz(v[k],k)}${v[4+k]>0?` <span style="color:var(--mute)">-${v[4+k]}c</span>`:""}</td>`).join("")}<td>${r.bound!=null?`<span class="bnd">${bn(r.bound)}</span>`:""}</td></tr>`}
+      h+=`<tr><td>${r.key.includes("#")?esc(gameName(r.key)):esc(appNames[r.pkg]||r.pkg)}<small>${r.key.includes("#")?"in "+esc(appNames[r.pkg]||r.pkg):esc(r.pkg)}</small></td><td>${hz}</td>${[0,1,2,3].map(k=>`<td>${mhz(v[k],k)}${v[4+k]>0?` <span style="color:var(--mute)">-${v[4+k]}c</span>`:""}</td>`).join("")}<td>${r.bound!=null?`<span class="bnd">${bn(r.bound)}</span>`:""}</td></tr>`}
     c.appendChild(el(h+"</table>"))});
   return c}
 function render(){
   $$("[data-k]").forEach(i=>{if(document.activeElement===i||i.disabled)return;const v=val(i.dataset.kind,i.dataset.k);if(v===undefined)return;if(i.type==="checkbox")i.checked=v==="1";else if(i.type==="color"){const ok=/^[0-9a-f]{6}$/.test(v);i.value=ok?"#"+v:"#000000";i.classList.toggle("off",!ok)}else i.value=v});
-  $$(".row[data-parent]").forEach(r=>{const p=r.dataset.parent;if(p)r.classList.toggle("hide",val(r.dataset.pkind,p)!=="1")});
+  $$(".row[data-parent]").forEach(r=>{const p=r.dataset.parent;if(p)r.classList.toggle("hide",cur!=="search"&&val(r.dataset.pkind,p)!=="1")}); // search shows a matching sub-option even while its parent is off (was an empty card)
   const lim0=(S.gov_live||{}).lim||80,chip=(id,l,t,g,o,r,x)=>{const e=$(id);if(t===undefined)return;e.className="chip";e.innerHTML=`${l} <b style="color:${heatCol(t,g,o,r)}">${t}°C</b>${x||""}`};
   chip("#c_cpu","CPU",S.cpu_t,lim0-20,lim0-10,lim0-2);chip("#c_gpu","GPU",S.gpu_t,lim0-20,lim0-10,lim0-2);chip("#c_bat","Battery",S.bat_t,36,41,45,` · ${S.bat}%`);
   const p=$("#perf");if(p){if(S.perf_mode==="2"&&S.gov!=="1"){p.style.display="block";p.innerHTML="<b>Odin performance mode is Max.</b> It holds every CPU core at full clock even when idle. Turn on Game Governor to manage clocks instead."}else p.style.display="none"}
@@ -680,7 +898,7 @@ async function refresh(full){try{const n=JSON.parse(await tt("status"+(full?" fu
     tt("recommended").then(o=>{o=(o||"").trim();rb.disabled=false;rb.textContent=lbl;
       if(o==="reboot"){reboot=true;const r=$("#rb");r&&(r.style.display="block");toast("Recommended applied · some need a reboot")}else toast(o==="ok"?"Recommended settings applied":o);setTimeout(refresh,800)})}}
 // ---- v5.0 helpers: feedback on every change (haptic tick, row glow + badge; a shake if it failed)
-const NUMR={led_speed:[1,10],led_bri:[0,100],temp_limit:[60,85],bottom_delay:[1,30],standby_s:[5,600],clean_days:[1,365]};
+const NUMR={SOO_RAM_CLEAN_DELAY:[1,60],led_speed:[1,10],led_bri:[0,100],temp_limit:[60,85],bottom_delay:[1,30],standby_s:[5,600],clean_days:[1,365]};
 function buzz(ms){try{navigator.vibrate&&navigator.vibrate(ms||12)}catch(e){}}
 function fb(i,ok,txt){const r=i&&i.closest?i.closest(".row"):null;buzz(ok?12:[30,40,30]);if(!r)return;
   if(ok){const b=r.querySelector(".badge");if(b&&txt)b.textContent=txt.toUpperCase()+" ✓";r.classList.remove("ok");void r.offsetWidth;r.classList.add("ok");clearTimeout(r._t);r._t=setTimeout(()=>r.classList.remove("ok"),1600)}
@@ -714,19 +932,24 @@ async function themePage(C){
 // ---- System: everyday Android settings in one place
 const SYSR=[["timeout","Screen timeout","How long the screen stays on without input",[["15000","15 s"],["30000","30 s"],["60000","1 min"],["120000","2 min"],["300000","5 min"],["600000","10 min"],["1800000","30 min"]]],
  ["font","Text size","Size of text across Android","range",0.85,1.3,0.05],["night","Dark mode","Android's dark theme for apps that support it"],["battpct","Battery percentage","Shown in the status bar"],
- ["touch","Touch sounds","Click on taps"],["haptic","Touch vibration","Small buzz on long-press and keyboard"],["stayon","Stay awake while charging","Screen never sleeps on the charger"],["rotate","Auto-rotate","Turn with the Thor"]];
+ ["touch","Touch sounds","Click on taps"],["haptic","Touch vibration","Small buzz on long-press and keyboard"],["stayon","Stay awake while charging","Screen never sleeps on the charger"],["rotate","Auto-rotate","Turn with the Thor"],
+ // v5.6 more settings, in their own cards (card title as the 8th field)
+ ["secs","Clock seconds","Seconds in the status bar clock",0,0,0,0,"Status bar and input"],["hold","Touch and hold delay","How long a long-press takes",[["400","Short"],["1000","Medium"],["1500","Long"]],0,0,0,"Status bar and input"],
+ ["loc","Location","Apps can use your location",0,0,0,0,"Status bar and input"],
+ ["locknotif","Notifications on the lock screen","Show notifications before unlocking",0,0,0,0,"Notifications and sounds"],["chgsnd","Charging sound","Sound when the charger is plugged in",0,0,0,0,"Notifications and sounds"],
+ ["locksnd","Lock sound","Sound when the screen locks and unlocks",0,0,0,0,"Notifications and sounds"],["mono","Mono audio","Both speakers play the same sound",0,0,0,0,"Notifications and sounds"]];
 async function systemPage(C){
   head(C,"System","Everyday Android settings, without digging through Settings. Applied instantly.");
-  const c=el(`<div class="card"><h3>Screen and sound</h3></div>`);C.appendChild(c);
-  const sy=JSON.parse((await tt("sys get"))||"{}");
-  for(const [k,l,d,x,lo,hi,st] of SYSR){let ctl;
+  const cards={},sy=JSON.parse((await tt("sys get"))||"{}"),g=el(`<div class="cols"></div>`);C.appendChild(g);
+  const cols=[...Array(C.clientWidth>=600?2:1)].map(()=>g.appendChild(document.createElement("div"))); // first card left, the rest right
+  for(const [k,l,d,x,lo,hi,st,grp] of SYSR){let ctl;const gt=grp||"Screen and sound",c=cards[gt]||(cards[gt]=cols[Object.keys(cards).length?cols.length-1:0].appendChild(el(`<div class="card"><h3>${gt}</h3></div>`)));
     if(Array.isArray(x)){ctl=`<select data-s="${k}">${x.map(([v,n])=>`<option value="${v}"${String(sy[k])===v?" selected":""}>${n}</option>`).join("")}</select>`}
     else if(x==="range"){ctl=`<span class="slv" id="sv_${k}"></span>`}
     else ctl=`<input type="checkbox" class="sw" data-s="${k}"${sy[k]==="1"||(k==="stayon"&&+sy[k]>0)?" checked":""}>`;
     const r=el(`<div class="row"><span class="badge">APPLIED ✓</span><div class="t"><div>${l}</div><small>${d}</small></div>${ctl}</div>`);c.appendChild(r);
     if(x==="range"){const s=el(`<input type="range" min="${lo}" max="${hi}" step="${st}" data-s="${k}">`);c.appendChild(s);let v=parseFloat(sy[k])||1;const lab=$("#sv_"+k);
       const sh=z=>{lab.textContent=Math.round(z*100)+"%";s.value=z;slider(s,z,lo,hi)};sh(v);s.oninput=()=>sh(s.value)}}
-  c.querySelectorAll("[data-s]").forEach(i=>i.onchange=async()=>{const v=i.type==="checkbox"?(i.checked?1:0):i.value;const o=(await tt(`sys set ${i.dataset.s} ${v}`)).trim();fb(i.type==="range"?c.querySelector("#sv_"+i.dataset.s):i,o==="ok");if(o!=="ok")toast(o)});
+  g.querySelectorAll("[data-s]").forEach(i=>i.onchange=async()=>{const v=i.type==="checkbox"?(i.checked?1:0):i.value;const o=(await tt(`sys set ${i.dataset.s} ${v}`)).trim();fb(i.type==="range"?g.querySelector("#sv_"+i.dataset.s):i,o==="ok");if(o!=="ok")toast(o)});
 }
 // ---- Gallery: every screenshot and clip Thor Tuner saved, by game; view, share, delete
 let GAL=[],gsel="",gidx=-1;
@@ -737,13 +960,13 @@ async function gallery(C){
   const ch=el(`<div class="chips"></div>`),g=el(`<div class="ggrid"></div>`);C.appendChild(ch);C.appendChild(g);g.innerHTML=`<div class="meta">Loading…</div>`;
   GAL=(await tt("gallery")).trim().split(/\n/).filter(Boolean).map(l=>{const m=l.match(/^(\d+) (\d+) (.+)$/);return m&&{t:+m[1],s:+m[2],p:m[3],v:m[3].endsWith(".mp4"),g:galName(m[3])}}).filter(Boolean);
   const games=[...new Set(GAL.map(x=>x.g))];
-  const draw=()=>{ch.innerHTML="";for(const n of ["",...games]){const b=el(`<button class="${n===gsel?"on":""}">${n||"All"} <span style="opacity:.6">${(n?GAL.filter(x=>x.g===n):GAL).length}</span></button>`);b.onclick=()=>{gsel=n;buzz(8);draw()};ch.appendChild(b)}
+  const draw=()=>{ch.innerHTML="";for(const n of ["",...games]){const b=el(`<button class="${n===gsel?"on":""}">${esc(n||"All")} <span style="opacity:.6">${(n?GAL.filter(x=>x.g===n):GAL).length}</span></button>`);b.onclick=()=>{gsel=n;buzz(8);draw()};ch.appendChild(b)}
     const L=GAL.filter(x=>!gsel||x.g===gsel);g.innerHTML=L.length?"":`<div class="meta">Nothing saved yet. In a game press the AYN button, then Screenshot, or turn on Instant replay and tap Save clip.</div>`;
-    L.forEach(x=>{const t=el(`<div class="thumb">${x.v?`<video src="file://${x.p}#t=1" preload="metadata" muted></video><div class="play"></div>`:`<img loading="lazy" src="file://${x.p}">`}<div class="cap">${x.g} · ${galWhen(x.t)}</div></div>`);t.onclick=()=>view(GAL.indexOf(x));g.appendChild(t)})};
+    L.forEach(x=>{const t=el(`<div class="thumb">${x.v?`<video src="file://${esc(encodeURI(x.p))}#t=1" preload="metadata" muted></video><div class="play"></div>`:`<img loading="lazy" src="file://${esc(encodeURI(x.p))}">`}<div class="cap">${esc(x.g)} · ${galWhen(x.t)}</div></div>`);t.onclick=()=>view(GAL.indexOf(x));g.appendChild(t)})};
   draw();
 }
 function view(i){const x=GAL[i];if(!x)return;gidx=i;const V=$("#viewer"),st=$("#vst");buzz(8);
-  st.innerHTML=x.v?`<video src="file://${x.p}" controls autoplay playsinline></video>`:`<img src="file://${x.p}">`;
+  st.innerHTML=x.v?`<video src="file://${esc(encodeURI(x.p))}" controls autoplay playsinline></video>`:`<img src="file://${esc(encodeURI(x.p))}">`;
   $("#vt").textContent=`${x.g} · ${galWhen(x.t)} · ${(x.s/1048576).toFixed(1)} MB · ${x.p.replace("/sdcard/","")}`;
   V.classList.add("on");requestAnimationFrame(()=>V.classList.add("vis"));const d=$("#vdel");d.textContent="Delete";d._arm=0}
 function closeView(){const V=$("#viewer");V.classList.remove("vis");setTimeout(()=>{V.classList.remove("on");$("#vst").innerHTML=""},200)}
@@ -759,9 +982,10 @@ const TOUR=[[null,"Everything runs by itself","Thor Tuner learns every game and 
  ["[data-nav=theme]","System theme","Colour presets for the whole Thor, OLED black by default, and animation speed."],
  ["[data-nav=system]","System","Screen timeout, text size, dark mode, sounds and more, in one place."],
  ["[data-nav=perf]","Performance","Autopilot, fan and the temperature limit (85°C at most). The Thor stays under it: fan, screen brightness, then clocks come down before it's reached."],
+ ["[data-nav=health]","Health",()=>"What is working on your Thor and what isn't, with a one-tap repair. Report a problem from here too."+(HL?(hBad(HL)?` Right now ${hBad(HL)} part${hBad(HL)>1?"s need":" needs"} attention.`:" Right now everything that is on is working."):"")],
  ["#recb","Recommended settings","One tap sets everything the way the developer uses it."]];
 function tour(i){const T=$("#tour"),tip=T.querySelector(".tip"),hole=T.querySelector(".hole");if(i>=TOUR.length){T.classList.remove("on");localStorage.tour=5;return}
-  const [sel,ti,tx]=TOUR[i],e=sel&&$(sel);T.classList.add("on");tip.querySelector("b").textContent=ti;tip.querySelector("p").textContent=tx;tip.querySelector("span").textContent=(i+1)+" / "+TOUR.length;
+  const [sel,ti,tx]=TOUR[i],e=sel&&$(sel);T.classList.add("on");tip.querySelector("b").textContent=ti;tip.querySelector("p").textContent=typeof tx==="function"?tx():tx;tip.querySelector("span").textContent=(i+1)+" / "+TOUR.length;
   tip.querySelector(".nx").textContent=i===TOUR.length-1?"Done":"Next";
   const er=e&&e.getBoundingClientRect();if(er&&er.width>0){const r=er;Object.assign(hole.style,{left:r.left-6+"px",top:r.top-6+"px",width:r.width+12+"px",height:r.height+12+"px"});
     const below=r.bottom+180<innerHeight;Object.assign(tip.style,{left:Math.min(innerWidth-400,Math.max(12,r.left))+"px",top:(below?r.bottom+14:Math.max(12,r.top-170))+"px"})}
@@ -823,7 +1047,8 @@ function bottomMode(){
 }
 const BOT=location.hash==="#bottom";
 if(BOT)bottomMode();
-else{try{setDual(Root.dual())}catch(e){}buildNav();show();refresh(true);if(+localStorage.tour!==5)setTimeout(()=>tour(0),900);(function loop(){if(!document.hidden)refresh();setTimeout(loop,cur==="dash"?1000:4000)})()}
+else{try{setDual(Root.dual())}catch(e){}buildNav();show();refresh(true);if(+localStorage.tour!==5){healthGet().catch(()=>{});setTimeout(()=>tour(0),900)}
+  window.openPage=()=>tt("openpage").then(p=>{p=p.trim();if(/^[a-z]+$/.test(p)&&CATS.some(c=>c.id===p))go(p)});openPage();/* a banner tap (battery drain) opens its page */(function loop(){if(!document.hidden)refresh();setTimeout(loop,cur==="dash"?1000:4000)})()}
 
 // Updates (user 2026-12-11): banner when GitHub has a newer release than the installed module; one tap downloads + installs the right file
 // (Magisk zip or No-Magisk APK). Checked at launch, at most every 6 h (GitHub allows 60 unauthenticated checks an hour).

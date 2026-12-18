@@ -32,6 +32,11 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         try { filesDir = (File) getClass().getMethod("getFilesDir").invoke(this); } catch (Exception e) { }
+        // v5.6 crash logs: an app crash is kept in its own folder and handed to the module (crash.log) at the next start
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((th, e) -> {
+            try (FileOutputStream o = new FileOutputStream(new File(filesDir, "crash.txt"), true)) { java.io.StringWriter w = new java.io.StringWriter(); e.printStackTrace(new java.io.PrintWriter(w)); o.write(("app crash in thread " + th.getName() + "\n" + w + "\n").getBytes("UTF-8")); } catch (Throwable t) { }
+            if (prev != null) prev.uncaughtException(th, e); });
         web = new WebView(this);
         web.setBackgroundColor(0xFF000000);
         WebSettings s = web.getSettings();
@@ -65,6 +70,33 @@ public class MainActivity extends Activity {
         } finally {
             ready.countDown();
         }
+        try { crashLogs(); } catch (Throwable t) { }
+    }
+
+    // ---- crash logs (v5.6, "Send crash logs to developer", on by default): new crash.log entries, with personal info taken out by
+    // tt.sh (app/game names and packages, addresses, serial), are posted to CRASH_URL: a report inbox that can only file reports on
+    // CamdenDk/thor-tuner. The APK carries no token. Empty = keep them on the Thor (they go into the next error report).
+    static final String CRASH_URL = "";
+    void crashLogs() {
+        File cf = new File(filesDir, "crash.txt");
+        if (cf.length() > 0) { try (InputStream in = new java.io.FileInputStream(cf)) { ByteArrayOutputStream b = new ByteArrayOutputStream(); byte[] buf = new byte[8192]; for (int n; (n = in.read(buf)) > 0 && b.size() < 65536; ) b.write(buf, 0, n);
+            if (rootExec(ttCmd + "crashes add", b.toString("UTF-8")).trim().equals("ok")) cf.delete(); } catch (Throwable t) { } }
+        if (CRASH_URL.isEmpty() || !rootExec("sed -n 's/^crash_send=//p' /data/adb/thor_tuner/config.prop", null).trim().matches("1?")) return;
+        String pk = rootExec(ttCmd + "report pkgs", null).trim(); if (pk.startsWith("ERROR")) return;
+        StringBuilder in = new StringBuilder();
+        try { Object pm = getClass().getMethod("getPackageManager").invoke(this); Method info = pm.getClass().getMethod("getApplicationInfo", String.class, int.class), label = pm.getClass().getMethod("getApplicationLabel", Class.forName("android.content.pm.ApplicationInfo"));
+            for (String p : pk.split("\n")) { try { in.append("L\t").append(p).append('\t').append(String.valueOf(label.invoke(pm, info.invoke(pm, p, 0))).replace('\t', ' ').replace('\n', ' ')).append('\n'); } catch (Throwable t) { } } } catch (Throwable t) { }
+        String out = rootExec(ttCmd + "crashes new", in.toString()); if (!out.startsWith("size ")) return;
+        int nl = out.indexOf('\n'); String size = out.substring(5, nl < 0 ? out.length() : nl).trim(), body = nl < 0 ? "" : out.substring(nl + 1);
+        if (body.trim().isEmpty() || !size.matches("[0-9]+")) return;
+        String ver = rootExec("sed -n 's/^version=//p' " + modDir + "/module.prop", null).trim();
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(CRASH_URL).openConnection();
+            c.setConnectTimeout(8000); c.setReadTimeout(10000); c.setDoOutput(true); c.setRequestMethod("POST"); c.setRequestProperty("Content-Type", "application/json"); c.setRequestProperty("User-Agent", "ThorTuner");
+            String js = "{\"title\":" + quote("Crash log (" + ver + ")") + ",\"body\":" + quote("```\n" + body + "\n```") + "}";
+            try (OutputStream o = c.getOutputStream()) { o.write(js.getBytes("UTF-8")); }
+            int rc = c.getResponseCode(); if (rc >= 200 && rc < 300) rootExec(ttCmd + "crashes ack " + size, null);
+        } catch (Throwable t) { }
     }
 
     int installedVer() { return (int) Math.max(-1, parseNum(rootExec("sed -n 's/^versionCode=//p' /data/thor_tuner/module.prop", null))); }
@@ -123,7 +155,7 @@ public class MainActivity extends Activity {
 
     // the page polls tt.sh status (a root shell) every 1-4 s: stop its timers whenever the app isn't on screen
     @Override protected void onPause() { super.onPause(); hideBottom(); if (web != null) { web.onPause(); web.pauseTimers(); } }
-    @Override protected void onResume() { super.onResume(); if (web != null) { web.resumeTimers(); web.onResume(); } showBottom(); }
+    @Override protected void onResume() { super.onResume(); if (web != null) { web.resumeTimers(); web.onResume(); web.evaluateJavascript("window.openPage&&openPage()", null); } showBottom(); } // v5.6: a banner tap asked for a page
 
     // ---- bottom screen (v5.0, user 2026-12-11 "make the app dual screen"): the same page in its #bottom layout, in a Presentation
     // on the second display while the app is open: live status, big page buttons that drive the top screen, recent captures.
@@ -143,7 +175,10 @@ public class MainActivity extends Activity {
             p.setContentView(bweb); p.show(); pres = p; dual(true);
         } catch (Throwable t) { pres = null; bweb = null; }
     }
-    void hideBottom() { try { if (pres != null) ((android.app.Presentation) pres).dismiss(); } catch (Throwable t) { } pres = null; bweb = null; dual(false); }
+    void hideBottom() { try { if (pres != null) ((android.app.Presentation) pres).dismiss(); } catch (Throwable t) { } pres = null; WebView b = bweb; bweb = null; destroyWeb(b); dual(false); }
+    // v5.6 audit: a dismissed Presentation left its WebView (renderer, JS timers, bridge) alive until GC; every onPause made a new one
+    static void destroyWeb(WebView b) { if (b == null) return; try { b.stopLoading(); b.removeJavascriptInterface("Root"); b.loadUrl("about:blank"); b.destroy(); } catch (Throwable t) { } }
+    @Override protected void onDestroy() { hideBottom(); WebView m = web; web = null; destroyWeb(m); super.onDestroy(); }
     void dual(boolean on) { if (web != null) web.post(() -> web.evaluateJavascript("window.setDual&&setDual(" + on + ")", null)); } // top page: no sidebar while the bottom screen is its remote
 
     class Bridge {
@@ -160,6 +195,9 @@ public class MainActivity extends Activity {
         // Runs "tt.sh <args>" as root on a worker thread, then calls window.done(id, output) in the page.
         @JavascriptInterface
         public void tt(final int id, final String args, final String stdin) {
+            // v5.6 audit: args become part of a root shell command line. Only plain words, numbers, package names and gallery paths
+            // pass (no quotes, ; & | $ ` < > ( ) \ or newlines): a crafted file or app name shown in the page can't run a command as root
+            if (args == null || !args.matches("[A-Za-z0-9 _.,:/#@+=%-]*")) { w.post(() -> w.evaluateJavascript("done(" + id + "," + quote("ERROR bad request") + ")", null)); return; }
             new Thread(() -> {
                 try { ready.await(); } catch (InterruptedException e) { return; }
                 String out = rootExec(ttCmd + args, stdin);
@@ -196,6 +234,16 @@ public class MainActivity extends Activity {
             web.post(() -> { try { android.content.Intent i = new android.content.Intent("android.intent.action.OPEN_DOCUMENT"); i.addCategory("android.intent.category.OPENABLE"); i.setType("*/*"); startActivityForResult(i, 41); }
                 catch (Throwable t) { pickDone("no file picker"); } });
         }
+        // v5.6: links in the page (GitHub issues for error reports, Ko-fi in About) open in the browser; only these two places
+        @JavascriptInterface
+        public boolean open(final String u) {
+            if (u == null || !(u.startsWith("https://github.com/CamdenDk/thor-tuner/") || u.equals("https://ko-fi.com/camdendk"))) return false;
+            web.post(() -> { try { startActivity(new android.content.Intent("android.intent.action.VIEW", android.net.Uri.parse(u)).addFlags(0x10000000)); } catch (Throwable t) { } });
+            return true;
+        }
+        // the crash-log setting is shown only once there is a report inbox to send to
+        @JavascriptInterface
+        public boolean crashInbox() { return !CRASH_URL.isEmpty(); }
         @JavascriptInterface
         public void reboot() { new Thread(() -> rootExec("svc power reboot || reboot", null)).start(); }
 
@@ -263,9 +311,16 @@ public class MainActivity extends Activity {
     }
 
     // Magisk path: su -c, feeding stdin on the process's input stream.
-    static String suExec(String cmd, String stdin) {
+    // v5.6 audit: at most 6 root shells at once (the page fires several calls together) and none may hang the page forever: a
+    // watchdog kills a call still running after 120 s (theme ~20 s, recommended ~40 s are the longest)
+    static final java.util.concurrent.Semaphore SU_SLOTS = new java.util.concurrent.Semaphore(6);
+    static String suExec(String cmd, String stdin) { return suExec(cmd, stdin, 120000); }
+    static String suExec(String cmd, String stdin, long timeoutMs) {
+        try { SU_SLOTS.acquire(); } catch (InterruptedException e) { return "ERROR interrupted"; }
+        final Process[] pp = new Process[1]; final boolean[] killed = {false};
+        Thread dog = new Thread(() -> { try { Thread.sleep(timeoutMs); synchronized (pp) { if (pp[0] != null) { killed[0] = true; pp[0].destroy(); } } } catch (InterruptedException e) { } }, "su-timeout");
         try {
-            Process p = new ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start();
+            Process p = new ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start(); synchronized (pp) { pp[0] = p; } dog.setDaemon(true); dog.start();
             OutputStream o = p.getOutputStream();
             if (stdin != null) o.write(stdin.getBytes("UTF-8"));
             o.close();
@@ -274,12 +329,14 @@ public class MainActivity extends Activity {
             byte[] buf = new byte[8192];
             for (int n; (n = in.read(buf)) > 0; ) b.write(buf, 0, n);
             p.waitFor();
-            return b.toString("UTF-8");
+            return killed[0] ? "ERROR timed out" : b.toString("UTF-8");
         } catch (Exception e) {
-            return "ERROR " + e;
-        }
+            return killed[0] ? "ERROR timed out" : "ERROR " + e;
+        } finally { synchronized (pp) { pp[0] = null; } dog.interrupt(); SU_SLOTS.release(); }
     }
 
+    // v5.6 audit: an su binary on PATH isn't root (a stub su, root denied, or a Magisk that lost the grant left the app on a dead
+    // channel with pservice never tried). Real root = su -c id answers uid=0 within 15 s (the first Magisk grant can take a moment)
     boolean probeSu() {
         try {
             Process p = new ProcessBuilder("sh", "-c", "command -v su").redirectErrorStream(true).start();
@@ -287,8 +344,9 @@ public class MainActivity extends Activity {
             InputStream in = p.getInputStream(); byte[] buf = new byte[256];
             for (int n; (n = in.read(buf)) > 0; ) b.write(buf, 0, n);
             p.waitFor();
-            return b.toString("UTF-8").trim().length() > 0;
+            if (b.toString("UTF-8").trim().isEmpty()) return false;
         } catch (Exception e) { return false; }
+        return suExec("id", null, 15000).contains("uid=0");
     }
 
     // No-Magisk path: AYN's pservice. transact(0, {cmd, "0"}) runs the command as root via popen and returns its

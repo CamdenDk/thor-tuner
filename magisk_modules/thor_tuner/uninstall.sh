@@ -8,6 +8,7 @@ g() { sed -n "s/^$1=//p" $D/gov.state 2>/dev/null; }
 sl=$(g slept); for t in $sl; do case $t in fz*) echo 0 > /sys/fs/cgroup/uid_${t#fz}/cgroup.freeze;; esac; done   # removed mid-sleep: thaw the frozen game
 bp=$(g base_perf); bf=$(g base_fan); bh=$(g base_hz); ot=$(g odin_tcc)
 sb=$(g sb); pd=$(g pad); ld=$(g led)   # removed mid-standby / mid-game: what the daemon would have restored itself (these outlive a reboot)
+read sw sbl < $D/scan_stock 2>/dev/null   # Wi-Fi / Bluetooth background scanning as it was before Wi-Fi low latency (v5.6)
 rs=$(sed -nE 's/\.(res|fps)=[0-9]*$//p' $D/gov_user.prop 2>/dev/null | sort -u)   # Thor Manager game settings live in device_config/game modes
 ( until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done; sleep 5
   [ -n "$bp" ] && { settings put system performance_mode $bp; setprop persist.vendor.debug.mode $bp; }
@@ -23,6 +24,7 @@ rs=$(sed -nE 's/\.(res|fps)=[0-9]*$//p' $D/gov_user.prop 2>/dev/null | sort -u) 
   [ -n "$ld" ] && settings put system led_light_brightness_percent $ld
   for t in $sl; do case $t in rb*=*) t=${t#rb}; cmd appops set ${t%%=*} RUN_ANY_IN_BACKGROUND ${t#*=};; esac; done
   for p in $rs; do cmd game reset $p; device_config delete game_overlay $p; done
+  case $sw in 0|1) settings put global wifi_scan_always_enabled $sw;; esac; case $sbl in 0|1) settings put global ble_scan_always_enabled $sbl;; esac
   [ -n "$bh" ] && { settings put system peak_refresh_rate $bh.0; settings put system min_refresh_rate $bh.0; }
 ) </dev/null >/dev/null 2>&1 &
 # Backups of Wayfinder per-app perf/fan/Hz and ClusterTune are kept: copy them out before they go

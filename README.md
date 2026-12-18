@@ -8,7 +8,7 @@
 **Full control of the AYN Thor from one app. No root needed: install one APK. Magisk is optional.**<br>
 CPU and GPU clocks, refresh rate, frame generation, fan, speakers, both screens, the AYN button, stick lights, sleep, battery, network and storage, all managed for you.
 
-![Version](https://img.shields.io/badge/version-5.5.0-34D399?style=flat-square)
+![Version](https://img.shields.io/badge/version-5.6.0-34D399?style=flat-square)
 ![Root](https://img.shields.io/badge/root-not%20needed-34D399?style=flat-square)
 ![Magisk](https://img.shields.io/badge/Magisk-optional-FF453A?style=flat-square)
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
@@ -178,7 +178,7 @@ The **Game Governor** is a background daemon that reads real frame timing from S
   - **Colour:** **Vivid**, **Film**, **Warm** (less blue for night play), **B&W** and **Sepia**.
 
   Colour is done by SurfaceFlinger's colour matrix (both screens) and patterns by static overlays on the top screen and on the bottom screen while Thor Manager is hidden (DS games' bottom screen included), so both run on the display hardware with no CPU cost (and in most games no GPU cost), and touches pass straight through. Every overlay is hardware drawn in the panel's native orientation, so the display composites it directly instead of the GPU turning it every frame (in 4.4.12 a CRT filter could cost fps in Roblox). Colour-only filters are free; pattern filters and Adaptive HDR still cost some GPU in Eden, whose own bottom-screen layer takes the display's only rotator. These are display-level versions of the libretro shader looks, not the shaders themselves: they follow screen pixels (about 270 lines, close to 240p) rather than the game's own pixels, and can't blur, bleed or upscale. For exact, source-aligned shaders like crt-royale or the full handheld presets, use the emulator's own shaders.
-- **Adaptive HDR, per game.** Off / Low / Medium / High in Thor Manager's Display page makes SDR games look like HDR on the Thor's OLED top screen. The panel is driven brighter while a fine 128x72 mask, composited by the display hardware, keeps normal areas at your brightness, takes dark areas lower and leaves highlights (fire, lights, sky, sparks) unmasked, so they get up to 1.8x / 2.6x / 3.5x brighter. It follows the picture up to 30 times a second (8 when there's nothing to boost), with no fade, so it tracks the game closely; large bright areas are boosted less, like ABL on real HDR screens. Headroom is automatic: near max brightness the normal picture is lowered a little to make room. Colour gets up to 10 / 15 / 20% richer, more for dull scenes and less for vivid ones. Off in standby, outside the game and when the Thor is hot. It works from a screen capture, so it runs about 2-3 frames behind the game, and colour is adjusted for the whole screen rather than per area.
+- **Adaptive HDR, per game.** Off / Low / Medium / High in Thor Manager's Display page makes SDR games look more like HDR on the Thor's OLED top screen: deeper blacks, brighter highlights and richer colour. It reads each scene (average brightness, highlights, dark areas, colour) about 8 times a second and adapts: the panel is driven brighter while the colour pipeline sets the black point and gain, so there is no overlay, no blur and no GPU cost. While it's on, Thor Tuner manages the screen brightness itself. Off in standby, outside the game and when the Thor is hot.
 - **Bottom screen auto blank.** Blacks out the bottom screen for games that don't use it, which also stops the launcher's bottom-screen activity (otherwise most of a CPU core). Double tap to bring it back.
 - **Pause launcher behind dual-screen games.** DS/3DS games that draw on the bottom screen keep it, with the launcher paused underneath.
 - **AYN button.** A short press shows or hides Thor Manager straight away: while this is on, Odin's own dashboard (which used to flash up first) is switched off, and it comes back if you turn the option off or remove Thor Tuner. Optional **Close the game** (off by default): an AYN press with Thor Manager off, or Home, force-stops the game you leave (never the launcher or Thor Tuner).
@@ -249,13 +249,16 @@ All original values are backed up and restored when a feature is turned off.
 Thor Tuner (`dev.claude.thortuner`) is a lightweight app that talks to the module through root: the Thor's built-in root service without Magisk, or Magisk's `su` with it. Without Magisk the app installs and updates the module itself; with Magisk the module installs the app, grants it root and keeps it updated.
 
 - **One-tap updates:** when GitHub has a newer release, a banner appears at the top of the app. **Update now** downloads the right file and installs it: Magisk users reboot once to finish, and the No Magisk app restarts by itself and updates its module.
-- **Search** across every setting
+- **Search** across every setting, with the matching words highlighted; every setting has an **i** with what it does in plain words, its current and recommended value and its impact
 - **Recommended settings:** one button (top-right of every page, tap twice) applies the developer's own tested setup for every Thor Tuner and Frosty setting. Per-game settings are never touched, and only settings that differ are changed.
 - **Both screens:** with the bottom screen present the top drops its sidebar and the bottom becomes the remote: live rings, every page as a tile, and quick toggles for Autopilot, Auto fan, Standby and Speaker. Both stay in sync.
 - **Home:** live FPS, temperature, power, fan, refresh rate, bottleneck, RAM and memory clock as ring gauges and tiles, 3-minute charts, clocks vs caps, running services and the per-game learned table
 - **Performance · Display · Controls · Audio · Battery · Network · Storage · Privacy · System:** every setting, grouped by area, tagged Recommended or Optional
 - **System theme:** OLED, Blue, Cyan, Green, Purple, Pink, Red, Orange, Gold or Material You colours for the whole Thor, plus animation speed presets
-- **Gallery:** every Thor Tuner screenshot and clip, to view, share or delete
+- **Gallery:** every Thor Tuner screenshot and clip, to view, share or delete. In Thor Manager, a picture on the top screen gets Share, Open in Gallery, Set as and Delete on the bottom
+- **History:** every game session recorded by itself (frame rate, 1% and 0.1% lows, temperature, power, battery), per-game averages and a report with charts for each session
+- **Health:** every part of Thor Tuner as Working / Check / Not working / Off / Not supported with the reason, checks of system values, the settings file, conflicting modules and storage, **one-tap repair**, and **Report a problem** (a zip with personal info taken out and a prefilled GitHub issue)
+- **Battery:** battery health and charge cycles, live charging or usage, gaming time left from your own games, apps draining in the background, and battery used in every sleep; a banner warns when an app drains the battery
 - **Look and feel:** the accent follows the System theme, with count-up numbers, fade-through page changes, ripples, spring switches and a first-run tour
 - **Apps:** background battery and data per app
 - **Logs:** module, governor, Frosty and RAM boost logs
@@ -413,7 +416,7 @@ If Thor Tuner makes your Thor better, you can support development here:
 
 <a href="https://ko-fi.com/camdendk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
 
-> **Next update:** the next version of Thor Tuner should land in about a week (around Dec 20, 2026).
+> **Next update:** the next version of Thor Tuner should land in about a week (around Dec 27, 2026).
 >
 > **Found a bug?** [Open a bug report](https://github.com/CamdenDk/thor-tuner/issues/new/choose). **Questions, ideas or feedback?** [Join the Discussions](https://github.com/CamdenDk/thor-tuner/discussions).
 
