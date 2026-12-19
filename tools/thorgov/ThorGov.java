@@ -3175,15 +3175,44 @@ public class ThorGov {
     static Object mirrorTop() throws Exception { scInit(); Object out = scNew.newInstance(); return (Boolean) wmMirror.invoke(iwm, 0, out) && (Boolean) scValid.invoke(out) ? out : null; }
     static int topW = 1920, topH = 1080; static boolean topSized;
     static void topSize() { if (topSized) return; try { Object[] w = displayWin(0); int a = (Integer) w[2], b = (Integer) w[3]; if (a > 0 && b > 0) { topW = a; topH = b; topSized = true; } } catch (Throwable t) { } }
-    // views are kept per game as "x,y,w,h;..." in parts of the top screen (0-1), at most 4
+    // views are kept per game as "x,y,w,h;..." in parts of the top screen (0-1), at most 4. v5.8.1: a view moved/resized on the bottom
+    // screen adds ",bx,by,bw" (its left/top as parts of the bottom screen, its width as a part of the bottom width; the height follows
+    // from the view's shape). Each view is float[7]; bw <= 0 = placed by vLayout.
+    static float[] vNew(float x, float y, float w, float h) { return new float[]{x, y, w, h, 0, 0, 0}; }
     static List<float[]> vParse(String v) {
         List<float[]> l = new ArrayList<>(); if (v == null) return l;
-        for (String r : v.split(";")) { String[] a = r.split(","); if (a.length != 4) continue;
+        for (String r : v.split(";")) { String[] a = r.split(","); if (a.length != 4 && a.length != 7) continue;
             try { float x = Float.parseFloat(a[0]), y = Float.parseFloat(a[1]), w = Float.parseFloat(a[2]), h = Float.parseFloat(a[3]);
-                if (w >= 0.02f && h >= 0.02f && x >= 0 && y >= 0 && x + w <= 1.001f && y + h <= 1.001f) l.add(new float[]{x, y, Math.min(w, 1 - x), Math.min(h, 1 - y)}); } catch (NumberFormatException e) { }
+                if (w >= 0.02f && h >= 0.02f && x >= 0 && y >= 0 && x + w <= 1.001f && y + h <= 1.001f) { float[] o = vNew(x, y, Math.min(w, 1 - x), Math.min(h, 1 - y));
+                    if (a.length == 7) { float bx = Float.parseFloat(a[4]), by = Float.parseFloat(a[5]), bw = Float.parseFloat(a[6]);
+                        if (bw >= 0.02f && bw <= 1.001f && bx >= 0 && by >= 0 && bx <= 1 && by <= 1) { o[4] = bx; o[5] = by; o[6] = Math.min(1, bw); } }
+                    l.add(o); } } catch (NumberFormatException e) { }
             if (l.size() == 4) break; }
         return l; }
-    static String vFormat(List<float[]> l) { StringBuilder b = new StringBuilder(); for (float[] r : l) b.append(b.length() > 0 ? ";" : "").append(String.format(Locale.US, "%.4f,%.4f,%.4f,%.4f", r[0], r[1], r[2], r[3])); return b.toString(); }
+    static String vFormat(List<float[]> l) { StringBuilder b = new StringBuilder(); for (float[] r : l) { b.append(b.length() > 0 ? ";" : "").append(String.format(Locale.US, "%.4f,%.4f,%.4f,%.4f", r[0], r[1], r[2], r[3]));
+        if (r.length >= 7 && r[6] > 0) b.append(String.format(Locale.US, ",%.4f,%.4f,%.4f", r[4], r[5], r[6])); } return b.toString(); }
+    // where each view goes: its own placement if it has one (kept on screen, shrunk if its shape no longer fits), else vLayout's cell
+    static float[][] vPlace(List<float[]> regs, int tw, int th, float W, float H, float m, float gap) {
+        int n = Math.min(4, regs.size()); float[][] auto = vLayout(regs, tw, th, m, m, W - m, H - m, gap), out = new float[n][];
+        for (int i = 0; i < n; i++) { float[] g = regs.get(i);
+            if (g.length < 7 || g[6] <= 0) { out[i] = auto[i]; continue; }
+            float asp = Math.max(1e-3f, g[2] * tw) / Math.max(1e-3f, g[3] * th), w = Math.min(W, g[6] * W), h = w / asp;
+            if (h > H) { h = H; w = h * asp; }
+            float x = Math.max(0, Math.min(W - w, g[4] * W)), y = Math.max(0, Math.min(H - h, g[5] * H)); out[i] = new float[]{x, y, x + w, y + h}; }
+        return out; }
+    // views added after others were moved/resized: each gets the biggest free spot (no overlap) instead of vLayout's cell over the others
+    static void vFill(List<float[]> regs, int tw, int th, float W, float H, float m) {
+        boolean any = false; for (float[] r : regs) if (r[6] > 0) any = true; if (!any) return;
+        float[][] cur = vPlace(regs, tw, th, W, H, m, m); List<float[]> taken = new ArrayList<>();
+        for (int i = 0; i < cur.length; i++) if (regs.get(i)[6] > 0) taken.add(cur[i]);
+        for (int i = 0; i < cur.length; i++) { float[] r = regs.get(i); if (r[6] > 0) continue;
+            float asp = Math.max(1e-3f, r[2] * tw) / Math.max(1e-3f, r[3] * th); float[] got = null;
+            for (float w = Math.min(W - 2 * m, (H - 2 * m) * asp); got == null && w >= 80 && w / asp >= 45; w *= 0.92f) { float h = w / asp;
+                for (float y = m; got == null && y + h <= H - m + 0.5f; y += 12) for (float x = m; x + w <= W - m + 0.5f; x += 12) { boolean free = true;
+                    for (float[] q : taken) if (x < q[2] + m && q[0] < x + w + m && y < q[3] + m && q[1] < y + h + m) { free = false; break; }
+                    if (free) { got = new float[]{x, y, x + w, y + h}; break; } } }
+            if (got == null) continue; // no room: left to vLayout (it may overlap)
+            r[4] = got[0] / W; r[5] = got[1] / H; r[6] = (got[2] - got[0]) / W; taken.add(got); } }
     // where the views go on the bottom screen: cells (parts of the area) for 1-4 views in a few arrangements; the one that shows
     // the most picture wins (each view keeps its shape, centred in its cell). With 3, each view is tried in the big cell.
     static final float[][][][] VL = {
@@ -3199,9 +3228,10 @@ public class ThorGov {
             float[][] out = new float[n][]; double area = 0;
             for (int i = 0; i < n; i++) { float[] f = cells[at[i]], g = regs.get(i);
                 float cl = l + f[0] * aw + (f[0] > 0 ? gap / 2 : 0), ct = t + f[1] * ah + (f[1] > 0 ? gap / 2 : 0), cr = l + f[2] * aw - (f[2] < 1 ? gap / 2 : 0), cb = t + f[3] * ah - (f[3] < 1 ? gap / 2 : 0);
-                float pw = g[2] * tw, ph = g[3] * th, k = Math.min((cr - cl) / pw, (cb - ct) / ph), w = pw * k, h = ph * k, x = (cl + cr) / 2 - w / 2, y = (ct + cb) / 2 - h / 2;
+                float pw = Math.max(1, g[2] * tw), ph = Math.max(1, g[3] * th), k = Math.min((cr - cl) / pw, (cb - ct) / ph), w = pw * k, h = ph * k, x = (cl + cr) / 2 - w / 2, y = (ct + cb) / 2 - h / 2; // max(1): a view being drawn starts 0 x 0 (0/0 = NaN area: no arrangement won, null cells, crash)
                 out[i] = new float[]{x, y, x + w, y + h}; area += w * h; }
             if (area > bestA + 1) { bestA = area; best = out; } }
+        for (int i = 0; i < n; i++) if (best[i] == null) best[i] = new float[]{l, t, l + 1, t + 1}; // never a null cell
         return best; }
 
     // the two ring parts as one MP4: video samples copied as they are (no re-encode), the second part's timestamps moved after the first. Returns length in us, -1 on failure
@@ -4535,7 +4565,7 @@ public class ThorGov {
                 int a = e.getActionMasked(), b = hit(e.getX(), e.getY());
                 if (a == 0) { touchAt = System.currentTimeMillis(); waking = dim; if (waking) { kick(); return true; } } // run() sees the fresh touch and restores the backlight // a tap on a dim screen only wakes it
                 if (waking) return true;
-                if (vOn && vTouch(e, a, b)) return true; // Top screen views: drawing/moving views, showing the buttons
+                if (vOn) try { if (vTouch(e, a, b)) return true; } catch (Throwable t) { vFail(t); return true; } // Top screen views: drawing/moving views, showing the buttons
                 try { // sliders: follow the finger from touch-down to release
                     if (a == 0 && (b >= 130 && b <= 133 || b == 135 || b == 138 || b == 288)) drag = b;
                     if (drag >= 0 && (a == 0 || a == 2 || a == 1)) { slide(drag, e.getX(), a == 0); if (a == 1) drag = -1; kick(); return true; }
@@ -4578,7 +4608,7 @@ public class ThorGov {
             if (b == 2) { tab ^= 1; // Game settings pause the game while open (user 2026-12-11) and resume it when you go back
                 if (tab == 1 && sPkg != null && !wantPause) { autoPause = true; requestPause(true, "Game settings opened"); } else if (tab == 0 && autoPause) requestPause(false, "left Game settings");
                 return; }
-            if (b == 7 || b >= 320 && b < 340) { vPress(b); return; } // Top screen views (work with or without a game)
+            if (b == 7 || b >= 320 && b < 343) { vPress(b); return; } // Top screen views (work with or without a game)
             if (b >= 150 && b <= 157) { sub = b - 150; galView = null; return; }
             if (b >= 272 && b < 276) { final String f = galTopFor; if (f == null || galTopV == null) return; // v5.6 gallery buttons under a picture on the top screen
                 if (b == 275 && System.currentTimeMillis() - galDelArm > 3000) { galDelArm = System.currentTimeMillis(); haptic(0); kick(); return; } // delete: two taps
@@ -4645,7 +4675,7 @@ public class ThorGov {
             if (!dashOn && open <= 0) { gone(); return; }
             float vt = vOn ? 1 : 0; // Thor Manager <-> Top screen views: a 180 ms cross-fade
             if (vMixV != vt) { vMixV = vt > vMixV ? Math.min(1, vMixV + 0.09f) : Math.max(0, vMixV - 0.09f); fast = true; if (vMixV == 0) vDirty = true; }
-            if (!vEdit && ms - vLoadAt > 500) { vLoadAt = ms; vLoad(); } // the game (or the emulator's game) changed: its own views
+            if (!vEdit && !vArr && ms - vLoadAt > 500) { vLoadAt = ms; vLoad(); } // the game (or the emulator's game) changed: its own views
             vCheck();
             if (ms - dataAt >= 900) { refresh(); dataAt = ms; } // values jump once a second: easing them ran 60 fps most of the time in games (~20% of a core)
             if (!dim && (ms < animUntil || ms - actAt < 360 || ms - openAt < 450)) fast = true; // 60 fps only while something moves
@@ -5231,9 +5261,10 @@ public class ThorGov {
             long ms = System.currentTimeMillis(); float W = getWidth(), H = getHeight();
             if (vFor == null) vLoad();
             float vk = vMixV; // v5.8: 0 = Thor Manager, 1 = Top screen views, between = cross-fading
-            if (vk > 0) viewsBg(c, W, H, ms);
+            int vsc = c.getSaveCount();
+            if (vk > 0) try { viewsBg(c, W, H, ms); } catch (Throwable t) { c.restoreToCount(vsc); vFail(t); vk = 0; }
             if (vk < 1) { if (vk > 0) c.saveLayerAlpha(0, 0, W, H, Math.round(255 * (1 - vk))); manager(c, ms); if (vk > 0) c.restore(); }
-            if (vOn || vk > 0) { if (vOn) hn = 0; viewsTop(c, W, H, ms, vk); } // once views are picked only their buttons answer
+            if (vOn || vk > 0) { if (vOn) hn = 0; try { viewsTop(c, W, H, ms, vk); } catch (Throwable t) { c.restoreToCount(vsc); vFail(t); } } // once views are picked only their buttons answer
             drawFly(c, ms); drawBack(c, ms); // over everything, in view coordinates (the button rect is stored as a hit rect)
             if (vDirty) vApply();
             if (animUntil > ms + 20 && nextRunAt > ms + 40 && (ms - touchAt < 5000 || vOn && ms - vCtlAt < 6000)) { ui.removeCallbacks(this); ui.postDelayed(this, 16); nextRunAt = ms + 16; } // a spring started in this frame: 60 fps now, not at the next 1 s tick (it crept one step a second)
@@ -5299,6 +5330,7 @@ public class ThorGov {
         boolean vOn, vEdit, vDirty = true, vHint, vSb, vMoved; float vMixV, vAX, vAY, eL, eT, eR, eB; String vFor; long vLoadAt, vCtlAt, vCoverAt, vParN;
         final List<float[]> vReg = new ArrayList<>(); List<float[]> vBak = new ArrayList<>(); float[][] vDst = new float[0][]; float[] vOrig;
         final Object[] vm = new Object[5]; final List<Object> vOld = new ArrayList<>(); int vSel = -1, vMode, vCorner; android.graphics.Shader vShade; float vShadeH;
+        boolean vArr; float vGx = -1, vGy = -1, vD0, vMX0, vMY0; final android.graphics.Path vHoles = new android.graphics.Path(); // v5.8.1 vArr = moving/resizing views on the bottom screen; guides; pinch start
         static Method vriGet, vriSc;
         static final float VMIN = 0.05f; // the smallest view: 5% of the top screen each way (~96 x 54 px)
         static final float[][] VPRE = {{0, 0, .26f, .32f}, {.74f, 0, .26f, .32f}, {0, .68f, .26f, .32f}, {.74f, .68f, .26f, .32f}, {.3f, .3f, .4f, .4f}, {0, 0, 1, 1}};
@@ -5312,32 +5344,38 @@ public class ThorGov {
             String pk = vPkg(), id = gameMap(pk == null ? "views" : pk + ".views"); if (id.equals(vFor)) return; boolean first = vFor == null; vFor = id;
             vReg.clear(); vReg.addAll(vParse(user.getProperty(pk == null ? "views" : pk + ".views")));
             boolean on = !vReg.isEmpty() && "views".equals(user.getProperty(pk == null ? "vmode" : pk + ".vmode"));
-            vEdit = false; vSel = -1; vMode = 0;
+            vEdit = false; vArr = false; vSel = -1; vMode = 0;
             if (on && first) vMixV = 1; // opened straight onto the views: Thor Manager's own fade-in is enough
             if (on != vOn) { vOn = on; vCtlAt = on ? System.currentTimeMillis() : 0; vHint = on; }
             vCoverAt = on ? System.currentTimeMillis() : 0; vDirty = true; kick(); }
         void vSave() { String pk = vPkg(); reqQ.add(new String[]{pk, "views", vReg.isEmpty() ? "off" : vFormat(vReg)}); reqQ.add(new String[]{pk, "vmode", vOn && !vReg.isEmpty() ? "views" : "off"}); }
-        // 7 Views (Thor Manager), 320-322 the views' buttons, 330-335 presets, 336 remove, 337 clear, 338 cancel, 339 done
+        // 7 Views (Thor Manager), 320-322 the views' buttons (323 Move & resize), 330-335 presets, 336 remove, 337 clear, 338 cancel, 339 done,
+        // 340-342 Move & resize: Auto layout, Cancel, Done
         void vPress(int b) {
             long now = System.currentTimeMillis();
             if (b == 7) { vBak = vCopy(vReg); vOn = true; vHint = true; vCtlAt = now; if (vReg.isEmpty()) { vEdit = true; vSel = -1; } else vSave(); }
-            else if (b == 320) { vOn = false; vEdit = false; vCtlAt = 0; vSave(); } // Thor Manager again (remembered for this game)
-            else if (b == 321) { vBak = vCopy(vReg); vEdit = true; vSel = -1; }
+            else if (b == 320) { vOn = false; vEdit = false; vArr = false; vCtlAt = 0; vSave(); } // Thor Manager again (remembered for this game)
+            else if (b == 321) { vBak = vCopy(vReg); vEdit = true; vArr = false; vSel = -1; }
             else if (b == 322) { vCtlAt = 0; dashButton(false); return; } // Hide, as Thor Manager's own Hide
-            else if (b >= 330 && b < 336) { float[] r = VPRE[b - 330].clone(); if (vReg.size() >= 4) { int i = vSel >= 0 ? vSel : 3; vReg.set(i, r); vSel = i; } else { vReg.add(r); vSel = vReg.size() - 1; } }
+            else if (b == 323) { if (vReg.isEmpty()) return; vBak = vCopy(vReg); vArr = true; vEdit = false; vSel = -1; vMode = 0; vCtlAt = 0; vHint = false; vFreeze(); }
+            else if (b == 340) { for (float[] r : vReg) r[6] = 0; vSel = -1; vCoverAt = now; } // Auto layout: placements dropped (Move & resize stays open)
+            else if (b == 341 || b == 342) { if (b == 341) { vReg.clear(); vReg.addAll(vBak); } vArr = false; vSel = -1; vMode = 0; vGx = vGy = -1; vCtlAt = now; if (b == 342) vSave(); }
+            else if (b >= 330 && b < 336) { float[] r = VPRE[b - 330], o = vNew(r[0], r[1], r[2], r[3]); if (vReg.size() >= 4) { int i = vSel >= 0 ? vSel : 3; float[] old = vReg.get(i); o[4] = old[4]; o[5] = old[5]; o[6] = old[6]; vReg.set(i, o); vSel = i; } else { vReg.add(o); vSel = vReg.size() - 1; } }
             else if (b == 336) { if (vSel >= 0 && vSel < vReg.size()) vReg.remove(vSel); vSel = -1; }
             else if (b == 337) { vReg.clear(); vSel = -1; }
-            else if (b == 338 || b == 339) { if (b == 338) { vReg.clear(); vReg.addAll(vBak); } vEdit = false; vSel = -1; vMode = 0;
+            else if (b == 338 || b == 339) { if (b == 338) { vReg.clear(); vReg.addAll(vBak); } else if (getWidth() > 0) { topSize(); vFill(vReg, topW, topH, getWidth(), getHeight(), 14 * s); } vEdit = false; vSel = -1; vMode = 0;
                 if (vReg.isEmpty()) { vOn = false; vCtlAt = 0; } else vCtlAt = now; if (b == 339) vSave(); }
             if (b == 7 || b == 321 || b == 338 || b == 339) vCoverAt = now; // the new arrangement fades in from black while the mirrors move under it
             vDirty = true; animUntil = Math.max(animUntil, now + 300); kick(); }
         void vCmd(String v) { // tests: /dev/tt_views
             touchAt = System.currentTimeMillis();
             if (v.startsWith("set ")) { vReg.clear(); vReg.addAll(vParse(v.substring(4))); vSel = -1; vDirty = true; kick(); return; }
-            int id = "on".equals(v) ? 7 : "off".equals(v) ? 320 : "edit".equals(v) ? 321 : "done".equals(v) ? 339 : "cancel".equals(v) ? 338 : "ctl".equals(v) ? -2 : -1;
+            int id = "on".equals(v) ? 7 : "off".equals(v) ? 320 : "edit".equals(v) ? 321 : "done".equals(v) ? 339 : "cancel".equals(v) ? 338 : "ctl".equals(v) ? -2
+                : "arrange".equals(v) ? 323 : "auto".equals(v) ? 340 : "acancel".equals(v) ? 341 : "adone".equals(v) ? 342 : -1;
             if (id == -2) { vCtlAt = touchAt; kick(); } else if (id >= 0) press(id); }
         boolean vTouch(android.view.MotionEvent e, int a, int b) {
             long now = System.currentTimeMillis(); float x = e.getX(), y = e.getY();
+            if (vArr) return vArrTouch(e, a, b, x, y);
             if (!vEdit) { // the views: a tap anywhere shows or hides the buttons; the buttons themselves work as usual
                 if (b >= 0) { vCtlAt = now; return false; }
                 if (a == 0) { boolean shown = now - vCtlAt < 4000; vCtlAt = shown ? 0 : now; if (shown) vHint = false; kick(); }
@@ -5350,7 +5388,7 @@ public class ThorGov {
                     for (int k = 0; k < 4; k++) { float cx = eL + (r[0] + (k % 2) * r[2]) * ew, cy = eT + (r[1] + (k / 2) * r[3]) * eh; if (Math.abs(x - cx) < hr && Math.abs(y - cy) < hr) { vMode = 3; vCorner = k; vOrig = r.clone(); kick(); return true; } } }
                 for (int i = vReg.size() - 1; i >= 0; i--) { float[] r = vReg.get(i);
                     if (x >= eL + r[0] * ew - 8 * s && x <= eL + (r[0] + r[2]) * ew + 8 * s && y >= eT + r[1] * eh - 8 * s && y <= eT + (r[1] + r[3]) * eh + 8 * s) { vSel = i; vMode = 2; vOrig = r.clone(); kick(); return true; } }
-                if (vReg.size() < 4) { float nx = clamp01((x - eL) / ew), ny = clamp01((y - eT) / eh); vReg.add(new float[]{nx, ny, 0, 0}); vSel = vReg.size() - 1; vMode = 1; vOrig = new float[]{nx, ny}; }
+                if (vReg.size() < 4) { float nx = clamp01((x - eL) / ew), ny = clamp01((y - eT) / eh); vReg.add(vNew(nx, ny, 0, 0)); vSel = vReg.size() - 1; vMode = 1; vOrig = new float[]{nx, ny}; }
                 else vSel = -1;
                 kick(); return true; }
             if (vMode == 0) return false;
@@ -5366,37 +5404,103 @@ public class ThorGov {
                 r[0] = l; r[1] = t; r[2] = r2 - l; r[3] = b2 - t; }
             if (a == 1 || a == 3) { if (vMode == 1) { if (!vMoved || r[2] < VMIN / 2 || r[3] < VMIN / 2) { vReg.remove(vSel); vSel = -1; } else vFit(r); } vMode = 0; }
             animUntil = Math.max(animUntil, now + 60); kick(); return true; }
+        // ---- v5.8.1 Move & resize: the views themselves are dragged on the bottom screen; a corner or two fingers resize (shape kept)
+        void vFreeze() { // every view gets a placement where it is now, so moving one never reshuffles the others
+            float W = getWidth(), H = getHeight(); if (W <= 0) return; vGeom(W, H);
+            for (int i = 0; i < Math.min(vReg.size(), vDst.length); i++) { float[] r = vReg.get(i); if (r[6] <= 0) vSetPl(i, vDst[i][0], vDst[i][1], vDst[i][2] - vDst[i][0], W, H); } }
+        void vSetPl(int i, float l, float t, float w, float W, float H) { float[] r = vReg.get(i); r[4] = clamp01(l / W); r[5] = clamp01(t / H); r[6] = Math.max(0.02f, Math.min(1, w / W)); }
+        float vSnapX(float l, float w, float W, float thr) { // left, centre or right edge onto the screen's edges/centre or another view's; sets the guide
+            float m = 14 * s, best = thr, dl = 0; vGx = -1; List<Float> ts = new ArrayList<>(java.util.Arrays.asList(0f, m, W / 2, W - m, W));
+            for (int j = 0; j < vDst.length; j++) if (j != vSel) { ts.add(vDst[j][0]); ts.add(vDst[j][2]); ts.add((vDst[j][0] + vDst[j][2]) / 2); }
+            for (float tg : ts) for (float e : new float[]{l, l + w / 2, l + w}) if (Math.abs(tg - e) < best) { best = Math.abs(tg - e); dl = tg - e; vGx = tg; }
+            return l + dl; }
+        float vSnapY(float t, float h, float H, float thr) {
+            float m = 14 * s, best = thr, dt = 0; vGy = -1; List<Float> ts = new ArrayList<>(java.util.Arrays.asList(0f, m, H / 2, H - m, H));
+            for (int j = 0; j < vDst.length; j++) if (j != vSel) { ts.add(vDst[j][1]); ts.add(vDst[j][3]); ts.add((vDst[j][1] + vDst[j][3]) / 2); }
+            for (float tg : ts) for (float e : new float[]{t, t + h / 2, t + h}) if (Math.abs(tg - e) < best) { best = Math.abs(tg - e); dt = tg - e; vGy = tg; }
+            return t + dt; }
+        boolean vArrTouch(android.view.MotionEvent e, int a, int b, float x, float y) {
+            float W = getWidth(), H = getHeight(); long now = System.currentTimeMillis(); if (W <= 0) return true;
+            int n = Math.min(vReg.size(), vDst.length);
+            if (a == 0) { vMode = 0; vGx = vGy = -1; if (b >= 0) return false; // the bar's buttons work as usual
+                float hr = 54 * s; int at = -1;
+                if (vSel >= 0 && vSel < n) { float[] d = vDst[vSel]; for (int k = 0; k < 4; k++) { float cx = k % 2 == 0 ? d[0] : d[2], cy = k < 2 ? d[1] : d[3]; if (Math.abs(x - cx) < hr && Math.abs(y - cy) < hr) { vMode = 3; vCorner = k; at = vSel; break; } } }
+                if (at < 0) for (int i = n - 1; i >= 0; i--) { float[] d = vDst[i]; if (x >= d[0] && x <= d[2] && y >= d[1] && y <= d[3]) { at = i; vMode = 2; break; } } // top-most first
+                if (at < 0) { vSel = -1; kick(); return true; }
+                vFreeze(); if (at != vReg.size() - 1) { vReg.add(vReg.remove(at)); at = vReg.size() - 1; vGeom(W, H); } // the one touched comes to the front
+                vSel = at; vOrig = vDst[vSel].clone(); vAX = x; vAY = y; kick(); return true; }
+            if (a == 5) { if (vSel >= 0 && vSel < n && e.getPointerCount() >= 2) { vMode = 4; vGx = vGy = -1; vOrig = vDst[vSel].clone(); // a second finger: pinch
+                    vD0 = (float) Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)); vMX0 = (e.getX(0) + e.getX(1)) / 2; vMY0 = (e.getY(0) + e.getY(1)) / 2; } return true; }
+            if (vMode == 0) return false; // not dragging: a release over a bar button presses it as usual
+            if (a == 6) { if (vMode == 4) vMode = 0; return true; } // a finger left the pinch: the other does nothing until lifted (no jump)
+            if (a == 1 || a == 3) { vMode = 0; vGx = vGy = -1; animUntil = Math.max(animUntil, now + 300); kick(); return true; }
+            if (a != 2 || vSel < 0 || vSel >= n || vOrig == null) return true;
+            float[] o = vOrig; float ow = o[2] - o[0], oh = o[3] - o[1], asp = ow / Math.max(1, oh), thr = 16 * s;
+            float maxW = Math.min(W, H * asp), minW = Math.min(maxW, Math.max(96 * s, 96 * s * asp)); // smallest: 96 px on the short side
+            if (vMode == 2) { float l = vSnapX(o[0] + x - vAX, ow, W, thr), t = vSnapY(o[1] + y - vAY, oh, H, thr);
+                vSetPl(vSel, Math.max(0, Math.min(W - ow, l)), Math.max(0, Math.min(H - oh, t)), ow, W, H); }
+            else if (vMode == 3) { // the opposite corner stays put; the finger sets the size along whichever side it pulls further
+                float dx = vCorner % 2 == 0 ? -1 : 1, dy = vCorner < 2 ? -1 : 1, ax = dx < 0 ? o[2] : o[0], ay = dy < 0 ? o[3] : o[1];
+                float room = Math.min(dx > 0 ? W - ax : ax, (dy > 0 ? H - ay : ay) * asp), w = Math.max((x - ax) * dx, (y - ay) * dy * asp);
+                w = Math.max(Math.min(minW, room), Math.min(room, w));
+                float fx = vSnapX(ax + dx * w, 0, W, thr), ws = (fx - ax) * dx; if (vGx >= 0 && ws >= Math.min(minW, room) && ws <= room) w = ws; else vGx = -1;
+                if (vGx < 0) { float h0 = w / asp, fy = vSnapY(ay + dy * h0, 0, H, thr), hs = (fy - ay) * dy; if (vGy >= 0 && hs * asp >= Math.min(minW, room) && hs * asp <= room) w = hs * asp; else vGy = -1; } else vGy = -1;
+                float h = w / asp; vSetPl(vSel, dx > 0 ? ax : ax - w, dy > 0 ? ay : ay - h, w, W, H); }
+            else if (vMode == 4) { if (e.getPointerCount() < 2) return true;
+                float d = (float) Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)), w = Math.max(minW, Math.min(maxW, ow * d / Math.max(1, vD0))), h = w / asp;
+                float cx = (o[0] + o[2]) / 2 + (e.getX(0) + e.getX(1)) / 2 - vMX0, cy = (o[1] + o[3]) / 2 + (e.getY(0) + e.getY(1)) / 2 - vMY0;
+                vSetPl(vSel, Math.max(0, Math.min(W - w, cx - w / 2)), Math.max(0, Math.min(H - h, cy - h / 2)), w, W, H); }
+            vDirty = true; animUntil = Math.max(animUntil, now + 60); kick(); return true; }
+        void arrange(android.graphics.Canvas c, float W, float H, long ms) { // outlines, size, handles, guides; the bar hides while a finger drags
+            int n = Math.min(vReg.size(), vDst.length);
+            for (int i = 0; i < n; i++) { float[] d = vDst[i], r = vReg.get(i); boolean sel = i == vSel;
+                st.setColor(sel ? ACC : alpha(WHITE, 0.75f)); st.setStrokeWidth((sel ? 4 : 2.5f) * s); c.drawRoundRect(d[0], d[1], d[2], d[3], 18 * s, 18 * s, st);
+                String nm = String.valueOf(i + 1); p.setColor(sel ? ACC : 0xD0000000); c.drawCircle(d[0] + 30 * s, d[1] + 30 * s, 17 * s, p); tx(c, nm, d[0] + 30 * s - tw(nm, 20, R7) / 2, d[1] + 37 * s, 20, sel ? INK : WHITE, R7);
+                String z = String.format(Locale.US, "%.1fx", (d[2] - d[0]) / Math.max(1, r[2] * topW)); float zw = tw(z, 18, R6) + 18 * s;
+                if (d[2] - d[0] > zw + 70 * s) { rr(c, d[2] - zw - 12 * s, d[3] - 40 * s, d[2] - 12 * s, d[3] - 12 * s, 14, 0xD0000000, 0); tx(c, z, d[2] - zw - 3 * s, d[3] - 19 * s, 18, WHITE, R6); }
+                if (sel) for (int k = 0; k < 4; k++) { float cx = k % 2 == 0 ? d[0] : d[2], cy = k < 2 ? d[1] : d[3];
+                    cx = Math.max(19 * s, Math.min(W - 19 * s, cx)); cy = Math.max(19 * s, Math.min(H - 19 * s, cy)); // a view against the edge: handles stay visible
+                    p.setColor(0x80000000); c.drawCircle(cx, cy, 19 * s, p); p.setColor(WHITE); c.drawCircle(cx, cy, 15 * s, p); p.setColor(ACC); c.drawCircle(cx, cy, 10 * s, p); } }
+            st.setColor(ACC); st.setStrokeWidth(2 * s); if (vGx >= 0) c.drawLine(vGx, 0, vGx, H, st); if (vGy >= 0) c.drawLine(0, vGy, W, vGy, st);
+            float k = spring(80002, vMode == 0 ? 1000 : 0) / 1000f; if (k <= 0.01f) return;
+            String hs = vSel >= 0 ? "Drag to move. Drag a corner or pinch to resize." : "Tap a view to move or resize it"; float hw = tw(hs, 21, R6) + 44 * s;
+            c.saveLayerAlpha(0, 0, W, H, Math.round(255 * Math.min(1, k)));
+            rr(c, W / 2 - hw / 2, 18 * s, W / 2 + hw / 2, 70 * s, 26, 0xE6161616, 0xFF2C2C2C); tx(c, hs, W / 2 - hw / 2 + 22 * s, 51 * s, 21, WHITE, R6); c.restore();
+            bar(c, W, H, new String[]{"Auto layout", "Cancel", "Done"}, new int[]{340, 341, 342}, 2, k, k > 0.6f); }
         void vGeom(float W, float H) { // the picker's picture of the top screen, and where each view goes on the bottom screen
             if (W <= 0) return; topSize(); eL = 24 * s; eR = W - 24 * s; eT = 24 * s; eB = eT + (eR - eL) * topH / topW;
-            if (!vEdit) { float m = 14 * s; float[][] d = vLayout(vReg, topW, topH, m, m, W - m, H - m, 12 * s); if (!vSame(d, vDst)) { vDst = d; vDirty = true; } } }
+            if (!vEdit) { float m = 14 * s; float[][] d = vPlace(vReg, topW, topH, W, H, m, 12 * s); if (!vSame(d, vDst)) { vDst = d; vDirty = true; } } }
         void viewsBg(android.graphics.Canvas c, float W, float H, long ms) { // black with round holes; the mirrors lie under them
             vGeom(W, H); float rad = 18 * s; android.graphics.Path.Direction cw = android.graphics.Path.Direction.CW;
-            path.reset(); path.setFillType(android.graphics.Path.FillType.EVEN_ODD); path.addRect(0, 0, W, H, cw);
-            if (vEdit) path.addRoundRect(eL, eT, eR, eB, rad, rad, cw); else for (float[] r : vDst) path.addRoundRect(r[0], r[1], r[2], r[3], rad, rad, cw);
+            vHoles.reset(); vHoles.setFillType(android.graphics.Path.FillType.WINDING); // holes as one union: EVEN_ODD filled the overlap of two views black
+            if (vEdit) vHoles.addRoundRect(eL, eT, eR, eB, rad, rad, cw); else for (float[] r : vDst) vHoles.addRoundRect(r[0], r[1], r[2], r[3], rad, rad, cw);
+            path.reset(); path.setFillType(android.graphics.Path.FillType.WINDING); path.addRect(0, 0, W, H, cw); path.op(vHoles, android.graphics.Path.Op.DIFFERENCE);
             p.setColor(0xFF000000); c.drawPath(path, p); path.setFillType(android.graphics.Path.FillType.WINDING);
             float k = vCoverAt == 0 ? 0 : 1 - Math.min(1, (ms - vCoverAt) / 280f);
             if (k > 0) { animUntil = Math.max(animUntil, ms + 40); p.setColor(alpha(0xFF000000, k * k * (3 - 2 * k)));
                 if (vEdit) c.drawRect(eL, eT, eR, eB, p); else for (float[] r : vDst) c.drawRect(r[0], r[1], r[2], r[3], p); } }
         void viewsTop(android.graphics.Canvas c, float W, float H, long ms, float vk) {
             boolean lay = vk < 1; if (lay) c.saveLayerAlpha(0, 0, W, H, Math.round(255 * vk));
-            if (vEdit) editor(c, W, H); else pill(c, W, H, ms);
+            if (vEdit) editor(c, W, H); else if (vArr) arrange(c, W, H, ms); else pill(c, W, H, ms);
             if (lay) c.restore(); }
         void pill(android.graphics.Canvas c, float W, float H, long ms) { // the views' buttons: a tap shows them, they go after 4 s
             boolean show = vOn && ms - vCtlAt < 4000; float k = spring(80001, show ? 1000 : 0) / 1000f; if (k <= 0.01f) return;
-            String[] lb = {"Thor Manager", "Edit views", "Hide"}; float fs = 24, pad = 34 * s, h = 82 * s, gap = 6 * s, tot = 12 * s + 2 * gap; float[] w = new float[3];
-            for (int i = 0; i < 3; i++) { w[i] = tw(lb[i], fs, R7) + pad * 2; tot += w[i]; }
+            float t = bar(c, W, H, new String[]{"Thor Manager", "Edit views", "Move & resize", "Hide"}, new int[]{320, 321, 323, 322}, 0, k, vOn && k > 0.6f);
+            if (vHint) { String hs = "Tap the screen to show or hide these buttons"; c.saveLayerAlpha(0, 0, W, H, Math.round(255 * Math.min(1, k))); tx(c, hs, W / 2 - tw(hs, 20, R4) / 2, t - 22 * s, 20, 0xFFBDBDBD, R4); c.restore(); } }
+        float bar(android.graphics.Canvas c, float W, float H, String[] lb, int[] ids, int accI, float k, boolean live) { // a row of pill buttons at the bottom over a shade; returns its top
+            int n = lb.length; float fs = 24, pad = 30 * s, h = 82 * s, gap = 6 * s, tot = 12 * s + (n - 1) * gap; float[] w = new float[n];
+            for (int i = 0; i < n; i++) { w[i] = tw(lb[i], fs, R7) + pad * 2; tot += w[i]; }
             float b = H - 26 * s + (1 - k) * 36 * s, t = b - h, l = W / 2 - tot / 2;
             c.saveLayerAlpha(0, H - 230 * s, W, H, Math.round(255 * Math.min(1, k)));
             if (vShade == null || vShadeH != H) { vShadeH = H; vShade = new android.graphics.LinearGradient(0, H - 230 * s, 0, H, new int[]{0x00000000, 0xB0000000}, null, android.graphics.Shader.TileMode.CLAMP); }
             p.setShader(vShade); c.drawRect(0, H - 230 * s, W, H, p); p.setShader(null); // keeps the buttons readable over a bright game
             rr(c, l, t, l + tot, b, h / 2 / s, 0xF2161616, 0xFF2C2C2C);
             float x = l + 6 * s;
-            for (int i = 0; i < 3; i++) { int id = 320 + i; float sl = x, sr = x + w[i]; pushPress(c, id, sl, t + 6 * s, sr, b - 6 * s);
-                if (i == 0 || pressed == id) rr(c, sl, t + 6 * s, sr, b - 6 * s, (h - 12 * s) / 2 / s, i == 0 ? ACC : TONAL_DOWN, 0);
-                tx(c, lb[i], sl + pad, (t + b) / 2 + 8.5f * s, fs, i == 0 ? INK : WHITE, R7); c.restore();
-                if (vOn && k > 0.6f) reg(sl, t, sr, b, id); x = sr + gap; }
-            if (vHint) { String hs = "Tap the screen to show or hide these buttons"; tx(c, hs, W / 2 - tw(hs, 20, R4) / 2, t - 22 * s, 20, 0xFFBDBDBD, R4); }
-            c.restore(); }
+            for (int i = 0; i < n; i++) { int id = ids[i]; float sl = x, sr = x + w[i]; pushPress(c, id, sl, t + 6 * s, sr, b - 6 * s);
+                if (i == accI || pressed == id) rr(c, sl, t + 6 * s, sr, b - 6 * s, (h - 12 * s) / 2 / s, i == accI ? ACC : TONAL_DOWN, 0);
+                tx(c, lb[i], sl + pad, (t + b) / 2 + 8.5f * s, fs, i == accI ? INK : WHITE, R7); c.restore();
+                if (live) reg(sl, t, sr, b, id); x = sr + gap; }
+            c.restore(); return t; }
         void vBtn(android.graphics.Canvas c, float l, float t, float r, float b, String txt, boolean en, int id) {
             pushPress(c, id, l, t, r, b); rr(c, l, t, r, b, 20, en ? (pressed == id ? TONAL_DOWN : TONAL) : 0xFF0E0E0E, 0);
             tx(c, txt, (l + r) / 2 - tw(txt, 24, R7) / 2, (t + b) / 2 + 8 * s, 24, en ? WHITE : MUTE, R7); c.restore(); if (en) reg(l, t, r, b, id); }
@@ -5406,7 +5510,7 @@ public class ThorGov {
             for (float[] r : vReg) if (r[2] > 0 && r[3] > 0) path.addRect(eL + r[0] * ew, eT + r[1] * eh, eL + (r[0] + r[2]) * ew, eT + (r[1] + r[3]) * eh, cw);
             p.setColor(vReg.isEmpty() ? 0x33000000 : 0x8C000000); c.drawPath(path, p); path.setFillType(android.graphics.Path.FillType.WINDING);
             st.setColor(0xFF2E2E2E); st.setStrokeWidth(2 * s); c.drawRoundRect(eL, eT, eR, eB, rad, rad, st);
-            float[][] lay = vLayout(vReg, topW, topH, 14 * s, 14 * s, W - 14 * s, H - 14 * s, 12 * s); // for the zoom each view will get
+            float[][] lay = vPlace(vReg, topW, topH, W, H, 14 * s, 12 * s); // for the zoom each view will get (its own size if it was resized)
             for (int i = 0; i < vReg.size(); i++) { float[] r = vReg.get(i); boolean sel = i == vSel; float l = eL + r[0] * ew, t = eT + r[1] * eh, rg = l + r[2] * ew, bt = t + r[3] * eh;
                 st.setColor(sel ? ACC : alpha(WHITE, 0.8f)); st.setStrokeWidth((sel ? 4 : 2.5f) * s); c.drawRect(l, t, rg, bt, st);
                 if (rg - l > 44 * s && bt - t > 44 * s) { String nm = String.valueOf(i + 1); p.setColor(sel ? ACC : 0xD0000000); c.drawCircle(l + 22 * s, t + 22 * s, 15 * s, p); tx(c, nm, l + 22 * s - tw(nm, 19, R7) / 2, t + 29 * s, 19, sel ? INK : WHITE, R7); }
@@ -5447,12 +5551,16 @@ public class ThorGov {
                     float[] src = i == 4 ? new float[]{0, 0, 1, 1} : vReg.get(i), dst = i == 4 ? new float[]{eL, eT, eR, eB} : vDst[i];
                     int cl = Math.round(src[0] * topW), ct = Math.round(src[1] * topH), cr = Math.round((src[0] + src[2]) * topW), cb = Math.round((src[1] + src[3]) * topH);
                     float k = (dst[2] - dst[0]) / Math.max(1, cr - cl);
-                    if (fresh || moved) { txReparent.invoke(t, vm[i], par); txLayer.invoke(t, vm[i], -1); txShow.invoke(t, vm[i]); }
+                    if (fresh || moved) { txReparent.invoke(t, vm[i], par); txShow.invoke(t, vm[i]); }
+                    txLayer.invoke(t, vm[i], i == 4 ? -1 : i - 8); // under Thor Manager's buffer; a later view lies over an earlier one (Move & resize brings the touched one last)
                     txCrop.invoke(t, vm[i], new android.graphics.Rect(cl, ct, cr, cb)); txMatrix.invoke(t, vm[i], k, 0f, 0f, k); txPos.invoke(t, vm[i], dst[0] - k * cl, dst[1] - k * ct); any = true; }
                 if (any) txApply.invoke(t);
                 for (Object o : vOld) try { scRelease.invoke(o); } catch (Throwable e) { }
             } catch (Throwable e) { log("views: " + (e instanceof InvocationTargetException ? e.getCause() : e)); }
             vOld.clear(); vDirty = false; }
+        void vFail(Throwable t) { // a views bug must never take the daemon down (it did: crash loop -> SIGKILL): log it, back to Thor Manager
+            java.io.StringWriter w = new java.io.StringWriter(); t.printStackTrace(new java.io.PrintWriter(w)); log("views error, back to Thor Manager: " + w);
+            vOn = false; vEdit = false; vArr = false; vMode = 0; vSel = -1; vCtlAt = 0; vDirty = true; kick(); }
         void vDrop() { // Thor Manager going: the mirrors go with it
             if (!vAny()) return;
             try { scInit(); Object t = txNew.newInstance(); for (int i = 0; i < 5; i++) if (vm[i] != null) { txRemove.invoke(t, vm[i]); vOld.add(vm[i]); vm[i] = null; } txApply.invoke(t); for (Object o : vOld) scRelease.invoke(o); } catch (Throwable e) { log("views: " + e); }
@@ -5915,6 +6023,16 @@ public class ThorGov {
           for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) if (d4[i][0] < d4[j][2] - 0.5f && d4[j][0] < d4[i][2] - 0.5f && d4[i][1] < d4[j][3] - 0.5f && d4[j][1] < d4[i][3] - 0.5f) throw new AssertionError("views overlap " + i + " " + j);
           for (float[] q : d4) if (q[0] < -0.5f || q[1] < -0.5f || q[2] > 1240.5f || q[3] > 1080.5f) throw new AssertionError("views outside " + Arrays.toString(q));
           float[][] d3 = vLayout(vParse("0,0,1,1;.74,0,.26,.32;0,.68,.26,.32"), 1920, 1080, 0, 0, 1240, 1080, 12); if (d3[0][2] - d3[0][0] < d3[1][2] - d3[1][0]) throw new AssertionError("views big cell");
+          List<float[]> dr = vParse("0,0,.5,.5"); dr.add(vNew(.5f, .5f, 0, 0)); float[][] dz = vLayout(dr, 1920, 1080, 0, 0, 1240, 1080, 12); // v5.8.1 crash: a view being drawn (0 x 0) beside another
+          for (float[] q : dz) if (q == null || Float.isNaN(q[0])) throw new AssertionError("views zero size");
+          List<float[]> pl = vParse("0,0,.5,.5,0.1,0.2,0.5;.5,.5,.5,.5;0,0,1,1,0.9,0.9,1"); // placed, automatic, too big + off screen
+          if (pl.size() != 3 || !vFormat(pl).startsWith("0.0000,0.0000,0.5000,0.5000,0.1000,0.2000,0.5000;0.5000,0.5000,0.5000,0.5000;")) throw new AssertionError("views placed parse " + vFormat(pl));
+          float[][] dp = vPlace(pl, 1920, 1080, 1240, 1080, 14, 12);
+          if (Math.abs(dp[0][0] - 124) > 0.5f || Math.abs(dp[0][1] - 216) > 0.5f || Math.abs(dp[0][2] - dp[0][0] - 620) > 0.5f || Math.abs((dp[0][3] - dp[0][1]) - 620 * 9 / 16f) > 0.5f) throw new AssertionError("views placed " + Arrays.toString(dp[0]));
+          if (dp[2][0] < -0.5f || dp[2][1] < -0.5f || dp[2][2] > 1240.5f || dp[2][3] > 1080.5f) throw new AssertionError("views placed outside " + Arrays.toString(dp[2]));
+          List<float[]> fl = vParse("0,0,.26,.32,0,0,0.5;0,.68,.26,.32,0,0.6,0.4;.3,.3,.4,.4"); vFill(fl, 1920, 1080, 1240, 1080, 14); float[][] df = vPlace(fl, 1920, 1080, 1240, 1080, 14, 14); // a new view beside two moved ones
+          if (fl.get(2)[6] <= 0 || df[2][2] - df[2][0] < 300) throw new AssertionError("views fill " + Arrays.toString(df[2]));
+          for (int i = 0; i < 2; i++) if (df[i][0] < df[2][2] && df[2][0] < df[i][2] && df[i][1] < df[2][3] && df[2][1] < df[i][3]) throw new AssertionError("views fill overlap " + i);
           System.out.println("views layout ok"); }
         { int[] h = new int[251]; h[16] = 990; h[33] = 9; h[100] = 1; if (ftPct(h, 0.99) != 16 || ftPct(h, 0.999) != 33 || ftPct(new int[251], 0.99) != 0) throw new AssertionError("frame time percentiles"); System.out.println("history ok"); } // v5.6 1% / 0.1% lows
         { Properties u0 = user; String p0 = sPkg, g0 = topGame; try { user = new Properties(); user.setProperty("x.emu.flt", "crt"); user.setProperty("x.emu#Game_B.flt", "lcd"); sPkg = "x.emu"; // v5.6 per-game filters
