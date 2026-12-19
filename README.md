@@ -50,7 +50,7 @@ Everything is on by default and every feature can be switched off in the app.
 | Area | What Thor Tuner manages |
 |---|---|
 | **CPU and GPU clocks** | Holds every CPU cluster and the GPU at the lowest clock that keeps the game smooth, learned per game. Parks unused cores, raises the memory clock only when needed. Replaces AYN's Normal / Performance / High modes. |
-| **Refresh rate (Hz)** | Adaptive 60/120 Hz: 60 in menus and low-fps scenes, 120 when the game can hold it. Lock 60 or 120 per game. |
+| **Refresh rate (Hz)** | Adaptive 60/120 Hz, locked so Android and games can't override it: 60 for 60 and 30 fps games, 120 when the game can go faster, switching live as the game changes; follows a game's own rate setting. Lock 60 or 120 per game. |
 | **Frame generation** | Per game, in any Vulkan or OpenGL ES game: 2x, 3x or 4x the frame rate at 120 Hz with the free built-in ZeroFG engine or your own Lossless Scaling DLL (Magisk with Zygisk). |
 | **Fan and heat** | Its own quiet fan curve (Quiet / Balanced / Cool). Heat guard at 85 C dims the screens and trims clocks gradually instead of throttling hard. |
 | **Speakers** | Louder, cleaner speaker: DSP compressor and limiter on every app, better routing and a smoother volume curve. |
@@ -418,7 +418,7 @@ If Thor Tuner makes your Thor better, you can support development here:
 
 <a href="https://ko-fi.com/camdendk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
 
-> **Next update:** the next version of Thor Tuner should land in about a week (around Dec 27, 2026).
+> **Next update:** the next version of Thor Tuner should land in about a week (around Dec 26, 2026).
 >
 > **Found a bug?** [Open a bug report](https://github.com/CamdenDk/thor-tuner/issues/new/choose). **Questions, ideas or feedback?** [Join the Discussions](https://github.com/CamdenDk/thor-tuner/discussions).
 

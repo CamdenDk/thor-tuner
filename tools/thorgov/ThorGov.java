@@ -291,7 +291,7 @@ public class ThorGov {
         }
         String id = null;
         if (id == null) try { Object td = c.getField("taskDescription").get(t); Object l = td == null ? null : td.getClass().getMethod("getLabel").invoke(td); if (l != null && !l.toString().trim().isEmpty() && !l.toString().equals(appName(pkg))) id = l.toString(); } catch (Throwable e) { }
-        if (id == null) try { Object in = c.getField("baseIntent").get(t); Object d = in == null ? null : in.getClass().getMethod("getDataString").invoke(in); if (d != null) { String u = d.toString(); id = u.substring(u.lastIndexOf('/') + 1); try { id = java.net.URLDecoder.decode(id, "UTF-8"); String n = id.substring(id.lastIndexOf('/') + 1); idTitle = n.substring(n.lastIndexOf(':') + 1); id = id.substring(id.lastIndexOf('/') + 1).substring(id.lastIndexOf(':') + 1); } catch (Throwable e) { } } } catch (Throwable e) { }
+        if (id == null) try { Object in = c.getField("baseIntent").get(t); Object d = in == null ? null : in.getClass().getMethod("getDataString").invoke(in); if (d != null) { String u = d.toString(); id = u.substring(u.lastIndexOf('/') + 1); try { id = java.net.URLDecoder.decode(id, "UTF-8"); String n = id.substring(id.lastIndexOf('/') + 1); idTitle = n.substring(n.lastIndexOf(':') + 1); id = idTitle; } catch (Throwable e) { } } } catch (Throwable e) { }
         if (id == null) try { Object in = c.getField("baseIntent").get(t); // Dolphin: the ROM path rides in an extra
             Object x = in == null ? null : in.getClass().getMethod("getStringExtra", String.class).invoke(in, "AutoStartFile");
             if (x == null && in != null) { Object a = in.getClass().getMethod("getStringArrayExtra", String.class).invoke(in, "AutoStartFiles"); if (a instanceof String[] && ((String[]) a).length > 0) x = ((String[]) a)[0]; }
@@ -745,7 +745,29 @@ public class ThorGov {
     static int maxT(List<String> zs) { long m = 0; for (String z : zs) m = Math.max(m, num(read(z), 0)); return (int) (m / 1000); }
 
     // ---------------- persistent state
-    static Properties learn, state, user = new Properties();
+    static Properties learn, state, user = new GameProps();
+    // Per-game settings inside emulators (user 2026-12-19: a CRT filter set in Mario Kart DS showed in every melonDS / Mupen64 game;
+    // only Hz and filters were per game and filters fell back to the emulator-wide value). Every read and write of <pkg>.<k> for a
+    // game setting goes to <pkg>#<Game>.<k> while that emulator's game is known (baseKey), with NO fallback to <pkg>.<k>: a game you
+    // haven't set has the defaults. <pkg>.<k> is used in the emulator's menus and when the game can't be told. Launch-time settings
+    // that Android/the loader read per package stay per package (fg*, fps cap, res, api) and hz has its own per-game keys.
+    static final Set<String> GAME_KEYS = new HashSet<>(Arrays.asList("flt", "hdr", "audio", "emuaud", "vol", "led", "ledbri", "bri", "bbri", "sat", "brij", "bria",
+        "gyro", "gyrol2", "turbo", "xhair", "pad", "tdp", "cpu", "gpu", "perf", "park", "mem", "fan", "bottom"));
+    static String gameMap(String k) {
+        int d = k.lastIndexOf('.'); if (d <= 0 || !GAME_KEYS.contains(k.substring(d + 1))) return k;
+        String pkg = k.substring(0, d); if (pkg.indexOf('#') >= 0 || !EMU.matcher(pkg).find()) return k;
+        String bk; String sk = sKey;
+        if (pkg.equals(sPkg) && sk != null) { int f = sk.lastIndexOf("#fg"); bk = f > 0 && f == sk.length() - 4 ? sk.substring(0, f) : sk; }
+        else { String g = pkg.equals(vis[0]) ? topGame : null; bk = g == null ? pkg : pkg + "#" + g.replace(' ', '_'); }
+        return bk.equals(pkg) ? k : bk + k.substring(d);
+    }
+    static class GameProps extends Properties {
+        GameProps() { } GameProps(Properties p) { if (p != null) putAll(p); }
+        @Override public String getProperty(String k) { return super.getProperty(gameMap(k)); }
+        @Override public synchronized Object setProperty(String k, String v) { return super.setProperty(gameMap(k), v); }
+        @Override public synchronized Object remove(Object k) { return super.remove(k instanceof String ? gameMap((String) k) : k); }
+        @Override public synchronized boolean containsKey(Object k) { return super.containsKey(k instanceof String ? gameMap((String) k) : k); }
+    }
     static Map<String, String> forced = new HashMap<>();
     static Set<String> home = new HashSet<>(), keepBottom = new HashSet<>(), hands = new HashSet<>(); // hands: a game the governor never tunes (no clocks/Hz/priority), Thor Manager still works
     static long listStamp = -1;
@@ -758,7 +780,7 @@ public class ThorGov {
         for (String l : lines(D + "/bottom_keep.txt")) { l = l.trim(); if (!l.isEmpty() && !l.startsWith("#")) keepBottom.add(l); }
         for (String l : lines(D + "/gov_hz.txt")) { String[] kv = l.trim().split("\\s*=\\s*"); if (kv.length == 2 && !l.startsWith("#")) forced.put(kv[0], kv[1]); }
         for (String l : lines(D + "/gov_exclude.txt")) { l = l.trim(); if (!l.isEmpty() && !l.startsWith("#")) home.add(l); }
-        learn = props(D + "/gov_learn.prop"); user = props(D + "/gov_user.prop");
+        learn = props(D + "/gov_learn.prop"); user = new GameProps(props(D + "/gov_user.prop"));
     }
     // the rate for this game: your Thor Manager game-settings choice, else the Thor Tuner list, else the system rate untouched
     // (never a rate of its own: old learned .hz values and the 60 default switched games the user never set)
@@ -870,8 +892,8 @@ public class ThorGov {
         "Game Boy", "GB Pocket", "GB Light", "GBA colour", "DS colour", "PSP colour", "Film", "Warm", "B&W", "Sepia"};
     // v5.6 bug fix (user): an emulator's filter was saved under the emulator, so every game in it got it. Now per game: <pkg>#<game>.flt
     // when the running game is known inside the emulator (same game key as per-game settings), <pkg>.flt stays the emulator-wide default
-    static String fltKey(String pkg) { return pkg != null && (pkg.equals(sPkg) || pkg.equals(lookPkg)) ? baseKeyLive(pkg) : pkg; }
-    static String fltOf(String pkg) { if (pkg == null) return "off"; String k = fltKey(pkg), v = k.equals(pkg) ? null : user.getProperty(k + ".flt"); return v != null ? v : user.getProperty(pkg + ".flt", "off"); }
+    static String fltKey(String pkg) { return pkg == null ? null : pkg.equals(sPkg) && sKey != null ? baseKey(pkg) : pkg.equals(sPkg) || pkg.equals(lookPkg) ? baseKeyLive(pkg) : pkg; } // in a session: the session's game key (same as every other per-game setting)
+    static String fltOf(String pkg) { if (pkg == null) return "off"; String k = fltKey(pkg); return user.getProperty(k + ".flt", "off"); } // a known game: its own filter only (no emulator-wide fallback)
     static volatile String fltOn = "off"; static volatile String[] reqFlt; static View fltView, fltBot; static WindowManager fltWm, fltBotWm; static boolean fltBotVis;
     static final float LR = .2126f, LG = .7152f, LB = .0722f; // Rec.709 luma
     // 3x4 affine colour matrices, row-major {r: r g b off, g: ..., b: ...}; m(a, b) = a after b
@@ -5629,8 +5651,15 @@ public class ThorGov {
         { int[] h = new int[251]; h[16] = 990; h[33] = 9; h[100] = 1; if (ftPct(h, 0.99) != 16 || ftPct(h, 0.999) != 33 || ftPct(new int[251], 0.99) != 0) throw new AssertionError("frame time percentiles"); System.out.println("history ok"); } // v5.6 1% / 0.1% lows
         { Properties u0 = user; String p0 = sPkg, g0 = topGame; try { user = new Properties(); user.setProperty("x.emu.flt", "crt"); user.setProperty("x.emu#Game_B.flt", "lcd"); sPkg = "x.emu"; // v5.6 per-game filters
             topGame = "Game A"; String a = fltOf("x.emu"); topGame = "Game B"; String b = fltOf("x.emu"); topGame = null; String c = fltOf("x.emu"), k = fltKey("x.emu"); topGame = "Game B"; String k2 = fltKey("x.emu"), o = fltOf("other.app");
-            if (!"crt".equals(a) || !"lcd".equals(b) || !"crt".equals(c) || !"x.emu".equals(k) || !"x.emu#Game_B".equals(k2) || !"off".equals(o)) throw new AssertionError("per-game filter " + a + b + c + k + k2 + o); System.out.println("filters per game ok"); { Map<Integer, Long> m0 = new HashMap<>(), m1 = new HashMap<>(); m0.put(10100, 1000L); m0.put(10200, 5000L); m1.put(10100, 61000L); m1.put(10200, 5500L); m1.put(10300, 9000L); // v5.6 drain: CPU used between snapshots, most first
+            if (!"off".equals(a) || !"lcd".equals(b) || !"crt".equals(c) || !"x.emu".equals(k) || !"x.emu#Game_B".equals(k2) || !"off".equals(o)) throw new AssertionError("per-game filter " + a + b + c + k + k2 + o); System.out.println("filters per game ok"); { Map<Integer, Long> m0 = new HashMap<>(), m1 = new HashMap<>(); m0.put(10100, 1000L); m0.put(10200, 5000L); m1.put(10100, 61000L); m1.put(10200, 5500L); m1.put(10300, 9000L); // v5.6 drain: CPU used between snapshots, most first
             List<long[]> t = cpuTop(m0, m1, new HashSet<>(Arrays.asList(10300))); if (t.size() != 2 || t.get(0)[0] != 10100 || t.get(0)[1] != 60000 || t.get(1)[1] != 500) throw new AssertionError("cpuTop"); System.out.println("drain ok"); }
+            { String E = "org.mupen64plusae.v3.alpha", sk0 = sKey; user = new GameProps(); user.setProperty(E + ".led", "dark"); // the emulator-wide value (set in the menu)
+              sPkg = E; sKey = E + "#Mario_Kart_64.z64"; user.setProperty(E + ".flt", "crt"); String a1 = gget(E, "flt", "off"), l1 = gget(E, "led", "x"), fa = fltOf(E);
+              sKey = E + "#Zelda.z64#fg2"; String a2 = gget(E, "flt", "off"), f2 = user.getProperty(E + ".fg", "off"); user.setProperty(E + ".fg", "2"); user.setProperty(E + ".flt", "lcd");
+              sKey = E + "#Mario_Kart_64.z64"; String a3 = gget(E, "flt", "off"); sKey = null; sPkg = null; String a4 = gget(E, "flt", "off"), l4 = gget(E, "led", "x"), f4 = gget(E, "fg", "off");
+              sKey = sk0; boolean st = "crt".equals(user.getProperty(E + "#Mario_Kart_64.z64.flt")) && "lcd".equals(user.getProperty(E + "#Zelda.z64.flt"));
+              if (!"crt".equals(a1) || !"x".equals(l1) || !"crt".equals(fa) || !"off".equals(a2) || !"off".equals(f2) || !"crt".equals(a3) || !"off".equals(a4) || !"dark".equals(l4) || !"2".equals(f4) || !st)
+                  throw new AssertionError("per-game settings " + a1 + l1 + fa + a2 + f2 + a3 + a4 + l4 + f4 + st); System.out.println("settings per game ok"); }
           } finally { user = u0; sPkg = p0; topGame = g0; } } // v5.6 sound fix: only playing threads count
         // clock read-back: applied / kernel thermal holds it lower (min clamps to that max) / our cap not in force / someone's floor / unreadable
         if (!cpuOk(1785600, 499200, 1785600, 499200) || !cpuOk(1228800, 1228800, 1785600, 1785600) || cpuOk(2803200, 499200, 1785600, 499200)
