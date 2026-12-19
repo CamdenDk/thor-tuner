@@ -10,11 +10,12 @@
 **Full control of the AYN Thor from one app. No root needed: install one APK. Magisk is optional.**<br>
 CPU and GPU clocks, refresh rate, frame generation, fan, speakers, both screens, the AYN button, stick lights, sleep, battery, network and storage, all managed for you.
 
-![Version](https://img.shields.io/badge/version-5.6.0-34D399?style=flat-square)
+![Version](https://img.shields.io/badge/version-5.7.0-34D399?style=flat-square)
 ![Root](https://img.shields.io/badge/root-not%20needed-34D399?style=flat-square)
 ![Magisk](https://img.shields.io/badge/Magisk-optional-FF453A?style=flat-square)
 ![Device](https://img.shields.io/badge/device-AYN%20Thor-3A3A3A?style=flat-square)
 ![Install](https://img.shields.io/badge/install-one%20APK%20or%20one%20zip-0A84FF?style=flat-square)
+[![Stars](https://img.shields.io/github/stars/CamdenDk/thor-tuner?style=flat-square&color=FFD60A&label=stars)](https://github.com/CamdenDk/thor-tuner/stargazers)
 
 <a href="https://ko-fi.com/camdendk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a> <a href="https://buymeacoffee.com/camdendk"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="30"></a>
 
@@ -414,7 +415,9 @@ The governor and DSP daemons build with `tools/thorgov/build.sh` and `tools/thor
 
 ## Support
 
-If Thor Tuner makes your Thor better, you can support development here:
+If Thor Tuner makes your Thor better, the easiest way to help is to **star the repo** (the **Star** button at the top right of this page). It is free, takes one tap, and helps other Thor owners find Thor Tuner.
+
+You can also support development here:
 
 <a href="https://ko-fi.com/camdendk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a> <a href="https://buymeacoffee.com/camdendk"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="30"></a>
 
