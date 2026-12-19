@@ -156,7 +156,87 @@ public class ThorGov {
     // GameNative (Wine): one task and one process for every game. While Wine runs, the game = the active container's exe
     // (home/xuser -> xuser-<id>/.container "executablePath"); its frames come from gamescope's own layer "gndrm-scanout#N".
     static final String GN = "app.gamenative", GN_HOME = "/data/data/app.gamenative/files/imagefs/home/xuser", GN_LAYER = "gndrm-scanout#";
-    static final String DD = "com.droiddeck.launcher", DD_LAYER = "droiddeck_wayland_game#"; // DroidDeck games draw in this package-less layer
+    static final String DD = "com.droiddeck.launcher", DD_LAYER = "droiddeck_wayland_game#"; // DroidDeck's Steam UI and its games draw in this package-less layer
+    // DroidDeck (Steam in a Linux container, v0.8): its menus (the Steam UI) and every game share one task, one process group and one layer.
+    // A game runs exactly as long as Steam's reaper lives: "reaper SteamLaunch AppId=<id> -- <proton> waitforexitandrun <path>/<game>.exe"
+    // (Steam's own launch line, logged in DroidDeck's console_log). No reaper = DroidDeck's menus = not a game (user 2026-12-18: its menu is
+    // what launches games): no session, clocks left to Android. Each game learns its own clocks as com.droiddeck.launcher#<exe name>.
+    static final String DD_STEAM = "/data/data/" + DD + "/files/linuxfs/root/.local/share/Steam/steamapps/";
+    static final Pattern DD_APP = Pattern.compile("AppId=(\\d+)"), DD_EXE = Pattern.compile("(?i)([^\\x00'\"]+?\\.exe)(?=[\\x00'\"]|$)"),
+        WINE_SYS = Pattern.compile("(?i)steam|services|explorer|winedevice|plugplay|svchost|rpcss|conhost|start|wineboot|tabtip|rundll32|cmd|winemenubuilder|iexplore");
+    static String ddId, ddName; static int ddPid, ddUid; static long ddAt;
+    static String ddGame() {
+        long ms = System.currentTimeMillis(); if (ms - ddAt < 3000) return ddId; ddAt = ms;
+        if (ddPid > 0) { String[] g = ddLaunch(cmdline(ddPid)); if (g != null && g[0].equals(ddId)) return ddId; } // same game still running: no /proc scan
+        ddId = null; ddName = null; ddPid = 0;
+        if (ddUid <= 0) ddUid = uidOfPkg(DD);
+        File[] ps = new File("/proc").listFiles(); if (ps == null) return null;
+        for (File p : ps) {
+            char ch = p.getName().charAt(0); if (ch < '0' || ch > '9') continue;
+            int pid; try { pid = Integer.parseInt(p.getName()); } catch (NumberFormatException e) { continue; }
+            String[] g = ddLaunch(cmdline(pid)); if (g == null) continue;
+            if (ddUid > 0 && procUid(pid) != ddUid) continue; // another app's Steam
+            ddPid = pid; ddId = g[0]; ddName = ddTitle(g[1]); return ddId;
+        }
+        return null;
+    }
+    static String[] ddLaunch(String c) { // NUL-separated argv of Steam's game launch -> {game id (exe name, else app<appid>), appid}, else null
+        if (c == null || !c.contains("SteamLaunch")) return null;
+        Matcher a = DD_APP.matcher(c); if (!a.find()) return null;
+        String exe = null; Matcher m = DD_EXE.matcher(c); while (m.find()) exe = exeName(m.group(1)).trim(); // the last .exe is the game (the proton path before it has none)
+        if (exe != null && (exe.isEmpty() || WINE_SYS.matcher(exe).matches())) exe = null;
+        return new String[]{exe != null ? exe : "app" + a.group(1), a.group(1)};
+    }
+    static String ddTitle(String app) { // Steam's name for it ("Juice Galaxy"); non-Steam games added to Steam have no manifest: the exe name stays
+        try { Matcher m = Pattern.compile("\"name\"\\s+\"([^\"]+)\"").matcher(new String(java.nio.file.Files.readAllBytes(new File(DD_STEAM + "appmanifest_" + app + ".acf").toPath()), "UTF-8")); if (m.find()) return m.group(1); } catch (Throwable e) { }
+        return null;
+    }
+    static String cmdline(int pid) { // whole argv, NULs kept (/proc sizes read 0: read until EOF)
+        try (java.io.FileInputStream in = new java.io.FileInputStream("/proc/" + pid + "/cmdline")) { byte[] b = new byte[4096]; int n = 0, r; while (n < b.length && (r = in.read(b, n, b.length - n)) > 0) n += r; return n == 0 ? null : new String(b, 0, n, "UTF-8"); } catch (Throwable e) { return null; }
+    }
+    // Game launchers (DroidDeck, GameNative, GameHub): the app itself is a menu, not a game. Only while one of its games runs is it a game
+    static boolean launcher(String p) { return DD.equals(p) || GN.equals(p) || GH.equals(p) || PN.equals(p); }
+    static String launcherGame(String p) { return DD.equals(p) ? ddGame() : GN.equals(p) ? gnGame() : GH.equals(p) ? ghGame() : PN.equals(p) ? pnGame() : null; }
+    // Peanuts Native (user 2026-12-18): its library, settings and game builds are an app, never managed. A Switch game runs in its GameActivity:
+    // only then is it a game. visibleTop sets pnPlaying from the visible tasks' top activity; the game's title ID is the first entry of
+    // files/peanuts-recent.json (GameActivity.onCreate puts it first). Peanuts also picks the panel rate itself for its game (appHz)
+    static final String PN = "dev.nxnative.android.peanuts";
+    static volatile boolean pnPlaying; static String pnId, pnName; static long pnMt = -1;
+    static String pnGame() {
+        if (!pnPlaying) return null;
+        try {
+            File f = new File("/data/data/" + PN + "/files/peanuts-recent.json"); long mt = f.lastModified();
+            if (mt != pnMt) { pnMt = mt; String[] e = pnFirst(new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8")); if (e != null) { pnId = e[0]; pnName = e[1]; } }
+        } catch (Throwable e) { }
+        return pnId != null ? pnId : "game";
+    }
+    static String[] pnFirst(String json) { // [{"title_id":"0100..","name":".."},..] -> {title ID, name or null} of the first entry (keys in any order)
+        int a = json.indexOf('{'), b = a < 0 ? -1 : json.indexOf('}', a); if (b < 0) return null;
+        String o = json.substring(a, b);
+        Matcher t = Pattern.compile("\"title_id\"\\s*:\\s*\"([0-9A-Fa-f]{16})\"").matcher(o); if (!t.find()) return null;
+        Matcher n = Pattern.compile("\"name\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(o);
+        return new String[]{t.group(1).toUpperCase(Locale.ROOT), n.find() ? n.group(1).replace("\\\"", "\"").replace("\\/", "/") : null};
+    }
+    // An emulator showing its own screens (game list, settings, profiles, pickers) is an app, not a game (user 2026-12-18). Only emulators whose
+    // game runs in an activity of its own: ARMSX2 and PPSSPP draw menu and game in one activity (never matched here, as before)
+    static final Pattern MENU_ACT = Pattern.compile("(\\.ui\\.main\\.\\w*MainActivity|\\.(RomListActivity|GalleryActivity|LibraryActivity|GamesActivity|ModePickerActivity|SplashActivity|BootSplashActivity|ScanRomsActivity|\\w*(Prefs|Settings|Setup|Profiles?|Picker|Import|Export|Backup|Updates?|Config|Monitor|Cheats|CheatEditor|Achievements|SaveManager|GameStorage|TexturePacks|Convert|UserData|Diagnostic|Logcat|Launcher)Activity))(\\$\\w+)?$");
+    static final String[] visCls = new String[2], visPkg = new String[2];
+    static boolean onMenu(String p) { if (p == null) return false; for (int i = 0; i < 2; i++) if (p.equals(visPkg[i]) && visCls[i] != null && MENU_ACT.matcher(visCls[i]).find()) return true; return false; }
+    // DroidDeck's own performance settings (its Settings, shared_prefs/session.xml): "hold GPU at max clock" (gpuClockPin: it pins the GPU from
+    // its own process through /dev/kgsl-3d0, and our GPU cap held that pin down: its clocks log read "gpu 401/401(of 692)") and the cores it
+    // gives the game (gameCpus: the game's CPU affinity; a parked core is taken from the game). In its games the module honours both: GPU left
+    // at the top (only the heat limit still lowers it), no core parking. Its CPU clocks stay ours: DroidDeck has no CPU clock setting.
+    static boolean ddPin; static String ddCpus = ""; static long ddPrefMt = -1;
+    static void ddPrefs() {
+        File f = new File("/data/data/" + DD + "/shared_prefs/session.xml"); long mt = f.lastModified(); if (mt == ddPrefMt) return; ddPrefMt = mt;
+        String x = ""; try { x = new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8"); } catch (Throwable e) { }
+        ddPrefsFrom(x);
+    }
+    static void ddPrefsFrom(String x) {
+        ddPin = Pattern.compile("name=\"gpuClockPin\"\\s+value=\"true\"").matcher(x).find();
+        Matcher m = Pattern.compile("name=\"gameCpus\">([^<]*)<").matcher(x); ddCpus = m.find() ? m.group(1).trim() : "";
+    }
+    static boolean ddRun() { return DD.equals(sPkg); }
     // GameHub (Wine): PC games draw in gamescope's package-less "GameScope direct#N"; the game = last argument of its launcher.exe
     static final String GH = "com.xiaoji.egggame", GH_LAYER = "GameScope direct#", GH_LAUNCHER = "com.xiaoji.egggame/files/usr/embedded/launcher.exe";
     static String ghId; static long ghAt;
@@ -202,8 +282,15 @@ public class ThorGov {
     static String idTitle, topTitle; // whole name from the launch URI (gameId's key keeps its old cut start so learned/user keys still match)
     static String gameId(Object t, Class<?> c, String pkg) {
         idTitle = null;
-        String id = GN.equals(pkg) ? gnGame() : GH.equals(pkg) ? ghGame() : null;
-        if (id == null && !GN.equals(pkg)) try { Object td = c.getField("taskDescription").get(t); Object l = td == null ? null : td.getClass().getMethod("getLabel").invoke(td); if (l != null && !l.toString().trim().isEmpty() && !l.toString().equals(appName(pkg))) id = l.toString(); } catch (Throwable e) { }
+        if (launcher(pkg)) { // the running game's process names it; none = the launcher's menus (its task label / intent data are no game)
+            String id = launcherGame(pkg); if (id == null) return null;
+            if (DD.equals(pkg)) idTitle = ddName != null ? ddName : id.replace('_', ' ');
+            if (PN.equals(pkg) && pnName != null) idTitle = pnName;
+            id = id.replaceAll("[^A-Za-z0-9._ -]", "").trim(); if (id.length() > 48) id = id.substring(0, 48);
+            return id.isEmpty() ? null : id;
+        }
+        String id = null;
+        if (id == null) try { Object td = c.getField("taskDescription").get(t); Object l = td == null ? null : td.getClass().getMethod("getLabel").invoke(td); if (l != null && !l.toString().trim().isEmpty() && !l.toString().equals(appName(pkg))) id = l.toString(); } catch (Throwable e) { }
         if (id == null) try { Object in = c.getField("baseIntent").get(t); Object d = in == null ? null : in.getClass().getMethod("getDataString").invoke(in); if (d != null) { String u = d.toString(); id = u.substring(u.lastIndexOf('/') + 1); try { id = java.net.URLDecoder.decode(id, "UTF-8"); String n = id.substring(id.lastIndexOf('/') + 1); idTitle = n.substring(n.lastIndexOf(':') + 1); id = id.substring(id.lastIndexOf('/') + 1).substring(id.lastIndexOf(':') + 1); } catch (Throwable e) { } } } catch (Throwable e) { }
         if (id == null) try { Object in = c.getField("baseIntent").get(t); // Dolphin: the ROM path rides in an extra
             Object x = in == null ? null : in.getClass().getMethod("getStringExtra", String.class).invoke(in, "AutoStartFile");
@@ -353,9 +440,11 @@ public class ThorGov {
     static boolean zfgFailed(String pkg) { return new File("/data/data/" + pkg + "/cache/zerofg_failed").exists(); }
     static String fgEngine(String pkg) { String e = user.getProperty(pkg + ".fge", "auto"); return "auto".equals(e) ? (fgDll() != null ? "lsfg" : "zerofg") : e; } // what the loader will use
     static boolean zygPending() { return sh("magisk --sqlite \"SELECT value FROM settings WHERE key='zygisk'\"").contains("value=1"); }
-    static String hzPref(String key) { return key.contains("#fg") ? "120" : user.getProperty(key + ".hz"); } // frame generation: always 120 Hz
+    static String hzPref(String key) { if (key.contains("#fg")) return "120"; String v = user.getProperty(key + ".hz");
+        if (v == null && key.startsWith(DD + "#")) v = user.getProperty(DD + ".hz"); // DroidDeck's app-wide rate was set when all its games shared one key: each game keeps it until set on its own
+        return v; } // frame generation: always 120 Hz
     static String[] visibleTop() {
-        String[] r = new String[2];
+        String[] r = new String[2]; String[] cl = new String[2]; boolean pn = false;
         try {
             if (atm == null) atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
             if (getTasksM == null) {
@@ -370,9 +459,12 @@ public class ThorGov {
                 Object comp = c.getField("topActivity").get(t);
                 if (comp == null) continue;
                 String pkg = (String) comp.getClass().getMethod("getPackageName").invoke(comp);
+                String cls = String.valueOf(comp.getClass().getMethod("getClassName").invoke(comp));
+                if (PN.equals(pkg) && cls.endsWith(".GameActivity")) pn = pnPlaying = true; // before gameId below reads it
                 int slot = disp == 0 ? 0 : 1;
-                if (r[slot] == null) { r[slot] = pkg; if (slot == 0) { topTaskId = c.getField("taskId").getInt(t); topGame = isHome(pkg) ? null : gameId(t, c, pkg); topTitle = topGame == null ? null : idTitle; } } // most recent first; home/launcher has no game
+                if (r[slot] == null) { r[slot] = pkg; cl[slot] = cls; if (slot == 0) { topTaskId = c.getField("taskId").getInt(t); topGame = isHome(pkg) ? null : gameId(t, c, pkg); topTitle = topGame == null ? null : idTitle; } } // most recent first; home/launcher has no game
             }
+            pnPlaying = pn; visPkg[0] = r[0]; visPkg[1] = r[1]; visCls[0] = cl[0]; visCls[1] = cl[1];
         } catch (Throwable e) { }
         return r;
     }
@@ -461,7 +553,7 @@ public class ThorGov {
         int ranIdx() { return obsPrev <= 0 || obsPrev > f[top] * 2 ? top : Math.min(top, idxAtLeast((long) ran()) + 1); } // 1 step over what it really ran at (top until one full window)
         int coolIdx() { if (coolI < 0) { coolI = 0; for (int k = 0; k <= top; k++) if (f[k] <= f[top] * 0.65) coolI = k; } return coolI; } // Cool = at most ~65% of the top clock
         boolean pinned() { return "max".equals(domMode(this)); }
-        int effCap() { return Math.min(cap, ceil()); }
+        int effCap() { return boosting() && !standby ? Math.min(cap, tceil) : Math.min(cap, ceil()); } // loading: full clocks under the heat ceiling only (Cool / power limit apply once loaded)
         long mhz() { return f[effCap()] / (gpu ? 1000000 : 1000); }
         int idxAtLeast(long hz) { for (int i = 0; i <= top; i++) if (f[i] >= hz) return i; return top; }
         // emulation thread on this cluster: the clock it really used (its share of a core x that core's clock), highest per 30 s window.
@@ -543,7 +635,7 @@ public class ThorGov {
             // minimum clock: Performance: Max pins it at the cap (as Odin's Max mode does: nothing ramps); with gov_floor a domain
             // doing work in a game keeps a floor 2 steps under its cap, so a frame doesn't start from idle (measured: the ramp, not
             // the cap, was Warframe's remaining hitches: max caps with idle minimums 5-7/min vs pinned 2-3/min)
-            int mi = !d.gpu && boosting() && !standby ? c : sPkg == null ? 0 : perfMax || d.pinned() ? c : on("gov_floor") && d.util >= 0.3 ? Math.max(0, c - 2) : 0, mlv = d.f.length - 1 - mi;
+            int mi = boosting() && !standby ? c : sPkg == null ? 0 : perfMax || d.pinned() ? c : on("gov_floor") && d.util >= 0.3 ? Math.max(0, c - 2) : 0, mlv = d.f.length - 1 - mi;
             String p = d.gpu ? null : CPUF + d.cpus[0];
             boolean off = kErr(d, c, mi) != null;
             if (!off && d.kErr != null) { if (d.refused()) log(d.name + " " + d.mhz() + " MHz in force again after " + d.vFail + " refused writes"); d.kErr = null; d.vFail = 0; d.vNext = 0; } // fixed itself (or by another writer) between our writes
@@ -579,7 +671,7 @@ public class ThorGov {
             d.kErr = e;
         }
         if (clocksOwned && num(read(DDR), 0) != 547000) write(DDR, 547000); // pservice re-pins it after boot
-        int dl = perfMax && sPkg != null ? DDR_F.length - 1 : ddrLvl; // Performance: Max also holds the memory clock at its top
+        int dl = perfMax && sPkg != null || boosting() && !standby ? DDR_F.length - 1 : ddrLvl; // Performance: Max (and loading) also holds the memory clock at its top
         if (clocksOwned && num(read(DDR_BW), 0) != DDR_F[dl]) write(DDR_BW, DDR_F[dl]); // memory clock floor (lag fallback)
     }
     static final String MSM_MIN = "/sys/kernel/msm_performance/parameters/cpu_min_freq";
@@ -670,13 +762,18 @@ public class ThorGov {
     }
     // the rate for this game: your Thor Manager game-settings choice, else the Thor Tuner list, else the system rate untouched
     // (never a rate of its own: old learned .hz values and the 60 default switched games the user never set)
-    static int wantHz() { String m = hzSrc(sKey, sPkg); hzMode = "default".equals(m) ? "auto" : m; return "auto".equals(hzMode) ? 60 : hzOf(sKey, sPkg); } // no setting = Auto (starts at 60)
+    static int wantHz() { String m = hzSrc(sKey, sPkg); hzMode = "default".equals(m) ? "auto" : m; if ("auto".equals(hzMode) && appHz(sPkg)) { hzMode = "app"; return 0; } return "auto".equals(hzMode) ? autoStart(sKey) : hzOf(sKey, sPkg); } // no setting = Auto: its learned rate, else 120 to look once
+    static int autoStart(String key) { return "1".equals(learn.getProperty(key + ".t60")) && !"1".equals(learn.getProperty(key + ".t120")) ? 60 : 120; }
+    // Peanuts Native asks the panel for the rate its game's frame limit divides evenly (its own setting): the panel range is left open (60-120)
+    // and the rate it picked is read from the frames (sample), never written: writing ours fought it and blinked the screens
+    static boolean appHz(String pkg) { return PN.equals(pkg); }
     static String hzSrc(String key, String pkg) { String f = pkg == null || !"off".equals(fgRun(pkg)) ? null : user.getProperty(pkg + ".fps"); if ("40".equals(f) || "30".equals(f)) return "cap"; return hzSrc0(key, pkg); } // 30 fps = 60 Hz, 40 fps = 120 Hz
     static String hzSrc0(String key, String pkg) { String u = hzPref(key), f = forced.get(pkg); return "auto".equals(u) ? "auto" : "120".equals(u) || "60".equals(u) ? "set" : "120".equals(f) || "60".equals(f) ? "forced" : "default"; }
     // an app you gave a Hz in Thor Manager / gov_hz.txt: held as a session (Hz + fps shown) even in still menus
     static boolean held(String key, String pkg) { return pkg != null && !"default".equals(hzSrc(key, pkg)); }
-    static int idleHz(String top) { return top != null && (hands.contains(top) || "auto".equals(hzSrc(keyOf(top), top)) || "default".equals(hzSrc(keyOf(top), top)) && known(top)) ? curHz : top == null || isHome(top) ? baseHz : hzOf(keyOf(top), top); } // no session: the top app's Hz, not a flip to base
-    static int hzOf(String key, String pkg) { String m = hzSrc(key, pkg); if ("cap".equals(m)) return "40".equals(user.getProperty(pkg + ".fps")) ? 120 : 60; if ("auto".equals(m)) return 60; if ("default".equals(m)) return baseHz; String v = "set".equals(m) ? hzPref(key) : forced.get(pkg); return "120".equals(v) ? 120 : 60; }
+    static int idleHz(String top) { if (top != null && launcher(top) && launcherGame(top) == null) return baseHz; // DroidDeck/GameNative/GameHub menus aren't games: their own app-wide rate is never applied there
+        return top != null && (hands.contains(top) || "auto".equals(hzSrc(keyOf(top), top)) || "default".equals(hzSrc(keyOf(top), top)) && known(top)) ? curHz : top == null || isHome(top) ? baseHz : hzOf(keyOf(top), top); } // no session: the top app's Hz, not a flip to base
+    static int hzOf(String key, String pkg) { String m = hzSrc(key, pkg); if ("cap".equals(m)) return "40".equals(user.getProperty(pkg + ".fps")) ? 120 : 60; if ("auto".equals(m)) return autoStart(key); if ("default".equals(m)) return baseHz; String v = "set".equals(m) ? hzPref(key) : forced.get(pkg); return "120".equals(v) ? 120 : 60; }
     static volatile int reqHz; static volatile String[] reqCfg; static boolean perfMax; static volatile String reqRestart; // Thor Manager taps, done off the UI thread
     static final String[] RES = {"1080", "720", "540", "324"}, RES_F = {"", "0.65", "0.5", "0.3"}; // Android takes 0.3-0.9 in 0.05 steps only
     static final int AUTO = 1; // reqHz/userHz value for Auto
@@ -998,45 +1095,66 @@ public class ThorGov {
     //    blacks. If the panel can't go higher (max), the rest comes from a small matrix gain (HDRC) instead
     //  - colour: vibrance for dull scenes (HDRS), less for already vivid ones
     //  - everything eased (~1 s up, ~2 s down), sampled 8x a second from a 256x144 game-only capture (was 30 Hz + per-cell maths: ~50% of a core)
-    static final double[] HDRR = {1, 1.25, 1.45, 1.7}, HDRREF = {1, 0.94, 0.9, 0.86}, HDRC = {0, 0.04, 0.07, 0.1}, HDRABL = {0, 0.05, 0.08, 0.1};
-    static volatile double hdrG = 1, hdrRhoWant = 1; static boolean hdrActWas;
+    // ---- v5.7 scene director (user 2026-12-18: "HDR adapts to the scenes and knows when to lower and raise brightness, so only highlights
+    // pop, and darkens dark scenes", all by itself). Auto level (Off by default, user 2026-12-18) picks the strength per scene. Per scene:
+    //  - highlights that stand out of a darker scene (lamps, fire, sky, sparks): panel up, pivot = the scene's own typical level (median),
+    //    so the scene's body keeps its light (or goes deeper) and only what is brighter than it gets the boost
+    //  - dark scene with nothing bright in it: a little darker + deeper blacks (real HDR shows night scenes darker than SDR at max)
+    //  - bright scene (snow, menus, daylight): panel down (ABL), less colour push, no glare
+    //  - highlights need room: only then does the reference drop under your brightness (near max); a flat scene keeps your level
+    static final String[] HDRU = {"off", "auto", "low", "med", "high"}, HDRUL = {"Off", "Auto", "Low", "Medium", "High"}; // Thor Manager choices (HDRN = fixed levels)
+    static final double[] HDRR = {1, 1.25, 1.45, 1.7}, HDRREF = {1, 0.94, 0.9, 0.86}, HDRC = {0, 0.04, 0.07, 0.1}, HDRABL = {0, 0.06, 0.1, 0.15},
+        HDRPMAX = {0, 0.05, 0.07, 0.09}, HDRDK = {0, 0.05, 0.08, 0.12};
+    static volatile double hdrG = 1, hdrRhoWant = 1, hdrHl, hdrLv = 2; static boolean hdrActWas;
+    static String hdrOf(String pkg) { String v = pkg == null ? null : user.getProperty(pkg + ".hdr"); return v == null || !Arrays.asList(HDRU).contains(v) ? "off" : v; } // not set = Off (user 2026-12-18)
     static double ss(double t) { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); }
-    // {apl, highlight share, dark share, mean chroma} of a capture (max of r,g,b per pixel = what the panel has to light)
+    static double lv(double[] a, double L) { L = Math.max(0, Math.min(a.length - 1, L)); int k = (int) Math.min(a.length - 2, Math.floor(L)); return a[k] + (L - k) * (a[k + 1] - a[k]); } // level 1.0-3.0 between the table's steps
+    static double autoLv(double apl) { return 3 - 1.5 * ss((apl - 0.25) / 0.4); } // Auto: strong for dark scenes, gentle for bright ones
+    // {apl, highlight share, dark share, mean chroma, median, 99th percentile} of a capture (max of r,g,b per pixel = what the panel has to light)
     static double[] hdrStats(int[] px, int w, int h) {
-        double sum = 0, col = 0; int hi = 0, dk = 0, n = 0;
+        double sum = 0, col = 0; int hi = 0, dk = 0, n = 0; int[] hist = new int[64];
         for (int y = 0; y < h; y += 2) for (int x = 0; x < w; x += 2) { int q = px[y * w + x], r = q >> 16 & 255, g = q >> 8 & 255, b = q & 255, mx = Math.max(r, Math.max(g, b)), mn = Math.min(r, Math.min(g, b));
-            sum += mx; col += mx - mn; if (mx > 217) hi++; else if (mx < 46) dk++; n++; }
-        return n == 0 ? new double[]{0.5, 0, 0, 0.3} : new double[]{sum / n / 255, hi / (double) n, dk / (double) n, col / n / 255};
+            sum += mx; col += mx - mn; if (mx > 217) hi++; else if (mx < 46) dk++; hist[mx >> 2]++; n++; }
+        if (n == 0) return new double[]{0.5, 0, 0, 0.3, 0.5, 0.5};
+        double med = -1, p99 = -1; int acc = 0; for (int k = 0; k < 64; k++) { acc += hist[k]; if (med < 0 && acc * 2 >= n) med = (k * 4 + 2) / 255.0; if (p99 < 0 && acc >= n * 0.99) p99 = (k * 4 + 2) / 255.0; }
+        return new double[]{sum / n / 255, hi / (double) n, dk / (double) n, col / n / 255, med, p99};
     }
-    // scene -> {panel x reference, black point, matrix gain, colour}; L = level 1-3
-    static double[] hdrScene(double[] st, int L) {
-        double apl = st[0], ap = ss((apl - 0.22) / 0.4), hl = Math.min(1, st[1] / 0.03);
-        double boost = 1 + (HDRR[L] - 1) * hl * (1 - ap), abl = 1 - HDRABL[L] * ss((apl - 0.5) / 0.3);
-        double p = HDRP[L] * (0.35 + 0.65 * (1 - ap)) * Math.min(1, 0.3 + st[2] / 0.2);
-        double s = HDRS[L] * Math.max(0.5, Math.min(1, (0.45 - st[3]) / 0.3));
-        return new double[]{boost * abl, p, 1 + HDRC[L] * (1 - Math.min(1, st[1] / 0.1)), s};
+    // scene -> {panel x reference, black point, matrix gain cap, colour, pivot, highlight weight, max black point}; L = level 1.0-3.0
+    static double[] hdrScene(double[] st, double L) {
+        double apl = st[0], ap = ss((apl - 0.25) / 0.4), med = st.length > 4 ? st[4] : apl, p99 = st.length > 5 ? st[5] : 1;
+        // highlights = a few % of very bright pixels that stand out of the scene's body (an all-white scene has none: it gets ABL instead)
+        double hl = Math.min(1, st[1] / 0.02) * ss((0.75 - med) / 0.4) * ss((p99 - med - 0.2) / 0.3);
+        double boost = 1 + (lv(HDRR, L) - 1) * hl * (1 - 0.6 * ap), abl = 1 - lv(HDRABL, L) * ss((apl - 0.5) / 0.3);
+        double dkS = (1 - hl) * ss((0.2 - med) / 0.14), dim = 1 - lv(HDRDK, L) * dkS; // dark scene, nothing bright: darker and deeper
+        double p = lv(HDRP, L) * (0.35 + 0.65 * (1 - ap)) * Math.min(1, 0.3 + st[2] / 0.2) * (1 + dkS);
+        double s = lv(HDRS, L) * Math.max(0.5, Math.min(1, (0.45 - st[3]) / 0.3)) * (1 - 0.4 * ss((apl - 0.55) / 0.3));
+        double v0 = Math.max(0.08, Math.min(0.32, med * 0.9)); // the scene's body keeps its light; brighter than it = the boost
+        return new double[]{boost * abl * dim, p, 1 + lv(HDRC, L) * (1 - Math.min(1, st[1] / 0.1)), s, v0, hl, lv(HDRPMAX, L)};
     }
     // shadow pivot: with a total boost R, v0 keeps its light (R (v0 - p) / (1 - p) = v0); darker goes deeper, brighter gets the boost
     static double hdrPivot(double R, double v0) { return R <= 1 ? 0 : v0 * (R - 1) / (R - v0); }
+    static double hdrRcap(double v0, double pmax) { return v0 <= pmax ? 1 : v0 * (1 - pmax) / (v0 - pmax); } // the largest boost whose pivot black point stays <= pmax
     static void hdrLoop() {
         Thread lt = new Thread(() -> { Looper.prepare(); hdrUi = new Handler(Looper.myLooper()); Looper.loop(); }, "hdrui"); lt.setDaemon(true); lt.start();
-        double rhoE = 1, pE = 0, gE = 1, sE = 0;
+        double rhoE = 1, pE = 0, gE = 1, sE = 0, v0E = 0.12, hlE = 0, pmE = 0.07, lE = 2;
         while (true) try {
-            int i = Arrays.asList(HDRN).indexOf(hdrOn), L = Math.max(1, i);
+            String on = hdrOn; boolean au = "auto".equals(on); int i = au ? 2 : Arrays.asList(HDRN).indexOf(on);
             boolean act = ctx != null && scrOn && !standby && sbWins.isEmpty() && (sPkg != null || lookPkg != null) && i > 0 && !hdrBroken && heatDim >= 1 && temp < tempLimit() - 8;
             if (hdrView != null && hdrUi != null) hdrUi.post(() -> hdrWindow(false)); // a v1 mask window never stays (live update from v5.5)
-            if (i > 0 && act != hdrActWas) { hdrActWas = act; log("hdr " + HDRN[i] + (act ? ": on" : ": waiting (" + (!scrOn ? "screen off" : standby || !sbWins.isEmpty() ? "standby" : sPkg == null && lookPkg == null ? "no game" : heatDim < 1 || temp >= tempLimit() - 8 ? "hot " + temp + "C" : hdrBroken ? "broken" : "?") + ")")); } else if (i <= 0) hdrActWas = false;
-            if (!act && hdrT <= 0) { if (hdrP != 0 || hdrS != 0 || hdrG != 1) { hdrP = 0; hdrS = 0; hdrG = 1; colourApply(); } if (hdrRho != 1) { hdrRho = 1; hdrRhoWant = 1; dimPanel(0, BL0); } hdrR = 1; rhoE = 1; pE = 0; gE = 1; sE = 0; Thread.sleep(300); continue; }
+            if (i > 0 && act != hdrActWas) { hdrActWas = act; log("hdr " + on + (act ? ": on" : ": waiting (" + (!scrOn ? "screen off" : standby || !sbWins.isEmpty() ? "standby" : sPkg == null && lookPkg == null ? "no game" : heatDim < 1 || temp >= tempLimit() - 8 ? "hot " + temp + "C" : hdrBroken ? "broken" : "?") + ")")); } else if (i <= 0) hdrActWas = false;
+            if (!act && hdrT <= 0) { if (hdrP != 0 || hdrS != 0 || hdrG != 1) { hdrP = 0; hdrS = 0; hdrG = 1; colourApply(); } if (hdrRho != 1) { hdrRho = 1; hdrRhoWant = 1; dimPanel(0, BL0); } hdrR = 1; hdrHl = 0; rhoE = 1; pE = 0; gE = 1; sE = 0; hlE = 0; v0E = 0.12; Thread.sleep(300); continue; }
             long t0 = System.currentTimeMillis();
             hdrT = act ? Math.min(1, hdrT + 0.06) : Math.max(0, hdrT - 0.15); // ~2 s in, ~0.8 s out
             int[] px = act ? capture(0) : null;
-            if (px != null) { double[] st = hdrStats(px, CW, CH), sc = hdrScene(st, L); hdrApl = st[0]; hdrSc = st[1];
-                rhoE += (sc[0] - rhoE) * (sc[0] > rhoE ? 0.15 : 0.07); pE += (sc[1] - pE) * 0.1; gE += (sc[2] - gE) * 0.1; sE += (sc[3] - sE) * 0.1; }
+            if (px != null) { double[] st = hdrStats(px, CW, CH); if (au) lE += (autoLv(st[0]) - lE) * 0.08; double Lf = au ? lE : i; double[] sc = hdrScene(st, Lf); hdrApl = st[0]; hdrSc = st[1]; hdrLv = Lf;
+                rhoE += (sc[0] - rhoE) * (sc[0] > rhoE ? 0.15 : 0.07); pE += (sc[1] - pE) * 0.1; gE += (sc[2] - gE) * 0.1; sE += (sc[3] - sE) * 0.1;
+                v0E += (sc[4] - v0E) * 0.1; hlE += (sc[5] - hlE) * (sc[5] > hlE ? 0.15 : 0.05); pmE += (sc[6] - pmE) * 0.1; hdrHl = hlE; }
             double base = blB[0] > 0 ? blB[0] : num(read(BL0), 2000); if (base <= 0) { Thread.sleep(300); continue; }
-            double ref = Math.min(1, 4095 * HDRREF[L] / base); // at the top of the slider the reference sits under max: room for highlights
-            double want = 1 + (ref * rhoE - 1) * hdrT; hdrRhoWant = want; hdrRho = want; dimPanel(0, BL0);
-            double got = hdrEff > 0 ? hdrEff : 1, g = Math.max(1, Math.min(1 + (gE - 1) * hdrT, want / Math.max(0.05, got))); // panel at max: the matrix gives the rest (small)
-            double R = got * g / Math.max(0.05, ref * hdrT + (1 - hdrT)), np = Math.max(pE * hdrT, hdrPivot(R, 0.12) * hdrT), ns = sE * hdrT; hdrR = R;
+            double Lf = au ? lE : i, refC = Math.min(1, 4095 * lv(HDRREF, Lf) / base), ref = 1 - (1 - refC) * hlE; // near max the reference drops only while highlights need room
+            double rc = hdrRcap(v0E, pmE); // more boost than the black point can hold back would lift the scene's body too, not just its highlights
+            double want = 1 + (ref * Math.min(rhoE, rc) - 1) * hdrT; hdrRhoWant = want; hdrRho = want; dimPanel(0, BL0);
+            double got = hdrEff > 0 ? hdrEff : 1, rf = Math.max(0.05, ref * hdrT + (1 - hdrT)), g = Math.max(1, Math.min(Math.min(1 + (gE - 1) * hdrT, want / Math.max(0.05, got)), rc * rf / Math.max(0.05, got))); // panel at max: the matrix gives the rest (small)
+            double R = got * g / rf, np = Math.max(pE * hdrT, Math.min(pmE, hdrPivot(R, v0E)) * hdrT), ns = sE * hdrT; hdrR = R;
             if (Math.abs(np - hdrP) > 0.001 || Math.abs(g - hdrG) > 0.002 || Math.abs(ns - hdrS) > 0.004 || np < 0.001 && hdrP != 0) { hdrP = np < 0.001 ? 0 : np; hdrG = g; hdrS = ns < 0.004 ? 0 : ns; colourApply(); }
             Thread.sleep(Math.max(2, 125 - (System.currentTimeMillis() - t0)));
         } catch (Throwable t) { log("hdr: " + (t instanceof InvocationTargetException ? t.getCause() : t)); try { Thread.sleep(30000); } catch (InterruptedException e) { } }
@@ -1053,6 +1171,41 @@ public class ThorGov {
         int bd = bottomDisplay(); if (bd > 0) { v = fltWindow(f, bd); if (v != null) { fltBot = v; fltBotWm = fltLastWm; fltBotVis = fltBotWanted(); v.setVisibility(fltBotVis ? 0 : 4); } }
     }
     static WindowManager fltLastWm;
+    // Hz lock (2026-12-19): min/peak_refresh_rate are weak on this build: SurfaceFlinger's content detection picks any rate under the
+    // peak (PPSSPP at 30 fps ran 60 Hz with min = peak = 120) and a game held at 60 can't show it wants more. The topmost window that
+    // asks for a refresh range wins in WindowManager (RefreshRatePolicy -> DisplayModeDirector app-request vote, which IS in the
+    // primary range), so a 1x1 invisible overlay of ours on the top screen asks for exactly the rate we decide. 0 = no request.
+    static View hzV; static WindowManager hzWm; static volatile float hzLockRate = -1; static int[] hzModes = new int[2]; // mode ids: [60 Hz, 120 Hz]
+    static void hzModesInit() { if (hzModes[0] != 0 || ctx == null) return;
+        try { Object dm = ctx.getClass().getMethod("getSystemService", String.class).invoke(ctx, "display"); Object d0 = dm.getClass().getMethod("getDisplay", int.class).invoke(dm, 0);
+            Object cur = d0.getClass().getMethod("getMode").invoke(d0); int cw = (Integer) cur.getClass().getMethod("getPhysicalWidth").invoke(cur);
+            for (Object m : (Object[]) d0.getClass().getMethod("getSupportedModes").invoke(d0)) { if ((Integer) m.getClass().getMethod("getPhysicalWidth").invoke(m) != cw) continue;
+                float r = (Float) m.getClass().getMethod("getRefreshRate").invoke(m); int id = (Integer) m.getClass().getMethod("getModeId").invoke(m); if (Math.abs(r - 60) < 2) hzModes[0] = id; else if (Math.abs(r - 120) < 2) hzModes[1] = id; }
+        } catch (Throwable t) { } }
+    static void hzLock(float rate) {
+        if (rate == hzLockRate || testing) return; hzLockRate = rate;
+        ui.post(() -> { try {
+            if (rate <= 0) { if (hzV != null) { try { hzWm.removeView(hzV); } catch (Throwable t) { } hzV = null; } log("hz lock: off"); return; }
+            hzModesInit();
+            boolean add = hzV == null; WindowManager.LayoutParams lp;
+            if (add) { Object[] dw = displayWin(0); hzWm = (WindowManager) dw[1]; hzV = new View((android.content.Context) dw[0]);
+                lp = new WindowManager.LayoutParams(1, 1, 2015, 8 | 16 | 256 | 512, -3); lp.gravity = 48 | 3; lp.privateFlags |= 0x20000000; lp.setTitle("ThorTunerHz"); hwAccel(lp); }
+            else lp = (WindowManager.LayoutParams) hzV.getLayoutParams();
+            int mid = hzModes[rate > 90 ? 1 : 0]; lp.getClass().getField("preferredRefreshRate").setFloat(lp, rate); if (mid > 0) lp.getClass().getField("preferredDisplayModeId").setInt(lp, mid);
+            for (String fn : new String[]{"preferredMinDisplayRefreshRate", "preferredMaxDisplayRefreshRate"}) try { lp.getClass().getField(fn).setFloat(lp, rate); } catch (Throwable t) { }
+            if (add) { hzV.setBackgroundColor(0x01000000); hzWm.addView(hzV, lp); ui.postDelayed(hzKeep, 300); } else hzWm.updateViewLayout(hzV, lp);
+            log("hz lock: " + Math.round(rate) + " Hz (mode " + mid + ")");
+        } catch (Throwable t) { log("hz lock: " + t); hzLockRate = -1; } });
+    }
+    // WindowManager ignores refresh requests from overlay windows on this build (only app windows reach DisplayModeDirector), so the
+    // lock is the layer's own frame-rate vote (Surface.setFrameRate, what games/video use): SurfaceFlinger honours it from any visible
+    // layer. A vote counts only while the layer updates, so the 1x1 view redraws every 2 s (1 px, hardware drawn) while locked. Tested 2026-12-19: PPSSPP at 30 fps,
+    // 60 Hz with min = peak = 120 -> lock 120 = panel 120 (vote list: APP_REQUEST_REFRESH_RATE_RANGE 120-120, switching off); lock 60 = 60.
+    static final Runnable hzKeep = new Runnable() { public void run() { View v = hzV; float r = hzLockRate; if (v == null || r <= 0) return;
+        try { Object vri = View.class.getMethod("getViewRootImpl").invoke(v); java.lang.reflect.Field f = vri.getClass().getDeclaredField("mSurface"); f.setAccessible(true); Object sf0 = f.get(vri);
+            if (sf0 != null && (Boolean) sf0.getClass().getMethod("isValid").invoke(sf0)) sf0.getClass().getMethod("setFrameRate", float.class, int.class).invoke(sf0, r, 0); } catch (Throwable t) { if (!hzKeepErr) { hzKeepErr = true; log("hz lock vote: " + t); } }
+        v.invalidate(); ui.postDelayed(this, 2000); } };
+    static boolean hzKeepErr;
     static View fltWindow(String f, int disp) {
         try {
             Object[] dw = displayWin(disp); WindowManager wm = (WindowManager) dw[1]; int w = (Integer) dw[2], h = (Integer) dw[3];
@@ -1079,44 +1232,91 @@ public class ThorGov {
     static void userHz(int hz) {
         if (sPkg == null) return;
         if (learn.remove(sKey + ".fghz") != null) save(learn, D + "/gov_learn.prop"); // the user's own Hz now, frame generation stops choosing
-        if (hz == AUTO) { user.setProperty(sKey + ".hz", "auto"); save(user, D + "/gov_user.prop"); hzMode = "auto"; autoReset(System.currentTimeMillis()); learn.remove(sKey + ".t60"); save(learn, D + "/gov_learn.prop"); // picked Auto again: may try 120 once more
-            changedAt = System.currentTimeMillis(); log(sKey + " set to Auto Hz in Thor Manager"); osd(appName(sPkg) + ": Auto Hz (saved for this game)"); return; }
+        if (hz == AUTO) { user.setProperty(sKey + ".hz", "auto"); save(user, D + "/gov_user.prop"); hzMode = appHz(sPkg) ? "app" : "auto"; autoReset(System.currentTimeMillis()); learn.remove(sKey + ".t60"); learn.remove(sKey + ".t120"); save(learn, D + "/gov_learn.prop"); setHz(appHz(sPkg) ? 0 : 120); // picked Auto again: one new look (from 120)
+            changedAt = System.currentTimeMillis(); log(sKey + " set to Auto Hz in Thor Manager"); osd(nameOf(sPkg) + ": Auto Hz (saved for this game)"); return; }
         user.setProperty(sKey + ".hz", String.valueOf(hz)); save(user, D + "/gov_user.prop"); hzMode = "set";
-        changedAt = System.currentTimeMillis(); log(sKey + " set to " + hz + " Hz in Thor Manager"); osd(appName(sPkg) + ": " + hz + " Hz (saved for this game)");
+        changedAt = System.currentTimeMillis(); log(sKey + " set to " + hz + " Hz in Thor Manager"); osd(nameOf(sPkg) + ": " + hz + " Hz (saved for this game)");
         if (hz != curHz) { setHz(hz); target = capT(hz); settle = 8; fpsHist.clear(); initCaps(sKey, hz); }
     }
-    // Auto Hz (user 2026-12-07): 60 Hz while the game shows <= 60 fps (lower clocks), 120 only while it draws more.
-    // At 60 Hz a game pinned at 60 can't show it wants more, so it is tried at 120 for ~4 s: 5 s after a loading dip
-    // (menu -> match), else after autoWait, doubling on each failed try (15 s up to 60 s for games seen above 60, else 5 min)
-    static long autoAt, autoWait; static boolean autoDip, autoProbe, autoTried;
-    static void autoReset(long ms) { autoAt = ms; autoWait = 15000; autoDip = true; autoProbe = false; autoTried = false; }
-    static int autoHz(long ms) { // the rate to switch to, 0 = stay
-        int n = fpsHist.size(); if (ms - autoAt < 2500) return 0;
-        if (curHz >= 120) {
-            if (autoProbe) {
-                if (n < 16) return 0; autoProbe = false; // last 2 s: all frames drawn at 120
-                if (avgFps(8) >= 80) { learn.setProperty(sKey + ".t120", "1"); learn.remove(sKey + ".t60"); autoWait = 15000; return 0; }
-                if (!"1".equals(learn.getProperty(sKey + ".t120"))) { // capped at 60: every later try would only blink the screens (Azahar's bottom, ben492)
-                    learn.setProperty(sKey + ".t60", "1"); save(learn, D + "/gov_learn.prop"); log(sKey + " stays at 60 Hz this session (draws no more at 120)"); }
-                autoWait = Math.min(autoWait * 2, "1".equals(learn.getProperty(sKey + ".t120")) ? 60000 : 300000); return 60;
+    // Adaptive Auto Hz (2026-12-19, user: "know 100% what Hz to use and when", and follow in-game setting changes). Decided from the
+    // game layer's exact present times (SurfaceFlinger --latency: actual present + queue time per frame), not from averaged fps:
+    //  - at 120 Hz: every frame on every 2nd refresh (<= 3% one-refresh gaps, >= 90% two-refresh gaps) for 1 s = a 60 fps game -> 60 Hz
+    //  - at 60 Hz: every refresh used AND frames waiting in the queue (median queued->shown >= 1.4 refreshes) = the game draws faster
+    //    than 60 and is held back -> 120 Hz; also when the layer asks Android for more than 65 fps (setFrameRate, e.g. Swappy/Unity)
+    //  - at 60 Hz a game that dropped to locked 30 right after leaving 120 (swap interval 2) goes back to 120 and stays there 10 min
+    //  - frames from before a switch are ignored; 3 switches in 90 s = unsure -> 120 held 2 min (120 never hurts smoothness)
+    // The last decided rate per game is learned (.t60 / .t120) so a known game starts at the right rate. Loading, menus at low fps and
+    // still pictures vote nothing (rate kept).
+    static long autoAt; static final boolean autoProbe = false;
+    static int hzVote; static long hzVoteAt, hzHoldUntil, no60Until, hzSwAt60, hzSetNs, voteAt; static int preFps, layerFps, appReq, panelHz; static long reqAt; static boolean hzFollow; static final ArrayDeque<Long> hzSws = new ArrayDeque<>();
+    static void autoReset(long ms) { autoAt = ms; hzVote = 0; hzVoteAt = 0; hzHoldUntil = 0; no60Until = 0; hzSws.clear(); layerFps = 0; voteAt = 0; appReq = 0; reqAt = 0; hzFollow = false; }
+    static String hzWhy = "";
+    static int hzLook(long ms, long now) { // the rate to switch to, 0 = stay
+        // 1) the game's own request (its window's preferred mode / rate range on display 0, what its fps setting picks): followed exactly.
+        //    Seen 2026-12-19: Brawl Stars asked for 60 itself and that outranks min_refresh_rate=120: the panel ran 60 while we said 120.
+        //    While it asks, the range is opened (60-120) so the game gets what it asks for both ways with no writes from us.
+        if (testFrames == null && ms - reqAt > 2000) { reqAt = ms; appReq = appReqHz(); }
+        if (appReq > 0) { if (!hzFollow) { hzFollow = true; log(sKey + " asks for " + appReq + " Hz itself: following the game"); }
+            if (appReq != curHz) { hzWhy = "the game asks for " + appReq + " Hz itself"; return appReq; } return 0; }
+        if (hzFollow) { hzFollow = false; log(sKey + " stopped asking for a rate: Auto watches its frames again"); hzSetNs = System.nanoTime(); hzVote = 0; return 0; }
+        long[] t = frames; long[] q = lats; long P = vsync; int real = panelHz > 0 ? panelHz : curHz; // 2) cadence on the rate the panel really runs
+        int v = 0; String why = "";
+        if (t != null && q != null && t.length >= 24 && q.length == t.length && P > 0 && !still(ms)) {
+            int n = t.length, e = n - 1; long end = t[e], from = Math.max(end - 1_200_000_000L, hzSetNs + 300_000_000L); // 1.2 s, after the last switch
+            int a = e; while (a > 0 && t[a - 1] >= from) a--;
+            int cnt = e - a;
+            if (cnt >= 20 && now - end < 400_000_000L) {
+                int one = 0, two = 0, four = 0; long[] lq = new long[cnt + 1];
+                for (int i = a + 1; i <= e; i++) { double d = (t[i] - t[i - 1]) / (double) P; if (d < 1.5) one++; else if (d < 2.5) two++; else if (d >= 3.5 && d < 4.5) four++; }
+                for (int i = a; i <= e; i++) lq[i - a] = q[i];
+                Arrays.sort(lq); long med = lq[lq.length / 2]; int f = (int) Math.round(cnt * 1e9 / Math.max(1, end - t[a]));
+                if (real >= 120) {
+                    if (one <= cnt * 0.03 && two + four >= cnt * 0.90 && ms >= no60Until) { v = 60; why = "every frame on every " + (two >= four ? "2nd" : "4th") + " refresh (" + f + " fps): 60 Hz shows it the same"; } // 30 fps = every 4th at 120, every 2nd at 60; 40 fps (every 3rd) keeps 120
+                    if (f >= 50) preFps = f;
+                } else if (real == 60) {
+                    if (one >= cnt * 0.95 && med >= 1.4 * P) { v = 120; why = "draws faster than 60 (frames wait " + Math.round(med / 1e6) + " ms in the queue)"; }
+                    else if (two >= cnt * 0.90 && f <= 33 && preFps >= 55 && ms - hzSwAt60 < 20000) { v = 120; no60Until = ms + 600000; why = "halved to " + f + " fps at 60 Hz (draws every 2nd refresh)"; }
+                }
             }
-            int mx = 0, k = 0; for (Iterator<Integer> it = fpsHist.descendingIterator(); it.hasNext() && k < 32; k++) mx = Math.max(mx, it.next());
-            if (n < 32 || ms - lastRaisedAt <= 6000) return 0; // 8 s seen, no clock raise still catching up
-            double a = avgFps(32);
-            if (a <= 63 && mx <= 66) { autoWait = 15000; return 60; } // menu / game cap at 60 or below: try again soon
-            if (a < 72 && mx < 85) { autoWait = Math.min(autoWait * 2, 300000); return 60; } // can't get near 120 even with clocks: 60 is smoother
-            return 0;
         }
-        // drew no more at 120 before: one try per session (launch, or back after it stopped drawing, e.g. emulator settings), never mid-play
-        if (autoTried && "1".equals(learn.getProperty(sKey + ".t60"))) return 0;
-        if (n >= 4 && avgFps(4) < 45) autoDip = true; // loading / scene change: the next scene may run faster
-        if (n >= 20 && avgFps(20) >= 57 && ms - autoAt >= (autoDip ? 5000 : autoWait)) { autoDip = false; autoProbe = autoTried = true; return 120; }
-        return 0;
+        if (v == 0 && real == 60 && testFrames == null && sLayer != null) { // the layer's own frame-rate request, every 3 s (full SurfaceFlinger dump)
+            if (ms - voteAt > 3000) { voteAt = ms; layerFps = layerVote(sLayer); }
+            if (layerFps > 65) { v = 120; why = "asks Android for " + layerFps + " fps"; }
+        }
+        if (v != hzVote) { hzVote = v; hzVoteAt = ms; hzWhy = why; return 0; }
+        if (v == 0 || v == curHz || ms - hzVoteAt < 800 || ms < hzHoldUntil && v == 60) return 0;
+        hzWhy = why; return v;
+    }
+    static int layerVote(String layer) { // "Frame Rate (Explicit)" column of the layer's HWC row: "120.00 Hz Default ..." or blank
+        try { String d = dump(sf); int i = d.indexOf("\n " + layer + "\n"); if (i < 0) return 0; int j = d.indexOf('\n', i + layer.length() + 3); if (j < 0) return 0; int k = d.indexOf('\n', j + 1); String row = d.substring(j + 1, k < 0 ? d.length() : k);
+            Matcher m = Pattern.compile("(\\d+(?:\\.\\d+)?) Hz").matcher(row); return m.find() ? (int) Math.round(Double.parseDouble(m.group(1))) : 0; } catch (Throwable x) { return 0; }
+    }
+    static Object disp;
+    // the game's own refresh request, from its window attributes (our lock window is the top requester, so DisplayModeDirector's
+    // AppRequestObserver shows ours): preferredDisplayMode id, else preferredRefreshRate, else the preferred min/max range. 0 = none
+    static final Pattern WA_MODE = Pattern.compile("preferredDisplayMode=(\\d+)"), WA_RATE = Pattern.compile("preferredRefreshRate=([\\d.]+)"),
+        WA_MIN = Pattern.compile("preferredMinDisplayRefreshRate=([\\d.]+)"), WA_MAX = Pattern.compile("preferredMaxDisplayRefreshRate=([\\d.]+)");
+    static int appReqHz() { String pkg = sPkg; if (pkg == null || wms == null) return 0;
+        try { hzModesInit(); String d = dump(wms, "windows"); int i = 0;
+            while ((i = d.indexOf("Window{", i)) >= 0) { int e = d.indexOf('\n', i); if (e < 0) break; String head = d.substring(i, e); i = e;
+                if (!head.contains(" " + pkg + "/") && !head.endsWith(" " + pkg + "}:")) continue;
+                int a2 = d.indexOf("mAttrs={", i); if (a2 < 0 || a2 - i > 300) continue; int b2 = d.indexOf('\n', a2); String at = d.substring(a2, b2 < 0 ? d.length() : b2);
+                Matcher m = WA_MODE.matcher(at); if (m.find()) { int id = Integer.parseInt(m.group(1)); if (id == hzModes[1]) return 120; if (id == hzModes[0]) return 60; }
+                m = WA_RATE.matcher(at); if (m.find()) { double f = Double.parseDouble(m.group(1)); if (f > 90) return 120; if (f > 50) return 60; }
+                Matcher mn = WA_MIN.matcher(at), mx = WA_MAX.matcher(at); double lo = mn.find() ? Double.parseDouble(mn.group(1)) : 0, hi = mx.find() ? Double.parseDouble(mx.group(1)) : 0;
+                if (lo >= 90) return 120; if (hi > 0 && hi <= 61) return 60; }
+        } catch (Throwable x) { } return 0;
     }
     static void autoSwitch(int hz, long ms) {
-        log(sKey + " auto " + curHz + " -> " + hz + " Hz" + (autoProbe ? " (trying 120)" : ""));
-        setHz(hz); target = capT(hz); settle = 8; fpsHist.clear(); initCaps(sKey, hz); autoAt = changedAt = ms;
+        while (!hzSws.isEmpty() && ms - hzSws.peekFirst() > 90000) hzSws.removeFirst(); hzSws.addLast(ms);
+        if (hzSws.size() >= 3 && hz == 60 && !hzFollow) { hzHoldUntil = ms + 120000; log(sKey + " Hz switched 3 times in 90 s: 120 Hz held 2 min"); hzVote = 0; return; }
+        log(sKey + " auto " + curHz + " -> " + hz + " Hz: " + hzWhy);
+        if (hz == 60) hzSwAt60 = ms;
+        learn.remove(sKey + (hz == 60 ? ".t120" : ".t60")); learn.setProperty(sKey + (hz == 60 ? ".t60" : ".t120"), "1"); save(learn, D + "/gov_learn.prop"); // known game starts here next time
+        setHz(hz); target = capT(hz); settle = 8; fpsHist.clear(); initCaps(sKey, hz); autoAt = changedAt = ms; hzVote = 0;
+        hzSetNs = (testFrames != null ? testNow : System.nanoTime()) + 1_500_000_000L; // the write lands ~1.5 s later (applyHz): older frames are the old rate
     }
+    static long testNow;
     // Game settings tab: Android's per-game GameManager overlay (render downscale + frame-rate override), set as root.
     // Works for OpenGL and Vulkan games alike (verified Brawl GL 540x960, Warframe Vulkan 960x528 and 31 fps at 30);
     // read by Android when the game starts, so a change needs a restart.
@@ -1236,17 +1436,20 @@ public class ThorGov {
     // flip-flops collapse into one write. curHz is the wanted rate at once (the control loop's view).
     static volatile int hzWant = -1; static int hzSet = -1; static long hzReqAt, hzSetAt;
     static void setHz(int hz) {
-        if (hz == curHz) return;
+        hzLock(sPkg != null && hz > 0 ? hz : 0); // in a game the rate is locked (see hzLock); outside games and 'app' mode (the game picks): no lock
+        if (hz == 0) { if (hzSet != 0) { hzWant = 0; hzReqAt = System.currentTimeMillis(); if (testing) hzWant = -1; } if (curHz <= 0) curHz = readHz(); return; } // open range: the game's app picks the rate
+        if (hz == curHz && hzSet != 0) return;
         curHz = hz; hzWant = hz; hzReqAt = System.currentTimeMillis();
         if (testing) hzWant = -1; // the self-test never writes the real refresh rate
     }
     static void applyHz(long ms) { // tick
         int hz = hzWant; if (hz < 0 || ms - hzReqAt < 1500 || ms - hzSetAt < 3000) return;
         hzWant = -1; if (hz == hzSet) return;
+        if (hz == 0) { putSys("min_refresh_rate", "60.0"); putSys("peak_refresh_rate", "120.0"); hzSet = 0; hzSetAt = ms; return; }
         String v = hz + ".0"; int was = hzSet > 0 ? hzSet : readHz();
         if (hz < was) { putSys("min_refresh_rate", v); putSys("peak_refresh_rate", v); } // never leave min above peak
         else { putSys("peak_refresh_rate", v); putSys("min_refresh_rate", v); }
-        hzSet = hz; hzSetAt = ms;
+        hzSet = hz; hzSetAt = ms; hzSetNs = System.nanoTime();
     }
     static int readHz() { try { return (int) Math.round(Double.parseDouble(getSys("peak_refresh_rate"))); } catch (Exception e) { return 120; } }
 
@@ -1265,14 +1468,15 @@ public class ThorGov {
         if (EMU.matcher(pkg).find()) {
             if (learn.getProperty(pkg + ".emuaud") == null) { int n = 0; for (Object k : new ArrayList<>(learn.keySet())) { String ks = (String) k; if (ks.startsWith(pkg) && (ks.contains("@") || ks.contains(".jump.") || ks.endsWith(".oku"))) { learn.remove(ks); n++; } } // clocks it learned by fps alone were too low (melonDS prime 595 MHz): start over
                 learn.setProperty(pkg + ".emuaud", "1"); save(learn, D + "/gov_learn.prop"); log(pkg + ": emulator clocks relearned with its sound as the lag signal (" + n + " old values cleared)"); } }
-        recBegin(pkg); fgNote(pkg); fgFinalAt = 0; sPkg = pkg; sKey = pkg.equals(vis[0]) ? keyOf(pkg) : pkg; sLayer = layer; sStart = System.currentTimeMillis();
+        recBegin(pkg); fgNote(pkg); fgFinalAt = 0; sPkg = pkg; sKey = pkg.equals(vis[0]) ? keyOf(pkg) : pkg; sTitle = sKey.equals(pkg) ? null : gameTitle(pkg); sLayer = layer; sStart = System.currentTimeMillis();
         fpsHist.clear(); good = noGain = upTicks = 0; lastLowered = null; lastRaisedAt = holdUntil = raiseHold = soloUntil = 0; raised.clear(); lowAlso.clear(); hitchAt.clear(); jankStreak = 0; ddrLvl = 0; ddrUp = false; ddrBlock = 0; lightFails = 0; prevJank = 0;
         int hz = baseHz;
         if (on("gov_hz")) { hz = wantHz(); setHz(hz); } else hzMode = "base";
         autoReset(sStart);
         initCaps(sKey, hz); launchedCfg.put(pkg, cfgStr(pkg)); apiFor = null; perfMax = false;
+        if (DD.equals(pkg)) { ddPrefMt = -1; ddPrefs(); log("DroidDeck: " + (ddPin ? "its GPU hold at max is kept (only the heat limit lowers it)" : "GPU tuned by the module") + ", its cores (" + (ddCpus.isEmpty() ? "all" : ddCpus) + ") never parked"); }
         if (!pkg.equals(lookPkg)) { lookEnd(); try { slStart(pkg); } catch (Throwable t) { log("screen/sound: " + t); } lookPkg = pkg; } // same game again (key change, loading dip): its look never left
-        hdrOn = user.getProperty(pkg + ".hdr", "off"); if (!fltOf(pkg).equals(fltOn)) fltSet(fltOf(pkg)); audioPreset(pkg);
+        hdrOn = hdrOf(pkg); if (!fltOf(pkg).equals(fltOn)) fltSet(fltOf(pkg)); audioPreset(pkg);
         bound = num(learn.getProperty(sKey + ".bound"), 0) / 100.0; boundStr = boundName();
         String[] ok = learn.getProperty(sKey + ".oku", "").split(","), ht = learn.getProperty(sKey + ".heat", "").split(",");
         for (int i = 0; i < doms.size(); i++) {
@@ -1283,8 +1487,8 @@ public class ThorGov {
         if (ht.length == doms.size()) log(sKey + " starts at its learned heat ceilings " + capStr());
         sessCap = fpsCapOf(pkg); target = capT(curHz > 0 ? curHz : hz); settle = 8; sessWh = 0; sessDis = 0; // pause state belongs to the pause worker (forcing paused = false here left a frozen game)
         log("session " + sKey + " hz=" + curHz + " (" + hzMode + ") caps=" + capStr() + (searching ? " searching" : " saved"));
-        osd(appName(pkg) + ": " + curHz + " Hz" + ("default".equals(hzMode) ? " (60/120 in Game settings)" : ""));
-        if (!pkg.equals(appliedPkg) || sStart - appliedAt > 120000) { appliedPkg = pkg; appliedAt = sStart; banner("Settings applied for " + appName(pkg), applied(pkg), 0); } // once per launch, not on every restart in the same game
+        osd(nameOf(pkg) + ": " + curHz + " Hz" + ("default".equals(hzMode) ? " (60/120 in Game settings)" : ""));
+        if (!pkg.equals(appliedPkg) || sStart - appliedAt > 120000) { appliedPkg = pkg; appliedAt = sStart; banner("Settings applied for " + nameOf(pkg), applied(pkg), 0); } // once per launch, not on every restart in the same game
         if (boosting() && pkg.equals(boostFor) && on("gov") && !sysClocks()) boostCaps(); // still loading: the session's caps wait (else one tick at them)
     }
     // start from what this app needed last time (+1 step margin), else from the top; learned only from its own frames
@@ -1459,7 +1663,7 @@ public class ThorGov {
             write("/dev/cpuset/background/cgroup.procs", pid); write("/dev/cpuctl/background/cgroup.procs", pid); write("/dev/blkio/background/cgroup.procs", pid);
             if (!demoted.containsKey(pid)) { demoted.put(pid, e.getValue()); moved.append(moved.length() > 0 ? ", " : "").append(n); }
         }
-        if (moved.length() > 0) { log(sPkg + " priority: to background " + moved); saveDemoted(); osd('b', "Held back " + demoted.size() + " background app" + (demoted.size() == 1 ? "" : "s") + " so " + appName(sPkg) + " gets the CPU"); }
+        if (moved.length() > 0) { log(sPkg + " priority: to background " + moved); saveDemoted(); osd('b', "Held back " + demoted.size() + " background app" + (demoted.size() == 1 ? "" : "s") + " so " + nameOf(sPkg) + " gets the CPU"); }
     }
     // wifi_lowlatency: radio power-save off only while a game runs (forced always it cost ~80 mA = 0.3 W in menus and asleep)
     static Boolean wifiLowOn;
@@ -1473,14 +1677,14 @@ public class ThorGov {
         if (sPkg == null) return;
         if (sPkg.startsWith("org.ppsspp")) { String ep = sPkg; new Thread(() -> { try { Thread.sleep(4000); } catch (InterruptedException e) { } emuHz(ep); }, "emuhz").start(); }
         if (sbCaps != null) standbyRestore(); // never save standby's lowest clocks as learned caps
-        if (lbCaps != null || boosting()) boostEnd("session end"); // nor the loading boost's full clocks
+        if (lbCaps != null || boosting() && sPkg.equals(boostFor)) boostEnd("session end"); // nor the loading boost's full clocks (another app now loading keeps its boost)
         prio(false, 0); ddrLvl = 0; ddrUp = false;
         saveCaps(); save(learn, D + "/gov_learn.prop"); // bound/okU/heat kept even when hot caps aren't
         log("end " + sPkg + " (" + why + ") caps=" + capStr() + " " + boundStr);
         synchronized (pauseLock) { wantPause = false; } if (paused) pauseGame(false); statsEnd(); recPause();
         // the game's look (filter, HDR, sliders, speaker preset) stays until the app itself leaves (lookTick): a session restart in the
         // same game (key change, loading dip) used to drop the CRT filter for a second (user 2026-12-12)
-        sPkg = sKey = sLayer = null; hzMode = "base"; wifiLow(false);
+        sPkg = sKey = sLayer = null; hzMode = "base"; panelHz = 0; hzFollow = false; appReq = 0; hzLock(0); wifiLow(false);
         for (Dom d : doms) { d.cap = d.top; d.park = 0; }
         markDirty();
     }
@@ -1508,6 +1712,14 @@ public class ThorGov {
     static String capOsd() { StringBuilder b = new StringBuilder(); for (Dom d : doms) b.append(b.length() > 0 ? ", " : "").append(label(d).replace(" CPU", "")).append(' ').append(d.mhz()).append(d.parkEff() > 0 ? " (" + d.parkEff() + " off)" : ""); return b + " MHz"; }
     static String label(Dom d) { return d.gpu ? "GPU" : d.name.equals("cpu0") ? "little CPU" : d.name.equals("cpu3") ? "mid CPU" : "big CPU"; }
     static final Map<String, String> names = new HashMap<>();
+    // what the user sees in messages: the running game's own name ("Megabonk"), never the launcher/emulator that hosts it ("DroidDeck")
+    static String sTitle;
+    static String nameOf(String pkg) {
+        if (pkg == null) return "";
+        if (pkg.equals(sPkg) && sTitle != null) return sTitle;
+        if (pkg.equals(vis[0]) && topGame != null) return gameTitle(pkg);
+        return appName(pkg);
+    }
     static String appName(String pkg) {
         if (pkg == null) return "";
         return names.computeIfAbsent(pkg, k -> {
@@ -1524,6 +1736,8 @@ public class ThorGov {
     static long sampledAt; // FPS/frame times are measured every tick, not only when control runs (launch boost, standby and pause skip it: the tile sat on "waiting for frames")
     static void sample(long now) {
         long[] pr = testFrames != null ? testFrames : presents(sLayer); frames = pr; lats = pr != null ? Arrays.copyOf(latTmp, latN) : null; // also Thor Manager's frame time graph
+        if (testFrames == null && vsync > 0 && pr != null) panelHz = 1e9 / vsync > 90 ? 120 : 60;
+        if ("app".equals(hzMode) && testFrames == null && vsync > 0) { int h = 1e9 / vsync > 90 ? 120 : 60; if (h != curHz) { curHz = h; target = capT(h); fpsHist.clear(); log(sKey + " runs the panel at " + h + " Hz (its own choice)"); } }
         int[] w = window(pr, now, target); fps = w[0]; jank = w[1]; sampledAt = now; if (w[2] == 1 && !starved()) stillAt = testMs > 0 ? testMs : System.currentTimeMillis();
     }
     // long frame gaps with a domain busy (>= 85%) = the game is too slow to draw, not a still picture (RotMG at minimum clocks:
@@ -1544,9 +1758,9 @@ public class ThorGov {
         boolean deficit = fps < target - Math.max(3, target * 0.1) || jank >= 3; // user 2026-12-08: odd stutters are fine, only a real fps drop or a stutter streak raises clocks
         // app runs faster than the target we settled on (e.g. menu 30 -> gameplay 60): follow it up
         if (!stl && fps >= capT(curHz) - 3) fullAt = ms; // the game reached its full rate: a later drop to a lower tier is us (see appLimited)
-        if (fps > target + 3 && target < curHz) { if (++upTicks >= 8) { target = Math.min(capT(curHz), tierAbove(fps, curHz)); upTicks = 0; noGain = 0; log(sPkg + " target up " + target); osd(appName(sPkg) + " now runs at " + target + " fps"); } } else upTicks = 0;
+        if (fps > target + 3 && target < curHz) { if (++upTicks >= 8) { target = Math.min(capT(curHz), tierAbove(fps, curHz)); upTicks = 0; noGain = 0; log(sKey + " target up " + target); osd(nameOf(sPkg) + " now runs at " + target + " fps"); } } else upTicks = 0;
 
-        if ("auto".equals(hzMode) && on("gov_hz")) { int h = autoHz(ms); if (h != 0) { autoSwitch(h, ms); return; } }
+        if ("auto".equals(hzMode) && on("gov_hz")) { int h = hzLook(ms, now); if (h != 0) { autoSwitch(h, ms); return; } }
         if (!on("gov")) return;
         if (sysClocks()) { perfMax = false; boolean ch = false; for (Dom d : doms) if (d.cap != d.top || d.park != 0) { d.cap = d.top; d.park = 0; ch = true; } if (ch) markDirty(); return; } // no module clock changes
         boolean mx = "max".equals(cpuMode(sPkg)) && "max".equals(gpuMode(sPkg));
@@ -1696,7 +1910,7 @@ public class ThorGov {
             if (d.lvl() > d.floorLvl) { if (pick == null || d.util < pick.util) pick = d; }
             else if ((ms > d.floorRetry || d.util < d.floorUtil * 0.6 && ms - d.probeAt > 60000 || d.util < 0.4 && d.failLvl != d.lvl() && ms - d.probeAt > 30000 && ms - d.bigFailAt > 120000) && (probe == null || d.util < probe.util)) probe = d; // lighter-scene probes at most 1/min // 10 min on it, or a much lighter scene than where it was found
         }
-        if (searching && !unknown) { searching = false; saveCaps(); log(sPkg + " lowest clocks found " + capStr()); osd("Lowest clocks for " + appName(sPkg) + ": " + capOsd() + " at " + fps + " fps"); }
+        if (searching && !unknown) { searching = false; saveCaps(); log(sKey + " lowest clocks found " + capStr()); osd("Lowest clocks for " + nameOf(sPkg) + ": " + capOsd() + " at " + fps + " fps"); }
         if (unknown) searching = true;
         if (pick == null) pick = probe;
         if (pick == null && busy != null) { pick = busy; if (busy.lvl() <= busy.floorLvl) probe = busy; } // last: one step, after 12 s clean
@@ -1833,10 +2047,14 @@ public class ThorGov {
           jumped.add(gpuDom); jumpResult(true); jumped.add(gpuDom); jumpResult(true); if (!jumpOk(gpuDom)) throw new AssertionError("jump: holds don't re-allow");
           learn.remove("x.jtest.jump.gpu"); sKey = k0; }
         { // launch boost: CPU caps to the top while loading, back to the session's caps when loaded, never learned
-          int bc0 = pr.cap; pr.cap = 2; boostUntil = 1; boostAt = 0; boostFor = sPkg; boostCaps();
-          if (pr.cap != Math.min(pr.top, pr.ceil()) || lbCaps == null) throw new AssertionError("boost: prime " + pr.cap);
-          boostEnd("test"); if (pr.cap != 2 || lbCaps != null || boosting()) throw new AssertionError("boost end: prime " + pr.cap);
-          pr.cap = bc0; boostFor = null; lastTopApp = null; }
+          int[] bc0 = new int[doms.size()]; for (int i = 0; i < bc0.length; i++) { bc0[i] = doms.get(i).cap; doms.get(i).cap = 2; }
+          boostUntil = 1; boostAt = 0; boostFor = sPkg; boostCaps();
+          for (Dom d : doms) if (d.cap != d.top || d.effCap() != Math.min(d.top, d.tceil)) throw new AssertionError("boost: " + d.name + " " + d.cap);
+          boostEnd("test"); for (Dom d : doms) if (d.cap != 2) throw new AssertionError("boost end: " + d.name + " " + d.cap);
+          if (lbCaps != null || boosting()) throw new AssertionError("boost end: still boosting");
+          for (int i = 0; i < bc0.length; i++) doms.get(i).cap = bc0[i]; boostFor = null; lastTopApp = null;
+          long ds = diskSectors(" 8 0 sda 48434 12169 6153584 28360 5226\n 8 1 sda1 2 0 40 0 2\n 179 0 mmcblk0 10 0 1000 0 0\n 179 1 mmcblk0p1 10 0 1000 0 0\n 254 5 dm-5 1 0 777 0 0\n 7 0 loop0 1 0 5 0 0");
+          if (ds != 6154584) throw new AssertionError("disk sectors " + ds); }
         cfg.put("core_park", "0"); pr.park = 0; raised.clear();
         // light load: a 20% loaded GPU drops more than 2 steps in one go; a lag right after undoes it without a floor
         for (Dom d : doms) { d.cap = d.floorLvl = 2; d.util = 0.5; }
@@ -2001,7 +2219,7 @@ public class ThorGov {
         // wrong domains, 'app-limited' set 30 and lowering then held exactly 30). Keep the target, keep raising
         long ms = testMs > 0 ? testMs : System.currentTimeMillis(); if (ms - fullAt < 60000) return;
         int t = snap(avgFps(8), curHz);
-        if (t > 0 && t < target) { target = t; log(sPkg + " target " + t + " (app-limited)"); osd(appName(sPkg) + " runs at " + t + " fps here, holding that"); }
+        if (t > 0 && t < target) { target = t; log(sKey + " target " + t + " (app-limited)"); osd(nameOf(sPkg) + " runs at " + t + " fps here, holding that"); }
     }
 
     static long fullAt;
@@ -2021,8 +2239,8 @@ public class ThorGov {
     // Thor Manager's Autopilot rows: CPU / GPU auto | cool | max (old `.perf=max` still means both on Max), `.park=0` = all cores on, `.mem=0` = no game priority
     static String cpuMode(String p) { return p == null ? "auto" : user.getProperty(p + ".cpu", "max".equals(user.getProperty(p + ".perf")) ? "max" : "auto"); }
     static String gpuMode(String p) { return p == null ? "auto" : user.getProperty(p + ".gpu", "max".equals(user.getProperty(p + ".perf")) ? "max" : "auto"); }
-    static String domMode(Dom d) { return sPkg == null ? "auto" : d.gpu ? gpuMode(sPkg) : cpuMode(sPkg); }
-    static boolean noPark() { String p = sPkg; return p != null && "0".equals(user.getProperty(p + ".park")); }
+    static String domMode(Dom d) { return sPkg == null ? "auto" : d.gpu ? (ddRun() && ddPin ? "max" : gpuMode(sPkg)) : cpuMode(sPkg); } // DroidDeck holding its GPU at max: never capped below it by us (heat ceilings still apply)
+    static boolean noPark() { String p = sPkg; return p != null && ("0".equals(user.getProperty(p + ".park")) || DD.equals(p)); } // DroidDeck sets the game's cores itself (gameCpus affinity)
     static boolean sysClocks() { return sPkg != null && sysFor(sPkg); }
     // emulators on Auto run on AYN's clocks (user 2026-12-12: melonDS slowed down with crackling sound while showing 60 fps): an emulator
     // keeps presenting 60 fps when its emulation falls behind, so tuning by presented fps starves it. Cool/Max on the CPU or GPU row still apply.
@@ -2112,13 +2330,15 @@ public class ThorGov {
         return u; }
     static boolean allTop() { for (Dom d : doms) if (!d.gpu && d.effCap() < Math.min(d.top, d.ceil())) return false; return true; }
     static void emuAudioLoop() {
-        long last = -1, quiet = 0, logAt = 0, logT = 0, pidAt = 0, thrAt = 0, lastAt = 0, mixLast = -1; int bad = 0, tick = 0, topTries = 0; String lp = null; java.util.Set<String> pids = new HashSet<>();
+        long last = -1, quiet = 0, logAt = 0, logT = 0, pidAt = 0, thrAt = 0, lastAt = 0, mixLast = -1; int bad = 0, tick = 0, topTries = 0; String lp = null, mpid = ""; java.util.Set<String> pids = new HashSet<>();
         while (true) try {
             Thread.sleep(1000); long ms = System.currentTimeMillis(); String p = sPkg;
             if (p == null || paused || wantPause || standby || !scrOn || !sbPids.isEmpty()) { last = -1; mixLast = -1; bad = 0; quiet = ms + 3000; emuThrPct = 0; emuJif.clear(); thrAt = 0; if (p == null) { lp = null; audNoHelp = false; topTries = 0; } continue; } // track restarts after a pause or wake underrun once
             boolean emu = EMU.matcher(p).find(); if (!emu && (++tick & 1) == 1) continue; // other games: every 2 s (one dumpsys each)
-            if (!p.equals(lp) || ms - pidAt > 10000) { if (!p.equals(lp)) { lp = p; last = -1; mixLast = -1; quiet = ms + 5000; audNoHelp = false; topTries = 0; } pids = new HashSet<>(Arrays.asList(pidsOf(p).split(" "))); pidAt = ms; }
-            if (emu) { String mp = pidsOf(p).split(" ")[0]; if (!mp.isEmpty()) { int[] th = emuThread(mp, thrAt > 0 ? ms - thrAt : 0); thrAt = ms; emuThrPct = th[0]; emuThrCpu = th[1];
+            if (!p.equals(lp) || ms - pidAt > 10000) { if (!p.equals(lp)) { lp = p; last = -1; mixLast = -1; quiet = ms + 5000; audNoHelp = false; topTries = 0; } pids = new HashSet<>(Arrays.asList(pidsOf(p).split(" "))); pidAt = ms;
+                mpid = ""; for (String q : pids) { String c = q.isEmpty() ? null : read("/proc/" + q + "/cmdline"); if (c != null && (c.indexOf('\0') >= 0 ? c.substring(0, c.indexOf('\0')) : c).trim().equals(p)) { mpid = q; break; } } }
+            if (emu && !mpid.isEmpty() && !new File("/proc/" + mpid).exists()) { pidAt = 0; mpid = ""; } // main process gone: rescan next second
+            if (emu) { String mp = mpid; if (!mp.isEmpty()) { /* 2026-12-19: main pid kept from the 10 s scan (was a full /proc scan, ~800 cmdline reads, every second) */ int[] th = emuThread(mp, thrAt > 0 ? ms - thrAt : 0); thrAt = ms; emuThrPct = th[0]; emuThrCpu = th[1];
                 for (Dom dm : doms) if (!dm.gpu && dm.avgF > 0) for (int c : dm.cpus) if (c == th[1]) dm.thr(th[0] / 100.0 * dm.avgF, ms);
                 if (th[0] >= 90 && ms >= quiet) { emuLagAt = ms; if (ms - logT > 60000) { logT = ms; log(sKey + " emulation thread " + th[0] + "% busy on cpu" + th[1] + ": at its limit, raising clocks"); } } } }
             int[] sr = {0}; String dump = sh("dumpsys media.audio_flinger"); long u = emuUnder(dump, pids, sr), mu = mixUnder(dump);
@@ -2453,7 +2673,7 @@ public class ThorGov {
         "Standby kicks in after 15 s idle: lowest clocks, muted, any button wakes it"};
     static int tipLast = -1; static String banTop; static String appliedPkg; static long appliedAt;
     static String tip() { int i; do { i = (int) (Math.random() * TIPS.length); } while (i == tipLast && TIPS.length > 1); tipLast = i; return TIPS[i]; }
-    static void loadBanner(String pkg) { int hz = hzOf(keyOf(pkg), pkg); String m = hzSrc(keyOf(pkg), pkg); banner("Loading " + appName(pkg), (("set".equals(m) || "cap".equals(m) || "forced".equals(m)) ? hz + " Hz · " : "") + "Tip: " + tip(), 1); }
+    static void loadBanner(String pkg) { int hz = hzOf(keyOf(pkg), pkg); String m = hzSrc(keyOf(pkg), pkg); banner("Loading " + nameOf(pkg), (("set".equals(m) || "cap".equals(m) || "forced".equals(m)) ? hz + " Hz · " : "") + "Tip: " + tip(), 1); }
     // what was put in place for this game, one line
     static String applied(String pkg) {
         List<String> a = new ArrayList<>();
@@ -2461,7 +2681,7 @@ public class ThorGov {
         String fg = gget(pkg, "fg", "off"), cd = "/data/data/" + pkg + "/cache/"; if (!"off".equals(fg) && fgWhy(pkg) == null && !new File(cd + "angle_failed").exists() && !new File(cd + "zerofg_failed").exists()) a.add(fg + "x frame gen"); // crashed before = skipped
         a.add(sysFor(pkg) ? "AYN clocks" : "max".equals(cpuMode(pkg)) ? "CPU Max" : "cool".equals(cpuMode(pkg)) ? "CPU Cool" : "Auto clocks");
         String f = fltOf(pkg); int fi = f == null ? -1 : Arrays.asList(FN).indexOf(f); if (fi > 0) a.add(FL[fi] + " filter");
-        String h = user.getProperty(pkg + ".hdr"); int hi = h == null ? -1 : Arrays.asList(HDRN).indexOf(h); if (hi > 0) a.add("HDR " + HDRL[hi]);
+        String h = user.getProperty(pkg + ".hdr"); int hi = h == null ? -1 : Arrays.asList(HDRU).indexOf(h); if (hi > 0) a.add("HDR " + HDRUL[hi]);
         String l = user.getProperty(pkg + ".led"); if (l != null) a.add("auto".equals(l) ? "lights Auto" : "dark".equals(l) ? "lights off" : "own light colour");
         if (user.getProperty(pkg + ".bri") != null || user.getProperty(pkg + ".bbri") != null) a.add("brightness");
         if (sessCap > 0) a.add(sessCap + " fps cap"); if (tdpOf(pkg) > 0) a.add(String.format("%.1f W limit", tdpOf(pkg)));
@@ -2497,7 +2717,7 @@ public class ThorGov {
             case "gyro": case "gyrol2": if (live) gyroSync(); note(n + "gyro aim " + gget(pkg, "gyro", "off") + ("1".equals(gget(pkg, "gyrol2", "0")) ? ", only while L2 is held" : "") + sv); break;
             case "xhair": if (live) xhairSync(); note(n + "crosshair " + (v == null ? "off" : v) + sv); break;
             case "audio": if (live) audioPreset(pkg); note(n + "speaker sound " + (v == null ? "standard" : v) + sv); break;
-            case "hdr": if (live) hdrOn = v == null ? "off" : v; break; // tt_gset tests; Thor Manager taps use reqHdr
+            case "hdr": if (live) hdrOn = hdrOf(pkg); break; // tt_gset tests; Thor Manager taps use reqHdr
             case "brij": note(n + ("1".equals(v) ? "one slider for both screens" : "screens set separately") + (pkg != null ? sv : "")); dimPanel(1, BL1); break;
             case "bria": note(n + ("1".equals(v) ? "Auto brightness: both screens dim as the Thor heats up" : "Auto brightness off") + (pkg != null ? sv : "")); break;
             case "led": note(n + "stick lights " + (v == null ? "as the app sets them" : "auto".equals(v) ? "Auto (screen colours)" : "dark".equals(v) ? "off" : "#" + v) + sv); break;
@@ -2544,6 +2764,7 @@ public class ThorGov {
         if (p > 0) pwrEma = pwrEma < 0 ? p : pwrEma + (p - pwrEma) * 0.25;
         if (w <= 0) { if (tdpOnNow) { for (Dom d : doms) d.pceil = 999; tdpOnNow = false; markDirty(); } return; }
         if (!tdpOnNow) { for (Dom d : doms) d.pceil = d.top; tdpOnNow = true; }
+        if (boosting()) return; // loading at full clocks: the power limit starts once loaded
         if (p <= 0 || pwrEma < 0) return;
         Dom pick = null; double best = -1;
         if (pwrEma > w * 1.04 && ms - tdpAt >= 750) {
@@ -2602,15 +2823,15 @@ public class ThorGov {
             final long t0 = System.currentTimeMillis(); ui.post(() -> { long q = System.currentTimeMillis() - t0; pauseWindow(true); log("pause screen: queued " + q + " ms, shown after " + (System.currentTimeMillis() - t0) + " ms"); l.countDown(); });
             boolean up = false; try { up = l.await(6, java.util.concurrent.TimeUnit.SECONDS); Thread.sleep(250); } catch (InterruptedException e) { } // the game handles its focus-lost event first
             // the window add can wait seconds while a heavy game (Roblox) handles losing focus: 2 s gave up, the game ran on and the screen came up late
-            if (!up || pauseView == null) { log("pause: the pause screen didn't open in " + (up ? "time" : "6 s") + ", not paused"); ui.post(() -> pauseWindow(false)); note("Couldn't pause " + appName(pkg)); return; }
+            if (!up || pauseView == null) { log("pause: the pause screen didn't open in " + (up ? "time" : "6 s") + ", not paused"); ui.post(() -> pauseWindow(false)); note("Couldn't pause " + nameOf(pkg)); return; }
             long w0 = System.currentTimeMillis(); while (inputPending(pkg) && System.currentTimeMillis() - w0 < 4000) try { Thread.sleep(50); } catch (InterruptedException e) { } // frozen with a focus event unanswered = Android's "isn't responding" 5 s later
             long wq = System.currentTimeMillis() - w0; if (wq > 100) log("pause: waited " + wq + " ms for " + appName(pkg) + " to take its focus change");
             pausedPids = pidsOf(pkg); if (!pausedPids.isEmpty()) { state.setProperty("paused", pausedPids); save(state, D + "/gov.state"); audBefore = audTracks(sh("dumpsys media.audio_flinger"), pausedPids, false).keySet(); audHold(pausedPids); signal(pausedPids, 19); }
-            paused = true; log(pkg + " paused (" + pausedPids + ")"); if (!autoPause) note(appName(pkg) + " paused");
+            paused = true; log(pkg + " paused (" + pausedPids + ")"); if (!autoPause) note(nameOf(pkg) + " paused");
         } else {
             govQuietUntil = System.currentTimeMillis() + 3000; if (!pausedPids.isEmpty()) { signal(pausedPids, 18); audRelease(); audCheck(sPkg, pausedPids); } pausedPids = ""; state.remove("paused"); save(state, D + "/gov.state");
             paused = false; autoPause = false; synchronized (pauseLock) { if (!wantPause) pauseLock.notifyAll(); }
-            ui.post(() -> pauseWindow(false)); log("resumed " + sPkg); if (sPkg != null) note(appName(sPkg) + " resumed");
+            ui.post(() -> pauseWindow(false)); log("resumed " + sPkg); if (sPkg != null) note(nameOf(sPkg) + " resumed");
         }
     }
     // Android ANRs a window that leaves any input event (a focus change included) unanswered for 5 s, frozen or not. True while the
@@ -2815,14 +3036,23 @@ public class ThorGov {
         wm.addView(v, lp); galTopV = v; galTopClose = close; galTopX = x;
         new Thread(() -> { android.graphics.Bitmap b = thumbOf(f, 1); if (b != null) ui.post(() -> { big[0] = b; v.invalidate(); }); }, "galbig").start(); // full size: sharp once it's loaded
     } catch (Throwable t) { log("gallery viewer: " + t); } }
-    static void scan(String f) { sh("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://" + f + " >/dev/null 2>&1"); }
+    static void scan(String f) { sh("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file://" + f + "' >/dev/null 2>&1"); }
+    // v5.7 (user): screenshots go in a folder per game, Pictures/Screenshots/<Game name>/. The name keeps letters, digits, spaces and . _ -
+    // (accents dropped: "Pokémon" -> "Pokemon"), so it is safe in shell commands and the app bridge (which sends spaces as %20)
+    static String shotFolder(String pkg) {
+        String n = pkg == null ? "" : nameOf(pkg);
+        n = java.text.Normalizer.normalize(n, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}+", "").replaceAll("[^A-Za-z0-9 ._-]+", " ").replaceAll("\\s+", " ").replaceAll("^[ .]+|[ .]+$", "");
+        if (n.length() > 60) n = n.substring(0, 60).trim();
+        return n.isEmpty() ? "Thor" : n;
+    }
+    static String shotDir(String pkg) { return "/sdcard/Pictures/Screenshots/" + shotFolder(pkg); }
     static volatile boolean shotBusy;
     // in-process capture (SurfaceControl, ~30 ms) shown at once; the PNG is written after (screencap through a shell + decoding the file again
     // took 3-7 s). The pause screen is hidden for the capture: shots from Game settings (game auto-paused) came out as the pause screen
     static void screenshot() {
         if (shotBusy) return; shotBusy = true; long t0 = System.currentTimeMillis();
         try {
-            String f = "/sdcard/Pictures/Screenshots/ThorTuner_" + stamp(sPkg != null ? sPkg : vis[0]) + ".png";
+            final String gp = sPkg != null ? sPkg : vis[0], dir = shotDir(gp), f = dir + "/ThorTuner_" + stamp(gp) + ".png";
             android.graphics.Bitmap bm = null; final View pv = pauseView; final Dash dv = dash; boolean both = shotBoth();
             boolean fly = shotFly && dv != null; shotFly = false; final float[] from = flyFrom.clone();
             try {
@@ -2842,7 +3072,7 @@ public class ThorGov {
             } catch (Throwable t) { log("screenshot capture: " + t); }
             finally { ui.post(() -> { if (pv != null && pauseView == pv) pv.setVisibility(0); if (dv != null && dash == dv && dv.getVisibility() != 0) { dv.setAlpha(1f); dv.setVisibility(0); } }); }
             if (bm == null) { // fallback: the old shell path
-                String id = topSf(); sh("mkdir -p /sdcard/Pictures/Screenshots; screencap " + (id.isEmpty() ? "" : "-d " + id + " ") + "-p " + f);
+                String id = topSf(); sh("mkdir -p '" + dir + "'; screencap " + (id.isEmpty() ? "" : "-d " + id + " ") + "-p '" + f + "'");
                 if (new File(f).length() > 0) { android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options(); o.inSampleSize = 3; shotAnim(android.graphics.BitmapFactory.decodeFile(f, o)); shotDone(f, t0); } else note("Screenshot failed");
                 return; }
             android.graphics.Bitmap sm = android.graphics.Bitmap.createScaledBitmap(bm, bm.getWidth() / 3, bm.getHeight() / 3, true);
@@ -2850,13 +3080,13 @@ public class ThorGov {
                 ui.post(() -> { Dash d = dash; if (d == null) { shotAnim(sm); return; } System.arraycopy(from, 0, d.flyR, 0, 4); d.flyFlash = true; d.flyBm = sm; d.flyAt = System.currentTimeMillis(); d.animUntil = d.flyAt + FLY_UP + 100; d.kick(); }); // kick: Thor Manager may be on its 1 s redraw, the flight needs 60 fps from the first frame
                 ui.postDelayed(() -> shotFlyTop(sm), FLY_UP - 70); // the top part starts just as the card leaves the bottom screen
             } else shotAnim(sm);
-            new File("/sdcard/Pictures/Screenshots").mkdirs();
+            new File(dir).mkdirs();
             try (java.io.FileOutputStream o = new java.io.FileOutputStream(f)) { bm.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, o); } catch (Throwable t) { log("screenshot save: " + t); new File(f).delete(); }
             bm.recycle();
             if (new File(f).length() > 0) shotDone(f, t0); else note("Screenshot failed");
         } finally { shotBusy = false; }
     }
-    static void shotDone(String f, long t0) { scan(f); lastSaved = "Screenshot " + new File(f).getName(); note("Screenshot saved to Pictures/Screenshots"); log("screenshot " + f + " (" + (System.currentTimeMillis() - t0) + " ms)"); }
+    static void shotDone(String f, long t0) { scan(f); lastSaved = "Screenshot " + new File(f).getName(); note("Screenshot saved to Pictures/Screenshots/" + new File(f).getParentFile().getName()); log("screenshot " + f + " (" + (System.currentTimeMillis() - t0) + " ms)"); }
     static Object capTok() throws Exception { if (capTok == null) capTok = Class.forName("android.view.SurfaceControl").getMethod("getInternalDisplayToken").invoke(null); return capTok; }
     static Object botTok() throws Exception { // the other physical display (the bottom screen)
         Class<?> sc = Class.forName("android.view.SurfaceControl"); Object top = capTok();
@@ -2907,6 +3137,8 @@ public class ThorGov {
     static void galScan(String pkg) {
         String pre = "ThorTuner_" + appName(pkg).replaceAll("[^A-Za-z0-9]+", "") + "_"; List<File> fs = new ArrayList<>();
         for (String d : new String[]{"/sdcard/Pictures/Screenshots", "/sdcard/Movies"}) { File[] l = new File(d).listFiles(); if (l != null) for (File f : l) { String n = f.getName(); if (n.startsWith(pre) && (n.endsWith(".png") || n.endsWith(".mp4"))) fs.add(f); } }
+        File[] gl = new File(shotDir(pkg)).listFiles(); // v5.7: this game's own folder
+        if (gl != null) for (File f : gl) { String n = f.getName(); if (n.startsWith("ThorTuner_") && n.endsWith(".png")) fs.add(f); }
         fs.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
         List<String> out = new ArrayList<>(); for (File f : fs) out.add(f.getPath()); galFiles = out;
         for (int i = 0; i < Math.min(8, out.size()); i++) { String f = out.get(i); if (!galThumbs.containsKey(f)) { android.graphics.Bitmap b = thumbOf(f, 8); if (b != null) galThumbs.put(f, b); } }
@@ -3211,6 +3443,15 @@ public class ThorGov {
 
     // ---------------- take / release the clocks
     static boolean clocksOwned, odinHigh; // odinHigh: clocks handed to Odin's High mode for a "System" clocks game
+    // Clocks are ours only while a game needs them: a session, a game on screen (launch boost, its menus before frames count), the standby face
+    // and screen-off sleep (both lowest clocks by choice). Any other app, home and a launcher's menus run on Android's own clocks and Odin mode
+    // (user 2026-12-18). Held 3 s past the last need: switching between a game and Thor Manager / its own menus doesn't flip the clocks.
+    static long ownAt;
+    static boolean ownWanted(long ms, boolean screen) {
+        boolean w = sPkg != null || boosting() || standby || slept || !screen && on("gov_sleep") || screen && (gameLike(vis[0]) || gameLike(vis[1]));
+        if (w || ownAt == 0) ownAt = ms; // first tick after start: keep what the last run left until vis is known
+        return w || ms - ownAt <= 3000;
+    }
     static void takeClocks() {
         if (state.getProperty("base_perf") == null) { state.setProperty("base_perf", getSys("performance_mode")); state.setProperty("ddr", String.valueOf(num(read(DDR), 0))); save(state, D + "/gov.state"); }
         putSys("performance_mode", "0"); sh("setprop persist.vendor.debug.mode 0"); // Odin tile shows Standard; floors are ours
@@ -3231,34 +3472,74 @@ public class ThorGov {
     }
     // standby with a game running: lowest step + max park, the game's own caps put back on wake (no learning meanwhile)
     static int[] sbCaps;
-    // ---- launch boost (user 2026-12-11): an app opening runs its CPUs pinned at full clocks while it loads, then normal control.
-    // Before a session the caps are already the top; pinning the minimum too skips the ramp. A game's session starts as soon as
-    // frames show (often a loading screen): its CPU caps stay at the top and the search waits until fps holds >= 90% of the
-    // target for 5 s (loaded), at most 30 s (apps 6 s), and never within 4 C of the heat limit. GPU untouched (loading is CPU work).
-    static long boostUntil, boostAt; static String boostFor, lastTopApp; static int[] lbCaps; static int boostOk, boostIdle;
+    // ---- launch boost (user 2026-12-11; apps again + GPU/memory + real 'loaded' 2026-12-18): an app or game opening runs at full clocks
+    // (CPU min = max = top, GPU min = max = top, memory floor at its top, cores unparked) until it has loaded, then its normal behaviour:
+    // a game gets its own settings (Auto / Max / System / Cool / power limit), any other app goes back to Android's clocks.
+    // Launch = a task not seen before on top, a launcher's next game, or the app's process started < 10 s ago (switching back to an
+    // app that is already open isn't one). Loaded = storage reads under 8 MB/s and, for a game, its frames steady (>= 20 fps, all within
+    // 10% of each other: the Hz target is no guide, a 60 fps game reads 'short' at 120 Hz) or no CPU core busy, held 3 s (apps: CPU calm
+    // 1.5 s). At most 90 s for a game, 15 s for an app; ends at 4 C under the heat limit.
+    static long boostUntil, boostAt, boostOkAt; static String boostFor, lastTopApp; static int[] lbCaps; static boolean boostSeen, boostGame;
+    static int bfLo, bfHi; static double bMbs, bCu;
+    static final LinkedHashSet<Integer> seenTask = new LinkedHashSet<>();
     static boolean boosting() { return boostUntil > 0; }
     static void boostTick(long ms, String top, int limit) {
-        if (top != null && !top.equals(lastTopApp) && !isHome(top) && !top.equals("dev.claude.thortuner") && on("launch_boost")) {
-            boolean g = isGame(top); boostAt = ms; boostUntil = ms + (g ? 30000 : 6000); boostFor = top; boostOk = boostIdle = 0; markDirty();
-            if (g) log("launch boost: " + top + " loading at full CPU clocks");
+        String tk = top == null ? null : launcher(top) && topGame != null ? top + "#" + topGame : top; // a launcher's game starting = a launch too (DroidDeck: same app, new game)
+        boolean first = !boostSeen; boostSeen = true; // daemon (re)start: what is on screen already loaded, no boost
+        int task = topTaskId; boolean newTask = tk != null && task >= 0 && seenTask.add(task);
+        if (seenTask.size() > 64) { Iterator<Integer> it = seenTask.iterator(); it.next(); it.remove(); }
+        boolean changed = tk != null && !tk.equals(lastTopApp);
+        if (!first && (newTask || changed) && !isHome(top) && !top.equals("dev.claude.thortuner") && !hands.contains(top) && on("launch_boost")
+            && (newTask || launcher(top) && topGame != null || procAge(top) < 10000)) {
+            if (lbCaps != null && !top.equals(sPkg)) boostRestore(); // the previous game's session keeps its own caps
+            boostGame = gameLike(top); boostAt = ms; boostUntil = ms + (boostGame ? 90000 : 15000); boostFor = top; boostOkAt = 0; bfLo = bfHi = 0; dkSec = -1; markDirty();
+            log("launch boost: " + tk + " loading at full clocks");
         }
-        lastTopApp = top;
+        lastTopApp = tk;
         if (!boosting()) return;
-        boolean loaded = sPkg != null && sPkg.equals(boostFor) && ms - boostAt > 4000 && fps >= target * 0.9 && ++boostOk >= 20; // 20 ticks x 250 ms = 5 s
-        if (sPkg == null || !sPkg.equals(boostFor)) boostOk = 0;
-        double cu = 0; for (Dom d : doms) if (!d.gpu) cu = Math.max(cu, d.util);
-        boostIdle = cu < 0.4 ? boostIdle + 1 : 0; boolean idle = ms - boostAt > 3000 && boostIdle >= 12; // 3 s with no CPU busy: nothing is loading (a static menu never shows 'loaded' fps)
-        if (ms >= boostUntil || loaded || idle || temp >= limit - 4 || standby || !boostFor.equals(top) && !boostFor.equals(vis[1])) boostEnd(loaded ? "loaded" : idle ? "idle" : ms >= boostUntil ? "time" : temp >= limit - 4 ? "heat" : "left");
+        double mbs = diskTick(ms), cu = 0; for (Dom d : doms) if (!d.gpu) cu = Math.max(cu, d.util);
+        boolean frames = boostGame && sPkg != null && sPkg.equals(boostFor) && fps >= 20, calm = cu < 0.4; bMbs = mbs; bCu = cu;
+        if (frames) { bfLo = bfHi == 0 ? fps : Math.min(bfLo, fps); bfHi = Math.max(bfHi, fps); if (bfLo < bfHi * 0.9) { bfLo = bfHi = fps; boostOkAt = 0; } } // a jump or drop: the steady time starts again
+        boolean done = mbs < 8 && (calm || frames); // still reading from storage = still loading, whatever the fps
+        if (!done) { boostOkAt = 0; bfLo = bfHi = 0; } else if (boostOkAt == 0) boostOkAt = ms;
+        boolean loaded = boostOkAt > 0 && ms - boostOkAt >= (boostGame ? 3000 : 1500) && ms - boostAt >= (boostGame ? 4000 : 1500);
+        boolean left = !boostFor.equals(top) && !boostFor.equals(vis[1]);
+        if (ms >= boostUntil || loaded || temp >= limit - 4 || standby || left) boostEnd(loaded ? "loaded" : ms >= boostUntil ? "time" : temp >= limit - 4 ? "heat" : standby ? "standby" : "left");
     }
-    static void boostCaps() { // in a session: CPU caps at the top while loading, saved to go back to
+    static long procAge(String pkg) { // ms since the app's main process started (/proc/<pid>/stat starttime, 100 ticks/s); none = just starting
+        String ps = pidsOf(pkg); if (ps.isEmpty()) return 0; long st = Long.MAX_VALUE;
+        for (String x : ps.split(" ")) { String s = read("/proc/" + x + "/stat"); if (s == null) continue; int r = s.lastIndexOf(')'); if (r < 0) continue;
+            String[] f = s.substring(r + 2).split(" "); if (f.length > 19) st = Math.min(st, num(f[19], Long.MAX_VALUE)); } // field 22 = index 19 after the comm
+        String up = read("/proc/uptime"); if (st == Long.MAX_VALUE || up == null) return Long.MAX_VALUE;
+        try { return (long) (Double.parseDouble(up.trim().split(" ")[0]) * 1000) - st * 10; } catch (Exception e) { return Long.MAX_VALUE; }
+    }
+    // storage reads in MB/s (UFS sdX + SD card mmcblkN whole devices; partitions and dm-* would count the same reads twice), over >= 1 s
+    static long dkSec = -1, dkAt; static double dkMBs;
+    static double diskTick(long ms) {
+        if (dkSec >= 0 && ms - dkAt < 1000) return dkMBs;
+        long sec = diskSectors(read("/proc/diskstats")); if (sec < 0) return dkMBs = 0;
+        dkMBs = dkSec < 0 ? 99 : (sec - dkSec) * 512.0 / 1e6 / ((ms - dkAt) / 1000.0); // first look: no rate yet, count as reading
+        dkSec = sec; dkAt = ms; return dkMBs;
+    }
+    static long diskSectors(String s) {
+        if (s == null) return -1; long t = 0;
+        for (String l : s.split("\n")) { String[] f = l.trim().split("\\s+"); if (f.length < 6) continue; String n = f[2];
+            if (n.matches("sd[a-z]+|mmcblk\\d+")) t += num(f[5], 0); }
+        return t;
+    }
+    static void boostCaps() { // in a session: every cap at the top while loading, saved to go back to
         if (lbCaps == null) { lbCaps = new int[doms.size() * 2]; for (int i = 0; i < doms.size(); i++) { Dom d = doms.get(i); lbCaps[2 * i] = d.cap; lbCaps[2 * i + 1] = d.park; } }
-        boolean ch = false; for (Dom d : doms) if (!d.gpu && (d.cap != Math.min(d.top, d.ceil()) || d.park != 0)) { d.cap = Math.min(d.top, d.ceil()); d.park = 0; ch = true; }
+        boolean ch = false; for (Dom d : doms) if (d.cap != d.top || d.park != 0) { d.cap = d.top; d.park = 0; ch = true; }
         if (ch) markDirty();
     }
+    static void boostRestore() {
+        if (lbCaps == null) return;
+        for (int i = 0; i < doms.size(); i++) { Dom d = doms.get(i); d.cap = lbCaps[2 * i]; d.park = lbCaps[2 * i + 1]; }
+        lbCaps = null; good = 0; holdUntil = System.currentTimeMillis() + 3000; markDirty();
+    }
     static void boostEnd(String why) {
-        boolean g = boostFor != null && isGame(boostFor); boostUntil = 0; boostOk = 0;
-        if (lbCaps != null) { for (int i = 0; i < doms.size(); i++) { Dom d = doms.get(i); if (!d.gpu) { d.cap = lbCaps[2 * i]; d.park = lbCaps[2 * i + 1]; } } lbCaps = null; good = 0; holdUntil = System.currentTimeMillis() + 3000; }
-        markDirty(); if (g) log("launch boost off (" + why + ", " + (System.currentTimeMillis() - boostAt) / 1000 + " s)");
+        boolean was = boosting(); boostUntil = 0; boostOkAt = 0; boostRestore(); markDirty();
+        if (was && boostFor != null) log("launch boost off (" + why + ", " + (System.currentTimeMillis() - boostAt) / 1000 + " s; storage " + Math.round(bMbs) + " MB/s, busiest core " + Math.round(bCu * 100) + "%, " + fps + " fps): " + (boostGame ? "game settings" : "Android clocks"));
     }
     static void standbyCaps() {
         if (sbCaps != null) return;
@@ -3428,7 +3709,7 @@ public class ThorGov {
     // ---------------- button layout per game: Odin's Controller style, written the way its quick tile does
     // (mode 0 "Xbox style" = PS5/Xbox positions: bottom confirms; 1 "Standard" = as printed, Nintendo; 2 = buttons off)
     static final String[] NINTENDO = {"eden", "yuzu", "sudachi", "citron", "skyline", "strato", "melonds", "drastic", "azahar", "citra", "lime3ds",
-        "dolphin", "cemu", "mupen64", "m64plus", "recompa", "bananative", "wiids", "mgba", "myboy", "pizzaboy", "snes9x", "nostalgia"};
+        "dolphin", "cemu", "mupen64", "m64plus", "recompa", "bananative", "nxnative", "wiids", "mgba", "myboy", "pizzaboy", "snes9x", "nostalgia"};
     static boolean nintendo(String p) { if (p == null) return false; String l = p.toLowerCase(); for (String n : NINTENDO) if (l.contains(n)) return true; return false; }
     static int padSet = -1, padOff; // the mode this daemon last wrote, -1 = the user's own
     static int padMode() { return (int) num(getSys("temp_abxy_layout_mode"), 1); }
@@ -3439,7 +3720,7 @@ public class ThorGov {
     static void padWrite(int m) { putSys("temp_abxy_layout_mode", String.valueOf(m)); putSys("flip_button_layout", m == 0 ? "1" : "0"); putSys("no_create_gamepad_button_layout", m == 2 ? "1" : "0"); }
     static void pad(String top) { padApply(top); padShown = padSet >= 0 ? padSet : padMode(); } // shown in Thor Manager
     static void padApply(String top) {
-        boolean game = top != null && !isHome(top) && (top.equals(sPkg) || known(top) || nintendo(top));
+        boolean game = top != null && !isHome(top) && (top.equals(sPkg) || (launcher(top) ? gameLike(top) : known(top) || nintendo(top)));
         String po = top == null ? null : user.getProperty(top + ".pad"); // Thor Manager > Controls: auto | xbox | nintendo
         int want = !game ? -1 : "xbox".equals(po) ? 0 : "nintendo".equals(po) ? 1 : !on("pad_layout") ? -1 : nintendo(top) ? 1 : 0;
         if (want == padSet) { padOff = 0; return; }
@@ -3732,14 +4013,14 @@ public class ThorGov {
             float W = getWidth(), H = getHeight(), m = 24, x0 = Math.min(hw + m, W / 2), x1 = Math.max(W - hw - m, W / 2), y0 = Math.min(up + m, H / 2), y1 = Math.max(H - down - m, H / 2);
             boolean first = x < 0; float ox = x, oy = y;
             if (first) { x = x0 + (float) Math.random() * (x1 - x0); y = y0 + (float) Math.random() * (y1 - y0); }
-            x += (float) Math.cos(ang); y += (float) Math.sin(ang); // 10 px/s in 1 px steps at 10 fps: a glide, not a 10 px hop each second
+            x += 2 * (float) Math.cos(ang); y += 2 * (float) Math.sin(ang); // 10 px/s in 2 px steps at 5 fps (2026-12-19: was 1 px at 10 fps; standby on both screens cost ~12% of a core)
             float j = (float) (Math.random() - 0.5) * 0.6f; // bounce with a little jitter so the path never repeats
             if (x < x0 || x > x1) { ang = (float) Math.PI - ang + j; x = Math.max(x0, Math.min(x1, x)); }
             if (y < y0 || y > y1) { ang = -ang + j; y = Math.max(y0, Math.min(y1, y)); }
             long age = System.currentTimeMillis() - born; dim = age < 120000 ? 1 : Math.max(0.45f, 1 - (age - 120000) / 600000f * 0.55f);
-            // hardware drawn from the cached block bitmap (filtered, sub-pixel), 10 redraws/s
+            // hardware drawn from the cached block bitmap (filtered, sub-pixel), 5 redraws/s
             if (first) invalidate(); else invalidate((int) (Math.min(ox, x) - BX - 2), (int) (Math.min(oy, y) - BY - 2), (int) (Math.max(ox, x) + BX + 2), (int) (Math.max(oy, y) + down + 10));
-            ui.postDelayed(this, 100);
+            ui.postDelayed(this, 200);
         }
         int col(int c) { // dims on black (no alpha needed)
             float k = dim * fa; int r = (int) ((c >> 16 & 255) * k), g = (int) ((c >> 8 & 255) * k), b = (int) ((c & 255) * k); return (c & 0xFF000000) | r << 16 | g << 8 | b;
@@ -3860,7 +4141,9 @@ public class ThorGov {
     static final Pattern ENGINE = Pattern.compile("lib/[^/]+/lib(unity|il2cpp|UE4|Unreal|UnrealGame|godot_android|cocos2d\\w*|cocos\\w*|yoyo|gdx|SDL2|fmod|AkSoundEngine|xash|love|renpython|retroarch)\\.so");
     static boolean gameLike(String p) {
         if (p == null || isHome(p) || p.equals("dev.claude.thortuner")) return false;
-        if (p.equals(GN) || p.equals(DD) || p.equals(GH) || EMU.matcher(p).find() || hands.contains(p) || user.getProperty(p + ".hz") != null || user.getProperty(p + ".perf") != null) return true;
+        if (launcher(p)) return launcherGame(p) != null; // DroidDeck / GameNative / GameHub / Peanuts Native: a game only while one of its games runs (their menus launch games, they aren't one)
+        if (EMU.matcher(p).find() && onMenu(p)) return false; // an emulator's game list / settings: an app
+        if (EMU.matcher(p).find() || hands.contains(p) || user.getProperty(p + ".hz") != null || user.getProperty(p + ".perf") != null) return true;
         return games.computeIfAbsent(p, k -> {
             try {
                 Object pm = ctx.getClass().getMethod("getPackageManager").invoke(ctx);
@@ -3947,7 +4230,7 @@ public class ThorGov {
             if (task >= 0) atm.getClass().getMethod("removeTask", int.class).invoke(atm, task); // gone from recents
             Object am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
             am.getClass().getMethod("forceStopPackage", String.class, int.class).invoke(am, pkg, 0);   // and fully stopped
-            log("AYN button: closed " + pkg); osd("Closed " + appName(pkg));
+            log("AYN button: closed " + pkg); osd("Closed " + nameOf(pkg));
         } catch (Throwable t) { log("AYN button: close failed " + t); }
     }
 
@@ -4039,7 +4322,7 @@ public class ThorGov {
     static String learning() {
         if (sPkg == null) return "Idle: no game rendering";
         if (hot()) return "Hot: clocks limited, learning paused";
-        String r = curHz + " Hz" + ("set".equals(hzMode) ? "" : "auto".equals(hzMode) ? " (auto)" : "forced".equals(hzMode) ? " (Thor Tuner list)" : " (default; 60/120 in Game settings)");
+        String r = curHz + " Hz" + ("set".equals(hzMode) ? "" : "auto".equals(hzMode) ? " (auto)" : "app".equals(hzMode) ? " (set by the game)" : "forced".equals(hzMode) ? " (Thor Tuner list)" : " (default; 60/120 in Game settings)");
         if (searching) return r + ": finding the lowest clocks for " + target + " fps";
         return r + ": holding the lowest clocks that keep " + target + " fps";
     }
@@ -4202,7 +4485,7 @@ public class ThorGov {
                 if (b == 275 && System.currentTimeMillis() - galDelArm > 3000) { galDelArm = System.currentTimeMillis(); haptic(0); kick(); return; } // delete: two taps
                 galDelArm = 0; Runnable gc = galTopClose; if (gc != null) gc.run(); // the picture goes so the share sheet / app it opens is seen
                 final String cmd = b == 272 ? "share" : b == 273 ? "gopen" : b == 274 ? "gsetas" : "gdel";
-                new Thread(() -> { String o = sh("sh " + M + "/tt.sh " + cmd + " " + f).trim();
+                new Thread(() -> { String o = sh("sh " + M + "/tt.sh " + cmd + " " + f.replace(" ", "%20")).trim();
                     if (!o.equals("ok")) osd(o); else if (cmd.equals("gdel")) { galAt = 0; galThumbs.remove(f); osd("Deleted"); Dash d = dash; if (d != null) d.kick(); } }, "galact").start(); return; }
             if (b >= 260 && b < 268) { List<String> g = galFiles; if (b - 260 < g.size()) { String f = g.get(b - 260); if (f.endsWith(".mp4")) new Thread(() -> playClip(f)).start();
                 else { android.graphics.Bitmap th = galThumbs.get(f); if (th == null || galTopV != null && f.equals(galTopFor)) { if (th == null) { galView = f; galLoad(f); } return; }
@@ -4243,7 +4526,7 @@ public class ThorGov {
             else if (b == 190 || b == 191) reqQ.add(new String[]{null, "replay", b == 191 ? "on" : "off"});
             else if (b == 310 || b == 311) reqQ.add(new String[]{null, "shotbot", b == 311 ? "top" : "off"}); // left = Both screens (default, key removed), right = Top screen
             else if (b >= 192 && b <= 195) reqQ.add(new String[]{pkg, "audio", new String[]{"std", "bass", "voice", "night"}[b - 192]});
-            else if (b >= 160 && b < 164) reqHdr = new String[]{pkg, HDRN[b - 160]};
+            else if (b >= 160 && b < 165) reqHdr = new String[]{pkg, HDRU[b - 160]};
             else if (b >= 100 && b <= 104) { int o = b - 100; // frame rate: Hz (live) and the fps cap (next launch) together
                 if (!FR_FPS[o].equals(user.getProperty(pkg + ".fps", "off"))) reqQ.add(new String[]{pkg, "fps", FR_FPS[o]});
                 String hv = FR_HZ[o]; if (sPkg != null) reqHz = hv.equals("auto") ? AUTO : Integer.parseInt(hv); else reqCfg = new String[]{pkg, "hz", hv}; }
@@ -4505,9 +4788,10 @@ public class ThorGov {
             cap = j > 0.5f ? "Brightness, top and bottom together" : "Brightness"; slCard(c, L, L + w3 + j * (w3 + 12 * s), 222 * s, 130, "Top screen", "", briShown, 255, pct(briShown), false, 137, "Join", jn, CH);
             cap = "Saturation, top screen"; slCard(c, a3, R, 222 * s, 132, "Colour", "", satShown, 200, satShown < 0 ? "-" : satShown + "%", false, 0, null, false, CH);
             if (!game) { String t = "Open a game to set its Adaptive HDR and screen filter"; tx(c, t, (L + R) / 2 - tw(t, 24, R6) / 2, 600 * s, 24, MUTE, R6); return; }
-            String hv = user.getProperty(pkg + ".hdr", "off"); int hs = Math.max(0, Arrays.asList(HDRN).indexOf(hv));
-            String hh = hs == 0 ? "Off: the game's own picture. On: deeper blacks, brighter highlights, richer colour (no GPU cost)" : !pkg.equals(sPkg) ? "Saved for this game" : hdrT <= 0 ? (temp >= tempLimit() - 8 || heatDim < 1 ? "Paused while the Thor is hot" : "Starting") : String.format("On: %s scene, brightness %d%% (managed), colour +%d%%", hdrApl < 0.3 ? "dark" : hdrApl > 0.6 ? "bright" : "mixed", (int) Math.round(hdrEff * 100), (int) Math.round(hdrS * 100));
-            choiceRow(c, L, R, 410 * s, "Adaptive HDR", hh, OK, HDRL, null, one(4, hs), 160);
+            String hv = hdrOf(pkg); int hs = Math.max(0, Arrays.asList(HDRU).indexOf(hv));
+            String hh = hs == 0 ? "Off: the game's own picture. Auto: reads every scene, brightness managed for you (no GPU cost)" : !pkg.equals(sPkg) ? (hs == 1 ? "Auto: reads every scene and manages brightness by itself" : "Saved for this game") : hdrT <= 0 ? (temp >= tempLimit() - 8 || heatDim < 1 ? "Paused while the Thor is hot" : "Starting")
+                : String.format("%s: %s, brightness %d%%, colour +%d%%", hs == 1 ? "Auto" : "On", hdrHl > 0.3 ? "highlights x" + String.format("%.2f", Math.max(1, hdrR)) : hdrApl > 0.6 ? "bright scene, dimmed" : hdrApl < 0.3 ? "dark scene, deeper" : "mixed scene", (int) Math.round(hdrEff * 100), (int) Math.round(hdrS * 100));
+            choiceRow(c, L, R, 410 * s, "Adaptive HDR", hh, OK, HDRUL, null, one(5, hs), 160);
             String v = fltOf(pkg); int sel = Math.max(0, Arrays.asList(FN).indexOf(v));
             rowHead(c, L, R, 554 * s, "Screen filter", pkg.equals(sPkg) ? "Saved for this game, applied live" : "Saved for this game", OK);
             float tw0 = (R - L - 9 * 8 * s) / 10, th = 112 * s;
@@ -4604,7 +4888,7 @@ public class ThorGov {
                 tx(c, a, (l + r) / 2 - tw(a, 30, R7) / 2, t + 62 * s, 30, en ? WHITE : MUTE, R7); tx(c, sb, (l + r) / 2 - tw(sb, 19, R4) / 2, t + 100 * s, 19, DIM, R4);
                 c.restore(); if (en) reg(l, t, r, b, id);
             }
-            String[] info = {"Screenshots go to Pictures/Screenshots, clips to Movies (both show in the gallery).", "Instant replay uses the hardware video encoder, so it costs little. Android 13 can't record game sound.",
+            String[] info = {"Screenshots go to Pictures/Screenshots/<game name>, clips to Movies (both show in the gallery).", "Instant replay uses the hardware video encoder, so it costs little. Android 13 can't record game sound.",
                 "Pause, Screenshot and Save clip are also on the monitor page."};
             for (int i = 0; i < info.length; i++) tx(c, fit(info[i], 20, R4, R - L - 8 * s), L + 4 * s, (662 + i * 34) * s, 20, DIM, R4);
             String ls = lastSaved; if (ls != null) tx(c, fit("Last saved: " + ls, 22, R6, R - L - 8 * s), L + 4 * s, 800 * s, 22, OK, R6);
@@ -4712,7 +4996,7 @@ public class ThorGov {
             p.setColor(HOT); c.drawPath(path, p); float w = tw("!", sz * 0.62f / s, R7); tx(c, "!", cx - w / 2, cy + sz * 0.38f, sz * 0.62f / s, 0xFF000000, R7);
         }
         final double[] fv = new double[128], fs2 = new double[128], lv = new double[128];
-        static String hzWord() { return "cap".equals(hzMode) ? " (FPS cap)" : "set".equals(hzMode) ? " (your setting)" : "auto".equals(hzMode) ? " (auto)" : "forced".equals(hzMode) ? " (Thor Tuner list)" : sPkg != null ? " (system)" : ""; }
+        static String hzWord() { return "cap".equals(hzMode) ? " (FPS cap)" : "set".equals(hzMode) ? " (your setting)" : "auto".equals(hzMode) ? " (auto)" : "app".equals(hzMode) ? " (set by the game)" : "forced".equals(hzMode) ? " (Thor Tuner list)" : sPkg != null ? " (system)" : ""; }
         static String padName(int m) { return m == 0 ? "PS5 buttons" : m == 1 ? "Nintendo buttons" : m == 2 ? "Buttons off" : ""; }
         float row(android.graphics.Canvas c, String k, String v, float l, float r, float y, int vc) { tx(c, k, l, y, 17, DIM, R4); return txR(c, v, r, y, 19, vc, MONOB); }
         // a horizontal meter: track, optional cap tick (green), fill
@@ -4917,13 +5201,14 @@ public class ThorGov {
         int rbt = reqBot; if (rbt > 0) { reqBot = -1; user.setProperty(bkey("bbri"), String.valueOf(rbt)); save(user, D + "/gov_user.prop"); dimPanel(1, BL1); } // bottom slider: applied now, not on the next heat pass
         String[] rf = reqFlt; if (rf != null) { reqFlt = null; String fk = fltKey(rf[0]); user.setProperty(fk + ".flt", rf[1]); save(user, D + "/gov_user.prop"); log(fk + " filter " + rf[1]); osd(appName(rf[0]) + ": " + FL[Arrays.asList(FN).indexOf(rf[1])] + " filter (saved for this game)"); if (rf[0].equals(sPkg)) fltSet(rf[1]); }
         if (ticks % 20 == 11) { if (colourSet && !androidTint()) fltColour(colourNow()); else colourApply(); } // Android rewrites the same matrix: ours again, or ours steps aside
-        String[] rh = reqHdr; if (rh != null) { reqHdr = null; user.setProperty(rh[0] + ".hdr", rh[1]); save(user, D + "/gov_user.prop"); log(rh[0] + " hdr " + rh[1]); osd(appName(rh[0]) + ": Adaptive HDR " + HDRL[Arrays.asList(HDRN).indexOf(rh[1])] + " (saved for this game)"); if (rh[0].equals(sPkg)) hdrOn = rh[1]; }
+        String[] rh = reqHdr; if (rh != null) { reqHdr = null; user.setProperty(rh[0] + ".hdr", rh[1]); save(user, D + "/gov_user.prop"); log(rh[0] + " hdr " + rh[1]); osd(appName(rh[0]) + ": Adaptive HDR " + HDRUL[Math.max(0, Arrays.asList(HDRU).indexOf(rh[1]))] + " (saved for this game)"); if (rh[0].equals(sPkg)) hdrOn = rh[1]; }
         fltSync(); // Android's colour settings (night light) rewrite the same matrix
         if (ticks % 20 == 7 && ci("bottom_keys", 1) == 1) keysGuard(); // ~5 s in a game, ~20 s idle
         if (sPkg != null && !sPkg.equals(apiFor) && ms - sStart > 15000 && ticks % 4 == 2) {
             String a = detectApi(sPkg); apiFor = sPkg;
             if (a != null && !a.equals(learn.getProperty(sPkg + ".api")) && !("Vulkan".equals(a) && "OpenGL ES".equals(learn.getProperty(sPkg + ".api")) && viaAngle(sPkg))) { learn.setProperty(sPkg + ".api", a); save(learn, D + "/gov_learn.prop"); log(sPkg + " renders with " + a); } // ANGLE's Vulkan isn't the game's own API
         }
+        if (ddRun() && ticks % 40 == 3) { boolean p0 = ddPin; ddPrefs(); if (p0 != ddPin) { log("DroidDeck GPU hold at max " + (ddPin ? "on: GPU left at the top" : "off: GPU tuned again")); markDirty(); } } // changed in its settings mid-game
         if (sPkg != null && fgFinalAt != sStart && ticks % 8 == 5) { fgNote(sPkg); String v = fgAt.get(sPkg); if (v != null && v.endsWith(":1")) fgFinalAt = sStart; }
         if (sPkg != null && ms - sStart > 8000 && ticks % 20 == 11 && peakFps() >= 10) new File("/data/data/" + sPkg + "/cache/angle_try").delete(); // drew frames on ANGLE = fine (thorfg crash guard; quitting early isn't a failure)
         if (sPkg != null && ms - sStart > 30000 && ticks % 120 == 9) { int pf = peakFps();
@@ -4940,9 +5225,11 @@ public class ThorGov {
         boolean screen = slow ? interactive() : lastScreen; lastScreen = screen;
         boolean govOn = on("gov");
         boolean sys = govOn && sysClocks() && !standby && !sysHot; // standby: we take the clocks even from Odin High. DroidDeck/Eden: Odin High mode runs the clocks, no caps/parking/floors from us
-        if (govOn && !sys && !clocksOwned) takeClocks();
+        boolean want = govOn && !sys && ownWanted(ms, screen); // only games (+ standby / screen-off sleep) run on our clocks (user 2026-12-18: apps and launcher menus aren't managed)
+        if (want && !clocksOwned) takeClocks();
         if (sys && !odinHigh) releaseClocks("2"); // 2 = Odin "High Performance" (1 is "Performance")
         if (!govOn && (clocksOwned || odinHigh)) releaseClocks();
+        else if (govOn && !sys && !want && (clocksOwned || odinHigh)) { releaseClocks(); log("no game: clocks back to Android"); }
         sampleUtil();
         fan(ms, screen, limit); scrOn = screen; battTick(ms, screen);
         if (!screen) {
@@ -4969,16 +5256,19 @@ public class ThorGov {
             if (slow && new File("/dev/tt_tap").exists()) { String v = String.valueOf(read("/dev/tt_tap")).trim(); new File("/dev/tt_tap").delete(); Dash d = dash; // tests: `echo 261 > /dev/tt_tap` = a Thor Manager tap on id 261, `x` = the gallery viewer's X
                 if ("x".equals(v)) { Runnable r = galTopX; if (r != null) ui.post(r); } else if (d != null) { int id = (int) num(v, -1); if (id >= 0) ui.post(() -> { d.touchAt = System.currentTimeMillis(); d.press(id); }); } }
             if (slow && new File("/dev/tt_gset").exists()) { String[] g = String.valueOf(read("/dev/tt_gset")).trim().split("\\s+"); new File("/dev/tt_gset").delete(); if (g.length == 3) reqQ.add(g); } // `echo "pkg key value" > /dev/tt_gset` = a Thor Manager setting tap (tests, scripts)
+            if (slow && new File("/dev/tt_hzlock").exists()) { float r = (float) num(String.valueOf(read("/dev/tt_hzlock")).trim(), 0); new File("/dev/tt_hzlock").delete(); hzLock(r); } // tests: `echo 120 > /dev/tt_hzlock`, 0 = off
             if (slow && new File("/dev/tt_pause").delete()) requestPause(!wantPause, "tt_pause"); // `touch /dev/tt_pause` = Pause/Resume (mappable)
             if (slow && new File("/dev/tt_dashtab").exists()) { String v = String.valueOf(read("/dev/tt_dashtab")).trim(); new File("/dev/tt_dashtab").delete(); Dash d = dash; // `echo "1 3" > /dev/tt_dashtab` = Thor Manager page (tab, sub): screenshots/tests (injected taps don't reach it)
                 if (d != null) { String[] a = v.split(" "); d.tab = (int) num(a[0], 0); if (a.length > 1) d.sub = (int) num(a[1], 0); d.kick(); } }
             if (slow && new File("/dev/tt_dash").delete()) new Thread(() -> toggleDash(null)).start(); // `touch /dev/tt_dash` = the AYN button's Thor Manager toggle
             String top = vis[0], bot = vis[1];
             if (govOn) boostTick(ms, top, limit);
+            if (govOn && boosting() && !clocksOwned && !odinHigh) { ownAt = ms; takeClocks(); } // a launch: full clocks now, not a tick later
             if (sPkg != null && !(sPkg.equals(top) || sPkg.equals(bot))) endSession("left");
             if (slow) lookTick(top, bot, true);
             if (slow) { warnTick(ms, limit); if (top != null && !top.equals(banTop)) { boolean first = banTop == null; banTop = top; if (!first && sPkg == null && !isHome(top) && !hands.contains(top) && ms - bootAt > 180000 && gameLike(top) && !top.equals(appliedPkg)) loadBanner(top); else if (isHome(top)) appliedPkg = null; } }
-            if (slow && sPkg != null && sPkg.equals(top) && !wantPause && !sKey.equals(keyOf(sPkg))) endSession("game changed"); // not while paused: ending resumed the game under Game settings // another game in the same emulator
+            if (slow && sPkg != null && sPkg.equals(top) && !wantPause && !sKey.equals(keyOf(sPkg))) endSession("game changed");
+            if (slow && sPkg != null && !wantPause && !paused && EMU.matcher(sPkg).find() && onMenu(sPkg)) endSession("back in its menus"); // its game list is an app // not while paused: ending resumed the game under Game settings // another game in the same emulator
             if (sPkg == null) {
                 if (govOn) for (Dom d : doms) { int c = standby && ms >= sbReadyAt ? 0 : d.top, k = standby && ms >= sbReadyAt ? d.maxPark : 0; if (d.cap != c || d.park != k) { d.cap = c; d.park = k; markDirty(); } } // standby: lowest clocks
                 Set<String> cand = new HashSet<>();
@@ -4989,7 +5279,7 @@ public class ThorGov {
                 if (best != null && (bf >= 20 || held(keyOf(pkgOf(best)), pkgOf(best)))) { if (++lowFpsTicks >= 3) { lowFpsTicks = 0; startSession(pkgOf(best), best); } }
                 else lowFpsTicks = 0;
                 boolean launching = top != null && !isHome(top) && !hands.contains(top) && gameLike(top); // a game opening: its Hz (and Thor Manager's "your setting") right away, not after the session starts
-                if (launching) { String hm = hzSrc(keyOf(top), top); hzMode = "default".equals(hm) ? "auto" : hm; } else hzMode = "base";
+                if (launching) { String hm = hzSrc(keyOf(top), top); hzMode = "default".equals(hm) ? "auto" : hm; if ("auto".equals(hzMode) && appHz(top)) hzMode = "app"; } else hzMode = "base";
                 if (sPkg == null && on("gov_hz") && curHz != idleHz(top) && hzRestoreAt == 0) hzRestoreAt = ms + (launching ? 0 : 2000);
                 if (hzRestoreAt > 0 && ms >= hzRestoreAt) { if (sPkg == null) setHz(idleHz(top)); hzRestoreAt = 0; }
             } else {
@@ -5033,7 +5323,7 @@ public class ThorGov {
     static void appendTsv(String f, String line, int keep) { try { File fl = new File(D + "/" + f); try (FileWriter w = new FileWriter(fl, true)) { w.write(line + "\n"); }
         if (fl.length() > keep * 160L) { List<String> ls = lines(fl.getPath()); if (ls.size() > keep) try (FileWriter w = new FileWriter(fl)) { for (String x : ls.subList(ls.size() - keep, ls.size())) w.write(x + "\n"); } } } catch (Exception e) { } }
     static void drainWarn(String pkg, String text) { if (pkg == null || pkg.equals("dev.claude.thortuner")) return; long n = System.currentTimeMillis(); Long t = drainWarned.get(pkg); if (t != null && n - t < 6 * 3600000L) return;
-        drainWarned.put(pkg, n); banner(appName(pkg) + " is draining battery", text, 2, "battery"); }
+        drainWarned.put(pkg, n); banner(nameOf(pkg) + " is draining battery", text, 2, "battery"); }
     static void battTick(long ms, boolean screen) {
         if (ctx == null || testing) return;
         if (!screen && btScr) { btScr = false; btOffAt = System.currentTimeMillis(); btOffPct = (int) num(read(BAT + "capacity"), -1); btOffChg = battCharging(); btOffCpu = uidCpu(); btWinAt = 0; return; }
@@ -5137,7 +5427,7 @@ public class ThorGov {
         StringBuilder b = new StringBuilder("{");
         b.append("\"on\":").append(on("gov") ? 1 : 0).append(",\"screen\":").append(screen ? 1 : 0)
          .append(",\"pkg\":\"").append(sPkg == null ? "" : sPkg).append("\",\"fps\":").append(sPkg == null ? 0 : fps)
-         .append(",\"target\":").append(sPkg == null ? 0 : target).append(",\"hz\":").append(curHz).append(",\"hzm\":\"").append(hzMode)
+         .append(",\"target\":").append(sPkg == null ? 0 : target).append(",\"hz\":").append(sPkg != null && panelHz > 0 ? panelHz : curHz).append(",\"hzm\":\"").append(hzMode)
          .append("\",\"t\":").append(temp).append(",\"rpm\":").append(rpm)
          .append(",\"duty\":").append(fanOwned ? Math.round(fanDuty * 100 / FAN_MAX) : -1).append(",\"bottom\":\"").append(bottomState).append("\",\"caps\":[");
         for (int i = 0; i < doms.size(); i++) b.append(i > 0 ? "," : "").append(doms.get(i).mhz());
@@ -5380,6 +5670,41 @@ public class ThorGov {
         if (ghExe("wine\0C:\\windows\\system32\\services.exe\0") != null) throw new AssertionError("gh not launcher");
         if (!"Cult Of The Lamb".equals(gnExe("{\"execArgs\":\"-windowed\",\"executablePath\":\"Cult Of The Lamb.exe\"}"))) throw new AssertionError("gn exe");
         if (!"Game".equals(gnExe("{\"executablePath\":\"Bin\\/Win64\\\\Game.EXE\"}"))) throw new AssertionError("gn exe dir");
+        { // DroidDeck: Steam's launch line (reaper argv and the sh -c wrapper, as its console_log shows them) names the game; anything else is its menus
+            String dd = "/data/data/com.droiddeck.launcher/files/linuxfs/root/.local/share/Steam/steamrtarm64/reaper";
+            String[] dg = ddLaunch(dd + "\0SteamLaunch\0AppId=1708150\0--\0/data/data/x/DroidDeck-Proton 11-19.1/droiddeck-proton-wrap\0waitforexitandrun\0/root/.local/share/Steam/steamapps/common/Juice Galaxy/Juice Galaxy.exe\0");
+            if (dg == null || !"Juice Galaxy".equals(dg[0]) || !"1708150".equals(dg[1])) throw new AssertionError("dd reaper " + Arrays.toString(dg));
+            dg = ddLaunch("/bin/sh\0-c\0/root/.local/share/Steam/linuxarm64/steam-launch-wrapper --oom-score-adjust 900 -- " + dd + " SteamLaunch AppId=1708150 -- '/data/x/DroidDeck-Proton 11-19.1'/droiddeck-proton-wrap waitforexitandrun  '/root/.local/share/Steam/steamapps/common/Juice Galaxy/Juice Galaxy.exe'\0");
+            if (dg == null || !"Juice Galaxy".equals(dg[0])) throw new AssertionError("dd sh " + Arrays.toString(dg));
+            dg = ddLaunch(dd + "\0SteamLaunch\0AppId=2449813988\0--\0/x/proton\0waitforexitandrun\0Z:\\Games\\Darkwood\\Darkwood.EXE\0");
+            if (dg == null || !"Darkwood".equals(dg[0])) throw new AssertionError("dd shortcut " + Arrays.toString(dg));
+            dg = ddLaunch(dd + "\0SteamLaunch\0AppId=570\0--\0/root/games/dota2.sh\0"); // native game: no exe
+            if (dg == null || !"app570".equals(dg[0])) throw new AssertionError("dd native " + Arrays.toString(dg));
+            if (ddLaunch("/root/.local/share/Steam/steamrtarm64/steam\0-gamepadui\0-steamdeck\0") != null || ddLaunch(null) != null) throw new AssertionError("dd menu read as a game");
+            ddPrefsFrom("<map>\n    <string name=\"gameCpus\">3,4,5,6,7</string>\n    <boolean name=\"gpuClockPin\" value=\"true\" />\n</map>");
+            if (!ddPin || !"3,4,5,6,7".equals(ddCpus)) throw new AssertionError("dd prefs pin");
+            ddPrefsFrom("<map>\n    <boolean name=\"gpuClockPin\" value=\"false\" />\n</map>");
+            if (ddPin || !ddCpus.isEmpty()) throw new AssertionError("dd prefs off");
+            if (!launcher(DD) || !launcher(GN) || !launcher(GH) || launcher("org.dolphinemu.dolphinemu")) throw new AssertionError("launcher set");
+            String hz0 = user.getProperty(DD + ".hz"), hz1 = user.getProperty(DD + "#Juice_Galaxy.hz"); user.setProperty(DD + ".hz", "60"); user.remove(DD + "#Juice_Galaxy.hz");
+            boolean inh = "60".equals(hzPref(DD + "#Juice_Galaxy")); user.setProperty(DD + "#Juice_Galaxy.hz", "auto"); boolean own = "auto".equals(hzPref(DD + "#Juice_Galaxy"));
+            boolean gnNo = hzPref(GN + "#Game") == null || user.getProperty(GN + "#Game.hz") != null;
+            if (hz0 == null) user.remove(DD + ".hz"); else user.setProperty(DD + ".hz", hz0); if (hz1 == null) user.remove(DD + "#Juice_Galaxy.hz"); else user.setProperty(DD + "#Juice_Galaxy.hz", hz1);
+            if (!inh || !own || !gnNo) throw new AssertionError("dd hz inherit " + inh + own + gnNo);
+            // DroidDeck's menu (no game running) on screen: not a game, the clocks go back to Android 3 s after the last game need
+            String[] v0 = vis; String s0 = sPkg; boolean sb0 = standby; long bu0 = boostUntil, oa0 = ownAt; vis = new String[]{DD, null}; sPkg = null; standby = false; boostUntil = 0; ownAt = 0;
+            String di0 = ddId, dn0 = ddName; int dp0 = ddPid; long da0 = ddAt; ddId = null; ddName = null; ddPid = 0; ddAt = System.currentTimeMillis() + 60000; // menu: no game (a real DroidDeck game may run on the device)
+            boolean menuGame = gameLike(DD), first = ownWanted(1000000, true), early = ownWanted(1002000, true), late = ownWanted(1004000, true);
+            // the menu gets Android's rate, never DroidDeck's app-wide one; messages name the game, not DroidDeck
+            String hzA = user.getProperty(DD + ".hz"), tg0 = topGame, st0 = sTitle; int c0 = curHz, b0 = baseHz; user.setProperty(DD + ".hz", "60"); curHz = 60; baseHz = 120; topGame = null;
+            boolean menuHz = idleHz(DD) == 120, menuName = nameOf(DD).equals(appName(DD));
+            sPkg = DD; sTitle = "Megabonk"; boolean gameName = "Megabonk".equals(nameOf(DD)); sTitle = st0;
+            if (hzA == null) user.remove(DD + ".hz"); else user.setProperty(DD + ".hz", hzA); curHz = c0; baseHz = b0; topGame = tg0;
+            sPkg = "x.test"; boolean sess = ownWanted(1010000, true);
+            vis = v0; sPkg = s0; standby = sb0; boostUntil = bu0; ownAt = oa0; ddId = di0; ddName = dn0; ddPid = dp0; ddAt = da0;
+            if (menuGame || !first || !early || late || !sess) throw new AssertionError("menu/app clocks " + menuGame + first + early + late + sess);
+            if (!menuHz || !menuName || !gameName) throw new AssertionError("dd menu hz/name " + menuHz + menuName + gameName);
+        }
         if (!"org.ppsspp.ppssppduo".equals(pkgOf("org.ppsspp.ppssppduo/org.ppsspp.ppsspp.PpssppActivity#55"))) throw new AssertionError("layer win");
         long[] lat = parseLatency("16666666\n1 2 3\n0 0 0\n10 9223372036854775807 11\n\n5 6 7\n");
         if (lat == null || lat.length != 2 || lat[0] != 2 || lat[1] != 6 || vsync != 16666666) throw new AssertionError("latency " + Arrays.toString(lat));
@@ -5477,19 +5802,53 @@ public class ThorGov {
                 user.setProperty("x.test.hz", "60"); if (hzOf("x.test", "x.test") != 60) throw new RuntimeException("hz: user setting ignored");
                 hands.add("x.hands"); int c0 = curHz; curHz = 90; if (idleHz("x.hands") != 90 || !known("x.hands") || !isGame("x.hands")) throw new RuntimeException("hands-off: Hz touched or not a game"); hands.remove("x.hands"); curHz = c0;
                 byte[] tb = new byte[16]; tb[0] = 5; tb[1] = 1; tb[8] = (byte) 0x40; tb[9] = (byte) 0x0d; tb[10] = 3; if (le(tb, 0) != 261 || le(tb, 8) != 200000) throw new RuntimeException("event time parse");
-                user.setProperty("x.test.hz", "auto"); if (hzOf("x.test", "x.test") != 60 || !"auto".equals(hzSrc("x.test", "x.test"))) throw new RuntimeException("hz: auto");
-                { // auto: pinned 60 after a dip -> try 120; 60 content there -> back to 60, longer wait; 110 fps -> stays 120
-                  String k0 = sKey; int c1 = curHz; sKey = "x.test"; fpsHist.clear(); autoReset(0); curHz = 60;
-                  for (int i = 0; i < 20; i++) fpsHist.add(60); if (autoHz(6000) != 120 || !autoProbe) throw new RuntimeException("auto: no 120 try");
-                  curHz = 120; fpsHist.clear(); for (int i = 0; i < 16; i++) fpsHist.add(60); autoAt = 6000; if (autoHz(10000) != 60 || autoWait != 30000 || !"1".equals(learn.getProperty("x.test.t60"))) throw new RuntimeException("auto: 60 content kept 120 / not learned");
-                  curHz = 60; autoAt = 10000; autoDip = true; for (int i = 0; i < 20; i++) fpsHist.add(60); if (autoHz(41000) != 0) throw new RuntimeException("auto: 60-only game tried 120 again in a session");
-                  autoReset(10000); fpsHist.clear(); for (int i = 0; i < 20; i++) fpsHist.add(60); if (autoHz(16000) != 120) throw new RuntimeException("auto: 60-only game not re-tested next session");
-                  learn.remove("x.test.t60"); autoReset(0); autoAt = 10000; autoWait = 30000; autoDip = false; autoProbe = false; if (autoHz(30000) != 0 || autoHz(41000) != 120) throw new RuntimeException("auto: backoff");
-                  curHz = 120; fpsHist.clear(); for (int i = 0; i < 16; i++) fpsHist.add(110); autoAt = 41000; if (autoHz(45000) != 0 || autoProbe || !"1".equals(learn.getProperty("x.test.t120"))) throw new RuntimeException("auto: 120 content dropped");
-                  learn.remove("x.test.t120"); fpsHist.clear(); for (int i = 0; i < 32; i++) fpsHist.add(30); lastRaisedAt = 0; if (autoHz(60000) != 60) throw new RuntimeException("auto: 30 fps at 120");
-                  fpsHist.clear(); for (int i = 0; i < 32; i++) fpsHist.add(68); autoWait = 15000; if (autoHz(70000) != 60 || autoWait != 30000) throw new RuntimeException("auto: struggling at 120");
-                  fpsHist.clear(); for (int i = 0; i < 32; i++) fpsHist.add(95); if (autoHz(80000) != 0) throw new RuntimeException("auto: 95 fps dropped");
-                  fpsHist.clear(); sKey = k0; curHz = c1; learn.remove("x.test.t60"); learn.remove("x.test.t120"); save(learn, D + "/gov_learn.prop"); } // the probe saved them to disk
+                user.setProperty("x.test.hz", "auto"); if (hzOf("x.test", "x.test") != 120 || !"auto".equals(hzSrc("x.test", "x.test"))) throw new RuntimeException("hz: auto (new game starts at 120)");
+                { // adaptive auto Hz (2026-12-19): exact present cadence decides, both ways, any time in play
+                  String k0 = sKey; int c1 = curHz; long v0 = vsync; long[] f0 = frames, l0 = lats; long ns0 = hzSetNs; String sl0 = sLayer; sLayer = null;
+                  sKey = "x.test"; learn.remove("x.test.t60"); learn.remove("x.test.t120"); autoReset(0); hzSetNs = 0; testFrames = new long[0];
+                  final long P1 = 8333333L, P2 = 16666667L; long T = 100_000_000_000L;
+                  java.util.function.BiFunction<long[], long[], long[][]> fr = (gaps, lat) -> { long[] tt = new long[120], ll = new long[120]; long x = T - 119 * gaps[0]; for (int i = 0; i < 120; i++) { tt[i] = x; ll[i] = lat[i % lat.length]; x += gaps[i % gaps.length]; } return new long[][]{tt, ll}; };
+                  java.util.function.BiFunction<long[][], Long, Integer> look = (f, ms) -> { frames = f[0]; lats = f[1]; testNow = f[0][119] + 1_000_000L; return hzLook(ms, testNow); };
+                  // 120 Hz, locked 60 (every 2nd refresh) -> 60 after two looks
+                  curHz = 120; vsync = P1; long[][] f60 = fr.apply(new long[]{2 * P1}, new long[]{P1});
+                  if (look.apply(f60, 100000L) != 0 || look.apply(f60, 101000L) != 60) throw new RuntimeException("hz: locked 60 at 120 not switched");
+                  long[][] f30 = fr.apply(new long[]{4 * P1}, new long[]{P1}); hzVote = 0; if (look.apply(f30, 100500L) != 0 || look.apply(f30, 101400L) != 60) throw new RuntimeException("hz: locked 30 at 120 not switched");
+                  autoSwitch(60, 101000L); if (curHz != 60 || !"1".equals(learn.getProperty("x.test.t60")) || autoStart("x.test") != 60) throw new RuntimeException("hz: 60 not applied/learned");
+                  // 60 Hz, same game capped (frames shown at once) -> stays
+                  vsync = P2; hzSetNs = 0; long[][] c60 = fr.apply(new long[]{P2}, new long[]{P2 / 3});
+                  if (look.apply(c60, 110000L) != 0 || look.apply(c60, 111000L) != 0) throw new RuntimeException("hz: capped 60 game sent to 120");
+                  // 60 Hz, game setting raised (frames wait 2 refreshes in the queue) -> 120
+                  long[][] bp = fr.apply(new long[]{P2}, new long[]{2 * P2});
+                  if (look.apply(bp, 120000L) != 0 || look.apply(bp, 121000L) != 120) throw new RuntimeException("hz: held-back game kept at 60");
+                  autoSwitch(120, 121000L); if (curHz != 120 || autoStart("x.test") != 120) throw new RuntimeException("hz: 120 not applied/learned");
+                  // 120 Hz: 120 fps, 90 fps mix, a 45 fps struggle, a loading trickle -> all stay 120
+                  vsync = P1; hzSetNs = 0;
+                  for (long[] g : new long[][]{{P1}, {P1, 2 * P1}, {2 * P1, 3 * P1}, {3 * P1}, {P1 * 12}}) { long[][] x = fr.apply(g, new long[]{P1}); if (look.apply(x, 130000L) != 0 || look.apply(x, 131000L) != 0) throw new RuntimeException("hz: 120 content dropped (gap " + g[0] / 1000 + " us)"); }
+                  // frames from before a switch don't count: locked-60 frames older than hzSetNs are ignored
+                  hzSetNs = f60[0][119]; if (look.apply(f60, 140000L) != 0 || look.apply(f60, 141000L) != 0) throw new RuntimeException("hz: old-rate frames used");
+                  // swap-interval game: 60 at 120, then halved to 30 at 60 Hz -> back to 120, 60 blocked
+                  hzSetNs = 0; autoReset(0); look.apply(f60, 150000L); look.apply(f60, 151000L); autoSwitch(60, 151000L); vsync = P2; hzSetNs = 0;
+                  long[][] h30 = fr.apply(new long[]{2 * P2}, new long[]{P2 / 3});
+                  if (look.apply(h30, 153000L) != 0 || look.apply(h30, 154000L) != 120) throw new RuntimeException("hz: halved game kept at 60");
+                  autoSwitch(120, 154000L); vsync = P1; hzSetNs = 0; if (look.apply(f60, 160000L) != 0 || look.apply(f60, 161000L) != 0) throw new RuntimeException("hz: 60 again after halving");
+                  // flapping: a 3rd switch in 90 s holds 120
+                  autoReset(0); autoSwitch(60, 200000L); autoSwitch(120, 210000L); curHz = 120; autoSwitch(60, 220000L); if (curHz != 120 || hzHoldUntil <= 220000L) throw new RuntimeException("hz: flapping not held");
+                  sKey = k0; curHz = c1; vsync = v0; frames = f0; lats = l0; hzSetNs = ns0; testFrames = null; sLayer = sl0; autoReset(0);
+                  learn.remove("x.test.t60"); learn.remove("x.test.t120"); save(learn, D + "/gov_learn.prop"); System.out.println("adaptive hz ok"); }
+                { // Peanuts Native: an app on its own screens, a game only in GameActivity; its game picks its own Hz; emulator menus are apps
+                  boolean pp = pnPlaying; String[] vp = visPkg.clone(), vc = visCls.clone(); long pm = pnMt; String pi = pnId, pnm = pnName;
+                  pnPlaying = false; if (!launcher(PN) || gameLike(PN) || idleHz(PN) != baseHz) throw new RuntimeException("peanuts: its library counted as a game");
+                  pnPlaying = true; pnMt = -2; if (!gameLike(PN) || !appHz(PN) || appHz("dev.igawa6.edenduo")) throw new RuntimeException("peanuts: its game not a game / Hz not its own");
+                  String[] e = pnFirst("[{\"name\":\"Super Mario Odyssey\",\"title_id\":\"0100000000010000\"},{\"title_id\":\"01007EF00011E000\",\"name\":\"x\"}]");
+                  if (e == null || !"0100000000010000".equals(e[0]) || !"Super Mario Odyssey".equals(e[1])) throw new RuntimeException("peanuts: recent game parse");
+                  visPkg[0] = "dev.igawa6.edenduo"; visCls[0] = "org.yuzu.yuzu_emu.ui.main.MainActivity"; if (gameLike("dev.igawa6.edenduo")) throw new RuntimeException("emu menu counted as a game");
+                  visCls[0] = "org.yuzu.yuzu_emu.activities.EmulationActivity"; if (!gameLike("dev.igawa6.edenduo")) throw new RuntimeException("emu game not a game");
+                  visPkg[0] = "org.dolphinemu.dolphinemu"; visCls[0] = "org.dolphinemu.dolphinemu.features.settings.ui.SettingsActivity"; if (!onMenu("org.dolphinemu.dolphinemu")) throw new RuntimeException("emu settings not a menu");
+                  visPkg[0] = "com.armsx2"; visCls[0] = "com.armsx2.MainActivity"; if (onMenu("com.armsx2")) throw new RuntimeException("armsx2 game activity read as menu");
+                  visPkg[0] = "org.mupen64plusae.v3.alpha"; visCls[0] = "paulscode.android.mupen64plusae.game.GameActivity"; if (onMenu("org.mupen64plusae.v3.alpha")) throw new RuntimeException("mupen game read as menu");
+                  visCls[0] = "paulscode.android.mupen64plusae.GalleryActivity"; if (!onMenu("org.mupen64plusae.v3.alpha")) throw new RuntimeException("mupen gallery not a menu");
+                  pnPlaying = pp; System.arraycopy(vp, 0, visPkg, 0, 2); System.arraycopy(vc, 0, visCls, 0, 2); pnMt = pm; pnId = pi; pnName = pnm;
+                  System.out.println("peanuts/menus ok"); }
                 if (!"auto".equals(ug("y.unset", "hz"))) throw new RuntimeException("hz: unset game not shown as Auto");
                 user = u0; baseHz = b0; System.out.println("colour/hz/hands/auto ok");
                 if (!nintendo("dev.igawa6.edenduo") || !nintendo("org.dolphinemu.dolphinemu") || !nintendo("me.magnum.melonds.nightly") || nintendo("com.activision.callofduty.shooter") || nintendo("org.ppsspp.ppssppduo") || nintendo("app.gamenative") || nintendo("com.epicgames.fortnite")) throw new RuntimeException("pad");
@@ -5590,6 +5949,19 @@ public class ThorGov {
                     && Math.abs(1.45 * (0.12 - p0) / (1 - p0) - 0.12) < 1e-9 && hdrPivot(1, 0.12) == 0 && hdrMat(0, 1) == null && Math.abs(mt[0] * 0.05f + mt[3]) < 1e-6 && Math.abs(mt[0] + mt[3] - 1) < 1e-6;
                   double[] st = hdrStats(new int[]{0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000}, 2, 2);
                   if (!ok || Math.abs(st[0] - 1) > 1e-9 || st[1] != 1) throw new RuntimeException("hdr v2 " + Arrays.toString(dark) + Arrays.toString(bright) + Arrays.toString(flat)); System.out.println("hdr v2 ok"); }
+                { // v5.7 scene director: lamp in the dark pops, night scene darker, all-white scene dimmed with no 'highlights', boost capped by the pivot
+                  double[] lamp = hdrScene(new double[]{0.18, 0.03, 0.4, 0.2, 0.12, 0.95}, 2), night = hdrScene(new double[]{0.08, 0, 0.8, 0.2, 0.06, 0.15}, 2),
+                    snow = hdrScene(new double[]{0.85, 0.6, 0, 0.1, 0.88, 0.95}, 2), mid = hdrScene(new double[]{0.4, 0, 0.1, 0.3, 0.4, 0.6}, 2);
+                  int[] px = new int[200]; for (int k = 0; k < px.length; k++) px[k] = k % 10 == 0 ? 0xFFFFFFFF : 0xFF202020; double[] hs = hdrStats(px, 20, 10);
+                  double rc = hdrRcap(0.3, 0.09); Properties uh0 = user; String ho;
+                  try { user = new Properties(); user.setProperty("a.hdr", "off"); user.setProperty("b.hdr", "xyz"); ho = hdrOf("a") + hdrOf("b") + hdrOf("c") + hdrOf(null); } finally { user = uh0; }
+                  boolean ok = lamp[5] > 0.9 && lamp[0] > 1.3 && Math.abs(lamp[4] - 0.108) < 1e-9 /* lamp: highlights up, pivot at the scene's body */
+                    && night[5] == 0 && night[0] < 0.95 && night[1] > lamp[1] * 1.5 /* night, nothing bright: darker, deeper blacks */
+                    && snow[5] == 0 && snow[0] < 0.91 && snow[3] < lv(HDRS, 2) * 0.7 /* all white: no pop, ABL, less colour */ && mid[5] == 0 && Math.abs(mid[0] - 1) < 0.02
+                    && Math.abs(hdrPivot(rc, 0.3) - 0.09) < 1e-9 && hdrRcap(0.05, 0.09) == 1 && rc > 1.25 && rc < 1.35
+                    && Math.abs(lv(HDRR, 2.5) - 1.575) < 1e-9 && lv(HDRR, 1) == 1.25 && Math.abs(lv(HDRR, 3) - 1.7) < 1e-9 && autoLv(0.1) == 3 && autoLv(0.9) == 1.5
+                    && Math.abs(hs[4] - 34 / 255.0) < 1e-9 && Math.abs(hs[5] - 254 / 255.0) < 1e-9 && "offoffoffoff".equals(ho);
+                  if (!ok) throw new RuntimeException("hdr scenes " + Arrays.toString(lamp) + Arrays.toString(night) + Arrays.toString(snow) + Arrays.toString(hs) + rc + ho); System.out.println("hdr scenes ok"); }
             }
             if (v[0] != null) System.out.println("uses bottom: " + usesOtherDisplay(v[0]));
             return;

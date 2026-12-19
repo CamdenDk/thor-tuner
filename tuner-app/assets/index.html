@@ -52,6 +52,8 @@ summary:focus{box-shadow:0 0 0 2px #fff inset;border-radius:6px}
 details .btns{padding-bottom:10px}
 .tag.rec{border-color:#1f5f46;color:#34d399}
 .tag{font:600 10px Inter,system-ui;border:1px solid #333;color:var(--dim);border-radius:5px;padding:1px 5px;margin-left:7px;vertical-align:2px;text-transform:uppercase;letter-spacing:.5px}
+.aic{width:36px;height:36px;border-radius:10px;flex:none;background:#151515;object-fit:contain}.aic:not([src]){opacity:.5}
+.abtn{flex:none;margin-left:0!important;padding:7px 12px!important;font-size:12.5px!important;min-width:96px}
 .sw{appearance:none;-webkit-appearance:none;width:46px;height:26px;border-radius:13px;background:#262626;position:relative;transition:.18s;flex:none;outline:none}
 .sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#777;transition:.18s}
 .sw:checked{background:#fff}.sw:checked::after{left:23px;background:#000}
@@ -297,7 +299,7 @@ const CATS=[
  {id:"perf",ic:"◎",name:"Performance",sub:"System-wide. Thor Tuner runs clocks, cores, memory and heat by itself: it learns every game and adapts while you play. To take over one game's CPU, GPU, cores or memory, open Thor Manager (AYN button) > Game settings > Performance.",learned:true,cards:[
   ["Autopilot",[
    ["t","gov","Autopilot","Picks the lowest CPU and GPU clocks that keep every frame on time, per game, live. Parks spare cores and puts the game first. Keeps the Thor under the heat limit"],
-   ["t","launch_boost","Fast app launches","Apps and games open at full CPU speed, then drop back to cool clocks"],
+   ["t","launch_boost","Fast app launches","Apps and games load at full CPU, GPU and memory speed, then go back to normal once loaded"],
    ["t","mem_tune","Memory tuning","Faster page reclaim; closes cached apps if a game runs short of RAM"],
    ["t","ram_boost","RAM boost","Frees cache and GPU-usable RAM for games in the RAM boost list"],
    ["t","core_park","Park spare cores","Cores a game doesn't need are switched off while it runs",null,{parent:"gov"}],
@@ -498,7 +500,7 @@ function control(kind,k,extra){
   return`<input type="checkbox" class="sw" data-kind="${kind}" data-k="${k}">`}
 // v5.6 setting info (the "i" next to a setting): [what it does in plain words, impact]. Now and Recommended come from the live values
 const INFO={gov:["Instead of running the chip flat out, Thor Tuner watches every frame and gives the game just enough speed. Same smoothness, less heat and power.","Cooler, longer battery, same fps"],
- launch_boost:["Opening an app is the moment you notice slowness, so the CPU goes to full speed for a few seconds, then calms down.","Faster opening, tiny battery cost"],
+ launch_boost:["While an app or game is loading, the CPU, GPU and memory run at full speed. Once it has finished loading (no more reading from storage and the picture is steady), a game goes back to its own Game settings and an app to normal clocks.","Faster loading, tiny battery cost"],
  mem_tune:["Android frees memory sooner and closes apps you left in the background when a game needs room.","Fewer stutters in big games"],
  ram_boost:["Before a listed game starts, memory held by caches is handed back so the game and its graphics get more room.","Fewer stutters and reloads"],
  gov_hz:["Each game gets the refresh rate set for it (60 or 120 Hz). Heat never lowers it behind your back.","120 Hz smoother, 60 Hz saves battery"],
@@ -640,22 +642,58 @@ async function logs(C){
   const g=el(`<div class="grid"></div>`);C.appendChild(g);
   for(const [t,c] of [["Game Governor","glog"],["Thor Tuner","log"],["Frosty","flog"]]){const card=el(`<div class="card" style="grid-column:1/-1"><h3>${t}</h3><pre>…</pre></div>`);g.appendChild(card);tt(c).then(o=>card.querySelector("pre").textContent=o.trim()||"(empty)")}
 }
-// Background: every user app, background battery (Android's "Restricted" battery = off) and background data
+// Apps (v5.7): every app with its logo. Uninstall any app (user apps: APKs backed up first; system apps: removed for this user), Removed apps card
+// to get them back (data kept). User apps also have background battery (Android's "Restricted" battery = off) and background data
+let ICO={};
+function icoLoad(ps,done){const need=ps.filter(p=>!(p in ICO));let i=0;
+  const step=()=>{const ch=need.slice(i,i+12);i+=12;if(!ch.length)return;let m={};try{m=JSON.parse(Root.icons(ch.join(",")))}catch(e){}
+    for(const p of ch){ICO[p]=m[p]||"";done(p)}setTimeout(step,0)};step()}
 async function bgApps(C){
-  C.appendChild(el(`<div><h2 class="sec">Background</h2><p class="sub">Every user app. Battery off = no running in the background (Android's Restricted battery). Data off = no mobile/Wi-Fi data while in the background. Applied instantly and kept by Android.</p></div>`));
+  C.appendChild(el(`<div><h2 class="sec">Apps</h2><p class="sub">Every app on the Thor. Uninstall takes two taps; removed apps stay under Removed apps with their data, and Restore puts them back. Battery off = no running in the background (Android's Restricted battery). Data off = no mobile/Wi-Fi data while in the background.</p></div>`));
+  const rc=el(`<div class="card" style="display:none;margin-bottom:14px"></div>`);C.appendChild(rc);
+  const ch=el(`<div class="chips" style="margin-bottom:10px"></div>`);C.appendChild(ch);
   const q=el(`<input type="search" placeholder="Search apps" style="width:100%;margin-bottom:12px;background:#000;color:#fff;border:1px solid #333;border-radius:8px;padding:9px;font:inherit;outline:none">`);C.appendChild(q);
   const card=el(`<div class="card"><h3>Apps</h3><div class="meta">Loading…</div></div>`);C.appendChild(card);
-  const rows=(await tt("bg list")).trim().split(/\s*\n/).map(l=>l.split(" ")).filter(r=>r.length===4);
-  let names={};try{names=JSON.parse(Root.labels(rows.map(r=>r[0]).join(",")))}catch(e){}
-  rows.sort((a,b)=>(names[a[0]]||a[0]).localeCompare(names[b[0]]||b[0]));
-  card.innerHTML=`<h3>Apps · ${rows.length}</h3><div class="row" style="border-top:0;color:var(--mute);font-size:12px"><div class="t"></div><span style="width:46px;text-align:center">Battery</span><span style="width:46px;text-align:center">Data</span></div>`;
-  for(const [p,u,b,d] of rows){
-    const r=el(`<div class="row" data-app="${esc((names[p]||"")+" "+p)}"><div class="t"><div>${esc(names[p]||p)}</div><small>${esc(p)}</small></div><input type="checkbox" class="sw" data-w="bat"${b==="1"?" checked":""}><input type="checkbox" class="sw" data-w="data"${d==="1"?" checked":""}></div>`);
-    r.querySelectorAll("input").forEach(i=>i.onchange=async()=>{i.disabled=true;const o=(await tt(`bg set ${p} ${i.dataset.w} ${i.checked?1:0}`)).trim();i.disabled=false;if(o!=="ok"){i.checked=!i.checked;toast(o)}else toast((names[p]||p)+": background "+(i.dataset.w==="bat"?"battery":"data")+(i.checked?" on":" off"))});
-    card.appendChild(r);
+  const [bgOut,allOut]=await Promise.all([tt("bg list"),tt("apps list")]);
+  const bg={};bgOut.trim().split(/\s*\n/).map(l=>l.split(" ")).filter(r=>r.length===4).forEach(r=>bg[r[0]]=r);
+  const all=allOut.trim().split(/\s*\n/).map(l=>l.split(" ")).filter(r=>r.length===3).map(([p,sy,pr])=>({p,sys:sy==="1",prot:pr==="1"}));
+  let names={};try{names=JSON.parse(Root.labels(all.map(r=>r.p).join(",")))}catch(e){}
+  const N=p=>names[p]||p;
+  all.sort((a,b)=>N(a.p).localeCompare(N(b.p)));
+  let mode=window.appMode||"user";
+  const icoImg=p=>`<img class="aic" data-ic="${esc(p)}" alt=""${ICO[p]?` src="${ICO[p]}"`:""}>`;
+  const setIco=p=>card.querySelectorAll(`img[data-ic="${CSS.escape(p)}"]`).forEach(i=>{if(ICO[p])i.src=ICO[p]});
+  async function removed(){
+    const R=(await tt("apps removed")).trim().split(/\n/).filter(Boolean).map(l=>l.split("|")).filter(r=>r.length>=5);
+    rc.style.display=R.length?"":"none";if(!R.length)return;
+    rc.innerHTML=`<h3>Removed apps · ${R.length}</h3>`;
+    for(const [p,sy,lb,ic,kb] of R){
+      const r=el(`<div class="row"><img class="aic" alt=""${ic?` src="${ic}"`:""}><div class="t"><div>${esc(lb||p)}</div><small>${esc(p)} · ${sy==="1"?"system app":"backup "+(kb/1024).toFixed(kb>10240?0:1)+" MB"}</small></div>${sy==="1"?"":`<button class="btn sec abtn" data-a="forget">Delete backup</button>`}<button class="btn abtn" data-a="restore">Restore</button></div>`);
+      r.querySelectorAll("button").forEach(bt=>bt.onclick=async()=>{const a=bt.dataset.a;
+        if(a==="forget"&&!bt._arm){bt._arm=1;bt.textContent="Tap again";buzz(20);setTimeout(()=>{bt._arm=0;bt.textContent="Delete backup"},3000);return}
+        busy(a==="restore"?"Restoring "+(lb||p)+"…":"Deleting backup…");const o=(await tt(`apps ${a} ${p}`)).trim();busy("");
+        if(o==="ok"){buzz(12);toast(a==="restore"?(lb||p)+" restored":"Backup deleted");show()}else{fb(bt,false);toast(o)}});
+      rc.appendChild(r)}
+  }
+  function draw(){
+    ch.innerHTML="";const nu=all.filter(x=>!x.sys).length,ns=all.length-nu;
+    for(const [m,t,n] of [["user","Your apps",nu],["sys","System apps",ns]]){const b=el(`<button class="${m===mode?"on":""}">${t} <span style="opacity:.6">${n}</span></button>`);b.onclick=()=>{mode=window.appMode=m;buzz(8);draw()};ch.appendChild(b)}
+    const L=all.filter(x=>mode==="sys"?x.sys:!x.sys);
+    card.innerHTML=`<h3>${mode==="sys"?"System apps":"Your apps"} · ${L.length}</h3>`+(mode==="user"?`<div class="row" style="border-top:0;color:var(--mute);font-size:12px"><div class="t"></div><span style="width:46px;text-align:center">Battery</span><span style="width:46px;text-align:center">Data</span><span style="width:96px"></span></div>`:`<div class="meta" style="padding:0 0 6px">Removed for you only: the app stays in the system files, so Restore always works. Apps Android needs have no Uninstall button.</div>`);
+    for(const x of L){const p=x.p,g=bg[p];
+      const r=el(`<div class="row" data-app="${esc(N(p)+" "+p)}">${icoImg(p)}<div class="t"><div>${esc(N(p))}</div><small>${esc(p)}</small></div>${g?`<input type="checkbox" class="sw" data-w="bat"${g[2]==="1"?" checked":""}><input type="checkbox" class="sw" data-w="data"${g[3]==="1"?" checked":""}>`:""}${x.prot?`<span class="abtn" style="width:96px;text-align:center;color:var(--mute);font-size:12px">Needed</span>`:`<button class="btn sec abtn" data-u>Uninstall</button>`}</div>`);
+      r.querySelectorAll("input").forEach(i=>i.onchange=async()=>{i.disabled=true;const o=(await tt(`bg set ${p} ${i.dataset.w} ${i.checked?1:0}`)).trim();i.disabled=false;if(o!=="ok"){i.checked=!i.checked;fb(i,false);toast(o)}else{fb(i,true);toast(N(p)+": background "+(i.dataset.w==="bat"?"battery":"data")+(i.checked?" on":" off"))}});
+      const u=r.querySelector("[data-u]");
+      if(u)u.onclick=async()=>{if(!u._arm){u._arm=1;u.textContent="Tap again";buzz(20);clearTimeout(u._t);u._t=setTimeout(()=>{u._arm=0;u.textContent="Uninstall"},3000);return}
+        clearTimeout(u._t);if(!(p in ICO))try{ICO[p]=JSON.parse(Root.icons(p))[p]||""}catch(e){}
+        busy("Uninstalling "+N(p)+"…");const o=(await tt(`apps rm ${p}`,N(p).replace(/[\r\n|]/g," ")+"\n"+(ICO[p]||"")+"\n")).trim();busy("");
+        if(o==="ok"){buzz(12);toast(N(p)+" uninstalled. Restore it under Removed apps");const i=all.findIndex(z=>z.p===p);if(i>=0)all.splice(i,1);r.remove();removed()}else{u._arm=0;u.textContent="Uninstall";fb(u,false);toast(o)}};
+      card.appendChild(r)}
+    q.oninput();icoLoad(L.map(x=>x.p),setIco);
   }
   q.oninput=()=>{const v=q.value.toLowerCase();card.querySelectorAll("[data-app]").forEach(r=>r.style.display=r.dataset.app.toLowerCase().includes(v)?"":"none")};
-  if(window.bgFind){q.value=bgFind;bgFind="";q.oninput()} // v5.6: from the Battery page's drain list
+  if(window.bgFind){mode="user";q.value=bgFind;bgFind=""} // v5.6: from the Battery page's drain list
+  draw();removed();
 }
 // ---- Battery (v5.6): health over time, charging, gaming time left, apps draining in the background, battery used in sleep
 const hmin=m=>{m=Math.max(0,Math.round(m));return m>=60?Math.floor(m/60)+" h "+(m%60?m%60+" min":""):m+" min"};
@@ -953,7 +991,8 @@ async function systemPage(C){
 }
 // ---- Gallery: every screenshot and clip Thor Tuner saved, by game; view, share, delete
 let GAL=[],gsel="",gidx=-1;
-function galName(p){return p.split("/").pop().replace(/^ThorTuner_/,"").replace(/_\d{8}_\d{6}.*$/,"")}
+function galName(p){const a=p.split("/");if(a.length>5&&a[3]==="Screenshots")return a[4]; /* v5.7: Pictures/Screenshots/<Game>/ */return a.pop().replace(/^ThorTuner_/,"").replace(/_\d{8}_\d{6}.*$/,"")}
+function galArg(p){return p.replace(/ /g,"%20")}
 function galWhen(t){return new Date(t*1000).toLocaleString([], {day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})}
 async function gallery(C){
   head(C,"Gallery","Screenshots and clips from Thor Manager (AYN button > Screenshot / Save clip). In a game, Thor Manager's own Gallery shows just that game.");
@@ -971,9 +1010,9 @@ function view(i){const x=GAL[i];if(!x)return;gidx=i;const V=$("#viewer"),st=$("#
   V.classList.add("on");requestAnimationFrame(()=>V.classList.add("vis"));const d=$("#vdel");d.textContent="Delete";d._arm=0}
 function closeView(){const V=$("#viewer");V.classList.remove("vis");setTimeout(()=>{V.classList.remove("on");$("#vst").innerHTML=""},200)}
 $("#vclose").onclick=closeView;$("#vprev").onclick=()=>view(Math.max(0,gidx-1));$("#vnext").onclick=()=>view(Math.min(GAL.length-1,gidx+1));
-$("#vshare").onclick=async()=>{const o=(await tt("share "+GAL[gidx].p)).trim();if(o!=="ok")toast(o);else closeView()};
+$("#vshare").onclick=async()=>{const o=(await tt("share "+galArg(GAL[gidx].p))).trim();if(o!=="ok")toast(o);else closeView()};
 $("#vdel").onclick=async()=>{const d=$("#vdel");if(!d._arm){d._arm=1;d.textContent="Tap again to delete";buzz(20);return}
-  const o=(await tt("gdel "+GAL[gidx].p)).trim();if(o==="ok"){toast("Deleted");closeView();if(cur==="gallery")show()}else toast(o)};
+  const o=(await tt("gdel "+galArg(GAL[gidx].p))).trim();if(o==="ok"){toast("Deleted");closeView();if(cur==="gallery")show()}else toast(o)};
 
 // ---- Tour: a short walk through what Thor Tuner does; first launch, and the Tour button
 const TOUR=[[null,"Everything runs by itself","Thor Tuner learns every game and keeps it smooth on the lowest clocks, under the heat limit. The pages here are for system-wide changes; you never have to touch them. While the app is open, the bottom screen is its remote: tap a tile to open that page up here."],

@@ -24,7 +24,7 @@
 #                  5 the decision   6 acting   7 only one copy   8 the notification
 #                  9 the main loop
 
-VERSION=9.0
+VERSION=9.2
 umask 022                         # the log has to be readable over adb
 
 # ---- 1. Paths -------------------------------------------------------------------------
@@ -48,7 +48,8 @@ TUNEF=$DIR/dropcache_tuning.sh
 DEXF=$DIR/dropcache_picker.dex    # the window program; it also shows the notification
 FOLDERF=$DIR/dropcache.folder     # the folder the script was started from (dropcache_ctl.sh)
 
-# Apps to watch. The process name of an Android app is its package name.
+# Apps to watch. The process name of an Android app is its package name (some add a
+# second process, see findapp_ps).
 # The default is DroidDeck. More can be listed in dropcache.conf.
 APPS=com.droiddeck.launcher
 # Android keeps the process of an app nobody is using as "cached", and may start one
@@ -97,7 +98,31 @@ note_cancel() { CLASSPATH=$DEXF ${timeout_cmd:+$timeout_cmd 30} app_process /sys
 note_shown() { cmd notification list 2>/dev/null | grep -q "|android|$NOTE_ID|"; }  # HOOK:note_shown
 detach() { ( exec < /dev/null > /dev/null 2>&1; if command -v setsid > /dev/null 2>&1; then exec setsid "$@"; else exec "$@"; fi ) & }   # on its own, outliving this script
 note_events() { exec logcat -b events -T "$(date '+%m-%d %T.000')" -s notification_canceled 2>/dev/null; }  # HOOK:note_events
-findapp() { app_pid=; for app_name in $APPS; do for pid in $(pidof "$app_name" 2>/dev/null); do app_cached "$pid" || { app_pid=$pid; return 0; }; done; done; app_name=; }  # HOOK:findapp
+findapp() { app_pid=; if [ "$ps_names" = 1 ]; then findapp_ps && return 0; else for app_name in $APPS; do for pid in $(pidof "$app_name" 2>/dev/null); do app_cached "$pid" || { app_pid=$pid; return 0; }; done; done; fi; app_name=; }  # HOOK:findapp
+
+# Some apps run the game in a second process of their own, named after the package with a
+# colon and a word (dev.nxnative.android.peanuts:game), while the process named like the
+# package goes to the background. Both kinds count as the app. One ps lists them all, and
+# grep keeps the ones of watched apps ($apps_re, made in main). An app earlier in APPS
+# goes first. -> $app_pid, $app_name (the process name)
+findapp_ps() {
+  procs=$(ps -A -o PID,NAME 2>/dev/null | grep -E "$apps_re")
+  [ -n "$procs" ] || return 1
+  old_ifs=$IFS
+  for want in $APPS; do
+    IFS='
+'
+    for line in $procs; do
+      IFS=' '
+      set -- $line                  # the pid and the process name
+      case $2 in
+        "$want"|"$want":*) app_cached "$1" || { app_pid=$1; app_name=$2; IFS=$old_ifs; return 0; } ;;
+      esac
+    done
+    IFS=$old_ifs
+  done
+  return 1
+}
 
 # Is process $1 one that Android only keeps cached? If its oom_score_adj can't be read,
 # it counts as open, as up to 8.3.
@@ -312,12 +337,13 @@ decide() {
 drop_cache() {
   before_kb=$free_kb; cache_before_kb=$cache_kb
   read_zones; normal_before_kb=$normal_free_kb
+  read_pools      # only logged: a drop of the cache does not empty the graphics pools
   dropnow 2>/dev/null || return 1
   read_memory || free_kb=$before_kb
   kept_kb=$cache_kb; last_drop=$now; drops=$((drops + 1))
   cache_at_drop_kb=$cache_before_kb; last_freed_kb=$((cache_before_kb - cache_kb))
   read_pressure
-  log "drop($why): free ${before_kb}kB -> ${free_kb}kB  filecache ${cache_before_kb}kB -> ${cache_kb}kB  psi_full10 ${psi_full10} normal_free ${normal_before_kb}kB"
+  log "drop($why): free ${before_kb}kB -> ${free_kb}kB  filecache ${cache_before_kb}kB -> ${cache_kb}kB  psi_full10 ${psi_full10} pools ${pools_show} normal_free ${normal_before_kb}kB"
   return 0
 }
 
@@ -350,9 +376,9 @@ online_parked_blocks() {
 # plus, second part (PLUS_ZONE=normal only): blocks that are already on in the Movable
 # zone, as after a fresh boot or once the driver switched them on, are moved to Normal one
 # at a time: switched off, which makes the kernel move their data elsewhere, and switched
-# back on as Normal. The lowest 8 blocks of the Movable zone (1 GB with the 128 MB blocks
-# of the Thor) stay as they are; the driver never parks those either. A block the kernel
-# refuses to switch off stays where it is. -> $moved_normal, $move_refused
+# back on as Normal. Only the lowest block of the Movable zone stays as it is, so the way
+# back still finds where the Movable zone starts, and gives the rest back as usual. A block
+# the kernel refuses to switch off stays where it is. -> $moved_normal, $move_refused
 move_movable_blocks() {
   moved_normal=0; move_refused=0
   [ "$PLUS_ZONE" = normal ] || return 0
@@ -361,8 +387,8 @@ move_movable_blocks() {
              read -r state < "$block/state"; read -r zones < "$block/valid_zones"
              [ "$state" = online ] && [ "$zones" = Movable ] && echo "${block##*/memory}"
            done | sort -n)
-  [ $# -gt 8 ] || return 0
-  shift 8
+  [ $# -gt 1 ] || return 0
+  shift
   for n in "$@"; do
     if block_off "$n" online_movable; then
       if { echo online_kernel > "$MEMSYS/memory$n/state"; } 2>/dev/null; then
@@ -447,11 +473,12 @@ restore_blocks() {
 }
 
 # Freed graphics memory the kernel keeps in its pools for reuse -> $pools_kb, empty if the
-# kernel does not show it.
+# kernel does not show it, and $pools_show for the log ("unknown" then).
 read_pools() {
   pools_kb=
   [ -r "$POOLF" ] && read -r pools_kb < "$POOLF"
   case $pools_kb in ''|*[!0-9]*) pools_kb= ;; esac
+  pools_show=unknown; [ -n "$pools_kb" ] && pools_show=${pools_kb}kB
 }
 
 # Gives the RAM back, with one log line, and nothing logged if there is nothing to give
@@ -503,9 +530,10 @@ heartbeat() {
   read_io_pressure
   read_zones
   count_offline_blocks
+  read_pools
   stall_ms=$(( (psi_total - beat_total) / 1000 ))
   [ $beat_total -eq 0 ] && stall_ms=0
-  log "hb free ${free_kb}kB filecache ${cache_kb}kB psi_full10 ${psi_full10} stall ${stall_ms}ms drops ${drops} offline_blocks ${offline_blocks} normal_free ${normal_free_kb}kB io_some10 ${io_some10}"
+  log "hb free ${free_kb}kB filecache ${cache_kb}kB psi_full10 ${psi_full10} stall ${stall_ms}ms drops ${drops} offline_blocks ${offline_blocks} pools ${pools_show} normal_free ${normal_free_kb}kB io_some10 ${io_some10}"
   last_beat=$now; beat_total=$psi_total
 }
 
@@ -662,6 +690,13 @@ main() {
     watch_note &
     watch_pid=$!
   fi
+
+  # The processes of the watched apps, for grep: "  pid name", the name being a package
+  # from APPS, or one with a colon and more after it. Package names hold only letters,
+  # digits, dots and underscores (read_config), so only the dots need a backslash.
+  apps_re="^ *[0-9]+ ($(echo "$APPS" | sed 's/\./\\./g; s/ /|/g'))(:[A-Za-z0-9_.:-]*)? *\$"
+  ps_names=0; ps -A -o PID,NAME 2>/dev/null | grep -q -E '^ *1 +[^ ]' && ps_names=1   # HOOK:psnames
+  [ "$ps_names" = 1 ] || log "ps gives no process names here: only the process named like each app is looked for"
 
   app_pid=; app_name=; seen_pid=; seen_name=; checks=0; last_pass=0; off_block=
   restore_in=1; restore_why="no app open at start"; restore_retry_in=0; restore_until=; way_back_due=

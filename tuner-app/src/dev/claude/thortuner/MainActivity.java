@@ -265,6 +265,32 @@ public class MainActivity extends Activity {
             }
             return b.append('}').toString();
         }
+        // v5.7 Apps page: app logos {"pkg":"data:image/png;base64,...",...}, 96 px (reflection: built against stubs, no SDK)
+        @JavascriptInterface
+        public String icons(String pkgs) {
+            StringBuilder b = new StringBuilder("{");
+            try {
+                Object pm = MainActivity.this.getClass().getMethod("getPackageManager").invoke(MainActivity.this);
+                Method gi = pm.getClass().getMethod("getApplicationIcon", String.class);
+                Class<?> bmc = Class.forName("android.graphics.Bitmap"), cfg = Class.forName("android.graphics.Bitmap$Config"), cvc = Class.forName("android.graphics.Canvas"),
+                    dc = Class.forName("android.graphics.drawable.Drawable"), cf = Class.forName("android.graphics.Bitmap$CompressFormat");
+                Object argb = cfg.getField("ARGB_8888").get(null), png = cf.getField("PNG").get(null);
+                Method cb = bmc.getMethod("createBitmap", int.class, int.class, cfg), cmp = bmc.getMethod("compress", cf, int.class, java.io.OutputStream.class), rec = bmc.getMethod("recycle"),
+                    sb = dc.getMethod("setBounds", int.class, int.class, int.class, int.class), dr = dc.getMethod("draw", cvc),
+                    enc = Class.forName("android.util.Base64").getMethod("encodeToString", byte[].class, int.class);
+                java.lang.reflect.Constructor<?> cc = cvc.getConstructor(bmc);
+                for (String p : pkgs.split(",")) {
+                    if (p.isEmpty()) continue;
+                    try {
+                        Object d = gi.invoke(pm, p), bm = cb.invoke(null, 96, 96, argb);
+                        sb.invoke(d, 0, 0, 96, 96); dr.invoke(d, cc.newInstance(bm));
+                        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(); cmp.invoke(bm, png, 100, o); rec.invoke(bm);
+                        b.append(b.length() > 1 ? "," : "").append(quote(p)).append(':').append(quote("data:image/png;base64," + enc.invoke(null, o.toByteArray(), 2))); // 2 = NO_WRAP
+                    } catch (Throwable t) { }
+                }
+            } catch (Throwable t) { }
+            return b.append('}').toString();
+        }
     }
 
     // ---- updates ----

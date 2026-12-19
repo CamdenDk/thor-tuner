@@ -474,21 +474,31 @@ install_app() {  # keep the bundled control app installed + granted root
 }
 
 # ---------- app interface ----------
-json_status() {
-  load
-  led_bri=$(settings get system led_light_brightness_percent 2>/dev/null | awk '{printf "%d", $1*100+0.5}')   # Odin's slider can change it too
-  printf '{'
-  for k in $KEYS; do eval "printf '\"%s\":\"%s\",' $k \"\$$k\""; done
-  printf '"last_clean":%s,"last_dexopt":%s,"now":%s,' ${last_clean:-0} ${last_dexopt:-0} $(now)
-  printf '"cpu_t":%s,"gpu_t":%s,"bat_t":%s,"bat":%s,' $(temps) $(( $(cat /sys/class/power_supply/battery/temp) / 10 )) $(cat /sys/class/power_supply/battery/capacity)
-  up() { pgrep -f "$1" >/dev/null && echo 1 || echo 0; }
-  printf '"perf_mode":"%s","dsp":%s,"sched":%s,"watch":%s,"pending":%s,"frosty":%s,' "$(settings get system performance_mode)" $(up '^app_process / ThorDsp') $(up 'tt.sh _sched') $(up 'inotifyd .*onapp.sh') $([ -f $D/pending ] && echo 1 || echo 0) $([ -f $D/frosty/tmp/applied ] && echo 1 || echo 0)
-  fjson
-  printf '"qdisc":"%s","io":"%s","data_free_gb":%s,' "$(tc qdisc show dev wlan0 | awk '/parent/{print $2; exit}')" "$(sed 's/.*\[\(.*\)\].*/\1/' /sys/block/sda/queue/scheduler)" $(( $(df -k /data | awk 'NR==2{print $4}') / 1048576 ))
-  [ "$1" = full ] && printf '"dexopt_todo":%s,' $(dexopt_todo | grep -c .)
-  printf '"govd":%s,"gov_live":%s,' $(up '^app_process / ThorGov') "$(cat /dev/tt_gov.json 2>/dev/null || echo '{}')"
-  printf '"ver":"%s",' "$(sed -n 's/^version=//p' $M/module.prop)"
-  printf '"busy":%s}\n' $([ -d $D/lock ] && echo 1 || echo 0)
+json_status() {  # 2026-12-19: ~120 processes per call -> ~8 (mksh has no builtin printf: it ran once per key; `settings` starts Java each time)
+  st_full=$1; load
+  read -r st_up _ < /proc/uptime; st_up=${st_up%.*}; SC=$D/.stcache
+  [ -f $SC ] && . $SC
+  if [ $((st_up - ${sc_at:-0})) -ge 10 ] || [ $st_up -lt ${sc_at:-0} ]; then   # slow values: at most every 10 s (cmd_set clears the cache)
+    sc_led=$(settings get system led_light_brightness_percent 2>/dev/null | awk '{printf "%d", $1*100+0.5}')   # Odin's slider can change it too
+    sc_perf=$(settings get system performance_mode); sc_q=$(tc qdisc show dev wlan0 | awk '/parent/{print $2; exit}')
+    sc_free=$(( $(df -k /data | awk 'NR==2{print $4}') / 1048576 )); sc_at=$st_up
+    echo "sc_at=$sc_at; sc_led='$sc_led'; sc_perf='$sc_perf'; sc_q='$sc_q'; sc_free='$sc_free'" > $SC
+  fi
+  led_bri=$sc_led
+  st_ps=$(ps -A -o ARGS 2>/dev/null)
+  up() { case "$st_ps" in *"$1"*) echo 1 ;; *) echo 0 ;; esac; }
+  o='{'; for k in $KEYS; do eval "v=\$$k"; o="$o\"$k\":\"$v\","; done
+  read -r st_bt < /sys/class/power_supply/battery/temp; read -r st_bc < /sys/class/power_supply/battery/capacity
+  set -- $(temps)
+  o="$o\"last_clean\":${last_clean:-0},\"last_dexopt\":${last_dexopt:-0},\"now\":$(now),\"cpu_t\":$1,\"gpu_t\":$2,\"bat_t\":$((st_bt / 10)),\"bat\":$st_bc,"
+  st_pd=0; [ -f $D/pending ] && st_pd=1; st_fr=0; [ -f $D/frosty/tmp/applied ] && st_fr=1
+  o="$o\"perf_mode\":\"$sc_perf\",\"dsp\":$(up 'app_process / ThorDsp'),\"sched\":$(up 'tt.sh _sched'),\"watch\":$(up 'onapp.sh'),\"pending\":$st_pd,\"frosty\":$st_fr,$(fjson)"
+  read -r st_io < /sys/block/sda/queue/scheduler; st_io=${st_io#*[}; st_io=${st_io%%]*}
+  o="$o\"qdisc\":\"$sc_q\",\"io\":\"$st_io\",\"data_free_gb\":${sc_free:-0},"
+  [ "$st_full" = full ] && o="$o\"dexopt_todo\":$(dexopt_todo | grep -c .),"
+  st_gl=$(cat /dev/tt_gov.json 2>/dev/null); [ -n "$st_gl" ] || st_gl='{}'; st_v=; while IFS== read -r a b; do [ "$a" = version ] && st_v=$b; done < $M/module.prop
+  st_bz=0; [ -d $D/lock ] && st_bz=1
+  printf '%s\n' "$o\"govd\":$(up 'app_process / ThorGov'),\"gov_live\":$st_gl,\"ver\":\"$st_v\",\"busy\":$st_bz}"
 }
 
 cmd_set() {
@@ -498,6 +508,7 @@ cmd_set() {
   # and applied out of order. A lock left by a killed process is broken after 60 s.
   cs_w=0; until mkdir $D/set.lock 2>/dev/null; do cs_w=$((cs_w+1)); [ $cs_w -ge 600 ] && { log "set: stale lock broken"; rm -rf $D/set.lock; cs_w=0; }; sleep 0.1; done
   touch $CFG; sed -i "/^$1=/d" $CFG; echo "$1=$2" >> $CFG
+  rm -f $D/.stcache   # status shows the new value at once
   load; log "set $1=$2"
   type apply_$1 >/dev/null 2>&1 && apply_$1
   rmdir $D/set.lock 2>/dev/null
@@ -571,7 +582,15 @@ sys_set() {
   log "system: $1 = $2"; echo ok
 }
 # ---------- gallery (v5.0): Thor Tuner's screenshots and clips; the app reads the files itself (storage permission granted here)
-gal_ok() { case "$1" in /sdcard/Pictures/Screenshots/ThorTuner_*.png|/sdcard/Movies/ThorTuner_*.mp4) case "$1" in *[\'\"\;\$\`\\\ ]*|*..*) return 1 ;; esac; return 0 ;; esac; return 1; }
+# v5.7 Apps page: apps Android or Thor Tuner can't run without (never offered for uninstall). prot_init once, then app_protected <pkg>
+prot_init() { PH=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -1); PH=${PH%%/*}
+  PI=$(settings get secure default_input_method 2>/dev/null); PI=${PI%%/*}
+  PM=$(magisk --sqlite "SELECT value FROM strings WHERE key='requester'" 2>/dev/null | sed 's/.*=//'); }
+app_protected() { case "$1" in android|com.android.systemui|com.android.settings|com.android.shell|com.android.phone|com.android.providers.*|*packageinstaller|*permissioncontroller|*webview|com.android.bluetooth|com.android.networkstack*|com.android.server.telecom|com.android.externalstorage|com.android.se|com.android.nfc|com.android.location.fused|com.android.inputdevices|dev.claude.thortuner|com.topjohnwu.magisk) return 0 ;; esac
+  case " $CORE " in *" $1 "*) return 0 ;; esac
+  [ "$1" = "$PH" ] || [ "$1" = "$PI" ] || { [ -n "$PM" ] && [ "$1" = "$PM" ]; }; }
+# v5.7: screenshots in per-game folders, Pictures/Screenshots/<Game>/ThorTuner_*.png. Callers send spaces as %20 (the app bridge splits on spaces)
+gal_ok() { case "$1" in /sdcard/Pictures/Screenshots/ThorTuner_*.png|/sdcard/Pictures/Screenshots/*/ThorTuner_*.png|/sdcard/Movies/ThorTuner_*.mp4) case "$1" in *[\'\"\;\$\`\\]*|*..*) return 1 ;; esac; return 0 ;; esac; return 1; }
 # v5.6 fix: MediaStore keeps /storage/emulated/0 paths, so a /sdcard path never matched (Share and the library delete never worked)
 gal_uri() { case $1 in *.mp4) b=content://media/external/video/media ;; *) b=content://media/external/images/media ;; esac
   id=$(content query --uri $b --projection _id --where "_data='/storage/emulated/0/${1#/sdcard/}'" 2>/dev/null | sed -n 's/.*_id=\([0-9]*\).*/\1/p' | head -1); [ -n "$id" ] && echo $b/$id; }
@@ -679,6 +698,33 @@ case "$1" in
         *) echo "bad args"; exit 1 ;; esac
       log "background $4 $5 for $p"; echo ok
     fi ;;
+  apps)  # v5.7 Apps page: uninstall any app and get it back. list -> "pkg sys prot" | rm <pkg> (stdin: label line, icon data URL line) | removed ->
+        # "pkg|sys|label|icon|KB" | restore <pkg> | forget <pkg>. User apps: APKs copied to $D/removed/<pkg>/ first (Android deletes them even with -k,
+        # tested 2026-12-19); system apps: removed for user 0 only, back with install-existing. -k keeps the app's data either way.
+    R=$D/removed; p=$3
+    case "$2" in list|removed) ;; *) echo "$p" | grep -qE '^[A-Za-z0-9._]+$' || { echo "bad package"; exit 1; } ;; esac
+    case "$2" in
+      list) prot_init; { pm list packages -s | sed 's/^package://; s/$/ 1/'; pm list packages -3 | sed 's/^package://; s/$/ 0/'; } | while read a b; do
+              c=0; app_protected "$a" && c=1; echo "$a $b $c"; done ;;
+      rm) prot_init; app_protected "$p" && { echo "Android or Thor Tuner needs this app"; exit 1; }
+          [ -n "$(pm path "$p" 2>/dev/null)" ] || { echo "not installed"; exit 1; }
+          IFS= read -r al; IFS= read -r ai
+          s=0; pm list packages -s "$p" | grep -qx "package:$p" && s=1
+          rm -rf "$R/$p"; mkdir -p "$R/$p" || { echo "can't save a backup"; exit 1; }
+          if [ $s = 0 ]; then for a in $(pm path "$p" | sed 's/^package://'); do cp "$a" "$R/$p/" || { rm -rf "$R/$p"; echo "backup failed (storage full?)"; exit 1; }; done; fi
+          printf '%s\n' "${al:-$p}" | tr -d '|\r' > "$R/$p/label"; printf '%s\n' "$ai" | grep -E '^data:image/png;base64,[A-Za-z0-9+/=]+$' > "$R/$p/icon"; echo $s > "$R/$p/sys"
+          am force-stop "$p" >/dev/null 2>&1
+          o=$(pm uninstall -k --user 0 "$p" 2>&1); case "$o" in *Success*) log "apps: removed $p (system $s)"; echo ok ;; *) rm -rf "$R/$p"; echo "${o:-uninstall failed}" ;; esac ;;
+      removed) for d in "$R"/*/; do [ -f "$d/sys" ] || continue; q=${d%/}; q=${q##*/}
+              echo "$q|$(cat "$d/sys")|$(cat "$d/label" 2>/dev/null)|$(cat "$d/icon" 2>/dev/null)|$(du -sk "$d" | cut -f1)"; done ;;
+      restore) [ -f "$R/$p/sys" ] || { echo "no backup"; exit 1; }
+          if [ "$(cat "$R/$p/sys")" = 1 ]; then o=$(cmd package install-existing --user 0 "$p" 2>&1)
+          else T=/data/local/tmp/tt_restore; rm -rf $T; mkdir -p $T; cp "$R/$p"/*.apk $T/ || { rm -rf $T; echo "copy failed"; exit 1; }; chmod 644 $T/*.apk
+               o=$(pm install -r $T/*.apk 2>&1); rm -rf $T; fi   # from /data/local/tmp: system_server may not read /data/adb (SELinux)
+          if [ -n "$(pm path "$p" 2>/dev/null)" ]; then rm -rf "$R/$p"; log "apps: restored $p"; echo ok; else echo "${o:-restore failed}"; fi ;;
+      forget) rm -rf "$R/$p"; log "apps: backup of $p deleted"; echo ok ;;
+      *) echo "bad args" ;;
+    esac ;;
   log) tail -n 60 $LOG 2>/dev/null ;;
   flog) tail -n 40 $D/frosty/logs/boot.log $D/frosty/logs/services.log 2>/dev/null ;;
   glog) tail -n 60 $D/gov.log 2>/dev/null ;;
@@ -687,15 +733,15 @@ case "$1" in
   theme) if [ -z "$2" ]; then cat $D/theme 2>/dev/null || echo oled; elif theme_apply "$2"; then echo ok; else echo "unknown theme"; fi ;;
   sys) case $2 in get) sys_get ;; set) sys_set "$3" "$4" ;; *) echo "bad args" ;; esac ;;
   gallery) pm grant dev.claude.thortuner android.permission.READ_EXTERNAL_STORAGE 2>/dev/null
-    for f in /sdcard/Pictures/Screenshots/ThorTuner_*.png /sdcard/Movies/ThorTuner_*.mp4; do [ -f "$f" ] && stat -c '%Y %s %n' "$f"; done | sort -rn ;;
-  share) gal_ok "$2" || { echo "bad path"; exit 1; }; u=$(gal_uri "$2"); [ -z "$u" ] && { am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$2" >/dev/null 2>&1; echo "not in the media library yet, try again"; exit 0; }
+    for f in /sdcard/Pictures/Screenshots/ThorTuner_*.png /sdcard/Pictures/Screenshots/*/ThorTuner_*.png /sdcard/Movies/ThorTuner_*.mp4; do [ -f "$f" ] && stat -c '%Y %s %n' "$f"; done | sort -rn ;;
+  share) set -- "$1" "$(printf %s "$2" | sed 's/%20/ /g')"; gal_ok "$2" || { echo "bad path"; exit 1; }; u=$(gal_uri "$2"); [ -z "$u" ] && { am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$2" >/dev/null 2>&1; echo "not in the media library yet, try again"; exit 0; }
     case $2 in *.mp4) ty=video/mp4 ;; *) ty=image/png ;; esac
     am start -a android.intent.action.SEND -t $ty --eu android.intent.extra.STREAM $u --grant-read-uri-permission -f 0x10000000 >/dev/null 2>&1 && echo ok || echo "no app to share with" ;;
-  gopen|gsetas) gal_ok "$2" || { echo "bad path"; exit 1; }; u=$(gal_uri "$2"); [ -z "$u" ] && { am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$2" >/dev/null 2>&1; echo "not in the media library yet, try again"; exit 0; }
+  gopen|gsetas) set -- "$1" "$(printf %s "$2" | sed 's/%20/ /g')"; gal_ok "$2" || { echo "bad path"; exit 1; }; u=$(gal_uri "$2"); [ -z "$u" ] && { am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$2" >/dev/null 2>&1; echo "not in the media library yet, try again"; exit 0; }
     case $2 in *.mp4) ty=video/mp4 ;; *) ty=image/png ;; esac   # v5.6 Thor Manager gallery: open in the gallery app / "Set as" (wallpaper, contact photo...)
     a=android.intent.action.VIEW; [ "$1" = gsetas ] && a=android.intent.action.ATTACH_DATA
     am start -a $a -d $u -t $ty --grant-read-uri-permission -f 0x10000001 >/dev/null 2>&1 && echo ok || echo "no app for that" ;;
-  gdel) gal_ok "$2" || { echo "bad path"; exit 1; }; u=$(gal_uri "$2"); rm -f "$2"; [ -n "$u" ] && content delete --uri $u >/dev/null 2>&1; log "gallery: deleted ${2##*/}"; echo ok ;;
+  gdel) set -- "$1" "$(printf %s "$2" | sed 's/%20/ /g')"; gal_ok "$2" || { echo "bad path"; exit 1; }; u=$(gal_uri "$2"); rm -f "$2"; [ -n "$u" ] && content delete --uri $u >/dev/null 2>&1; case "${2%/*}" in /sdcard/Pictures/Screenshots/*) rmdir "${2%/*}" 2>/dev/null ;; esac; log "gallery: deleted ${2##*/}"; echo ok ;;
   fgdll)  # Lossless Scaling's Lossless.dll for frame generation (user 2026-12-12: set it from the app): status | set <file> (picked in the app) | find
     f=$D/Lossless.dll; z=nozygisk; case "$(getprop ro.dalvik.vm.native.bridge)" in *zygisk*) z=zygisk ;; esac
     case "$2" in
@@ -707,5 +753,5 @@ case "$1" in
         cp "$src" $f.new && chmod 600 $f.new && mv $f.new $f && { log "frame generation: Lossless.dll installed ($sz bytes)"; echo "ok $sz $z"; } || echo "copy failed" ;;
       *) if [ -s $f ]; then echo "ok $(stat -c %s $f) $z"; else echo "none 0 $z"; fi ;;
     esac ;;
-  *) echo "usage: tt.sh boot|status [full]|set k v|fset K v|run clean|dexopt|trim|relearn|list get|set name|bg list|set|log|flog|glog|rlog|learned|theme [name]|sys get|set k v|gallery|share f|gdel f|fgdll [set f|find]|sessions [id|clear]|health|repair part|report pkgs|make|crashes [new|ack n|add]" ;;
+  *) echo "usage: tt.sh boot|status [full]|set k v|fset K v|run clean|dexopt|trim|relearn|list get|set name|bg list|set|log|flog|glog|rlog|learned|theme [name]|sys get|set k v|gallery|share f|gdel f|apps list|rm|removed|restore|forget p|fgdll [set f|find]|sessions [id|clear]|health|repair part|report pkgs|make|crashes [new|ack n|add]" ;;
 esac

@@ -14,7 +14,7 @@ New-Item -ItemType Directory "$out\classes", "$out\dex" | Out-Null
 $mod = Join-Path (Split-Path $app) "magisk_modules\thor_tuner"
 $payload = "$app\assets\payload.tar"
 if (Test-Path $payload) { Remove-Item $payload -Force }
-& tar.exe --format=ustar -cf $payload -C $mod --exclude="ThorTuner.apk" --exclude="./logs" --exclude="*.log" .
+& "$env:SystemRoot\System32\tar.exe" --format=ustar -cf $payload -C $mod --exclude="ThorTuner.apk" --exclude="./logs" --exclude="*.log" .
 if ($LASTEXITCODE) { throw "payload.tar failed" }
 Copy-Item "$mod\module.prop" "$app\assets\payload.prop" -Force   # bundled versionCode: the app updates /data/thor_tuner when it is newer
 
