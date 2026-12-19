@@ -31,6 +31,12 @@ CPU and GPU clocks, refresh rate, frame generation, fan, speakers, both screens,
 
 <sub>Thor Manager on the bottom screen while a game runs</sub>
 
+<br>
+
+<img src="docs/screenshots/thor-manager-views.gif" alt="Top screen views during RotMG: the HP and MP bars, minimap and inventory shown live on the bottom screen, then Thor Manager and its Game settings tabs: Performance, Display, Lights, Controls, Audio, Power, Capture and Gallery" width="620">
+
+<sub>Top screen views (HP and MP bars, minimap, inventory) on the bottom screen, then Thor Manager and every Game settings tab</sub>
+
 </div>
 
 ---
