@@ -752,7 +752,7 @@ public class ThorGov {
     // haven't set has the defaults. <pkg>.<k> is used in the emulator's menus and when the game can't be told. Launch-time settings
     // that Android/the loader read per package stay per package (fg*, fps cap, res, api) and hz has its own per-game keys.
     static final Set<String> GAME_KEYS = new HashSet<>(Arrays.asList("flt", "hdr", "audio", "emuaud", "vol", "led", "ledbri", "bri", "bbri", "sat", "brij", "bria",
-        "gyro", "gyrol2", "turbo", "xhair", "pad", "tdp", "cpu", "gpu", "perf", "park", "mem", "fan", "bottom"));
+        "gyro", "gyrol2", "turbo", "xhair", "pad", "tdp", "cpu", "gpu", "perf", "park", "mem", "fan", "bottom", "views", "vmode"));
     static String gameMap(String k) {
         int d = k.lastIndexOf('.'); if (d <= 0 || !GAME_KEYS.contains(k.substring(d + 1))) return k;
         String pkg = k.substring(0, d); if (pkg.indexOf('#') >= 0 || !EMU.matcher(pkg).find()) return k;
@@ -1271,8 +1271,13 @@ public class ThorGov {
     // still pictures vote nothing (rate kept).
     static long autoAt; static final boolean autoProbe = false;
     static int hzVote; static long hzVoteAt, hzHoldUntil, no60Until, hzSwAt60, hzSetNs, voteAt; static int preFps, layerFps, appReq, panelHz; static long reqAt; static boolean hzFollow; static final ArrayDeque<Long> hzSws = new ArrayDeque<>();
-    static void autoReset(long ms) { autoAt = ms; hzVote = 0; hzVoteAt = 0; hzHoldUntil = 0; no60Until = 0; hzSws.clear(); layerFps = 0; voteAt = 0; appReq = 0; reqAt = 0; hzFollow = false; }
+    static void autoReset(long ms) { autoAt = ms; qProbeAt = 0; j60At = 0; hzVote = 0; hzVoteAt = 0; hzHoldUntil = 0; no60Until = 0; hzSws.clear(); layerFps = 0; voteAt = 0; appReq = 0; reqAt = 0; hzFollow = false; }
     static String hzWhy = "";
+    // The queue rule can't tell "draws faster than 60" from an emulator that keeps 2-3 frames queued at exactly 60 (mupen64plus
+    // Banjo-Tooie 2026-12-19: 120 -> 60 -> 120 "frames wait 35 ms" -> 3 switches -> 120 held). So a queue-rule switch to 120 is a
+    // probe: still every 2nd refresh at 120 within 30 s = it was buffering; back to 60 at once and the queue rule is off for that
+    // game (learned .noq). Its own rate requests (setFrameRate / preferred mode) still lift it to 120.
+    static long qProbeAt, j60At;
     static int hzLook(long ms, long now) { // the rate to switch to, 0 = stay
         // 1) the game's own request (its window's preferred mode / rate range on display 0, what its fps setting picks): followed exactly.
         //    Seen 2026-12-19: Brawl Stars asked for 60 itself and that outranks min_refresh_rate=120: the panel ran 60 while we said 120.
@@ -1288,15 +1293,22 @@ public class ThorGov {
             int a = e; while (a > 0 && t[a - 1] >= from) a--;
             int cnt = e - a;
             if (cnt >= 20 && now - end < 400_000_000L) {
-                int one = 0, two = 0, four = 0; long[] lq = new long[cnt + 1];
-                for (int i = a + 1; i <= e; i++) { double d = (t[i] - t[i - 1]) / (double) P; if (d < 1.5) one++; else if (d < 2.5) two++; else if (d >= 3.5 && d < 4.5) four++; }
+                int one = 0, two = 0, three = 0, four = 0; long[] lq = new long[cnt + 1];
+                for (int i = a + 1; i <= e; i++) { double d = (t[i] - t[i - 1]) / (double) P; if (d < 1.5) one++; else if (d < 2.5) two++; else if (d < 3.5) three++; else if (d < 4.5) four++; }
                 for (int i = a; i <= e; i++) lq[i - a] = q[i];
                 Arrays.sort(lq); long med = lq[lq.length / 2]; int f = (int) Math.round(cnt * 1e9 / Math.max(1, end - t[a]));
                 if (real >= 120) {
                     if (one <= cnt * 0.03 && two + four >= cnt * 0.90 && ms >= no60Until) { v = 60; why = "every frame on every " + (two >= four ? "2nd" : "4th") + " refresh (" + f + " fps): 60 Hz shows it the same"; } // 30 fps = every 4th at 120, every 2nd at 60; 40 fps (every 3rd) keeps 120
+                    // 60 fps paced off the 120 Hz grid (emulators pace by audio: mupen64plus Banjo-Tooie 2026-12-19 had 20% 1-refresh,
+                    // 60% 2-refresh, 19% 3-refresh gaps = 8/17/25 ms frame times, and the strict rule above never fired): held 5 s -> 60 Hz,
+                    // where every frame gets one refresh
+                    boolean j60 = f >= 58 && f <= 62 && one + two + three >= cnt * 0.97 && Math.abs(one - three) <= cnt * 0.08 && one + three > cnt * 0.03;
+                    if (!j60) j60At = 0; else if (j60At == 0) j60At = ms;
+                    if (v == 0 && j60 && ms - j60At >= 5000 && ms >= no60Until) { v = 60; why = "60 fps paced unevenly at 120 Hz (" + Math.round(one * 100.0 / cnt) + "% 1-refresh, " + Math.round(three * 100.0 / cnt) + "% 3-refresh gaps): 60 Hz gives every frame one refresh"; }
                     if (f >= 50) preFps = f;
+                    if (v == 60 && qProbeAt > 0 && ms - qProbeAt < 30000) why = "still every 2nd refresh at 120 (" + f + " fps): the queue was its buffering, not more frames";
                 } else if (real == 60) {
-                    if (one >= cnt * 0.95 && med >= 1.4 * P) { v = 120; why = "draws faster than 60 (frames wait " + Math.round(med / 1e6) + " ms in the queue)"; }
+                    if (one >= cnt * 0.95 && med >= 1.4 * P && !"1".equals(learn.getProperty(sKey + ".noq"))) { v = 120; why = "draws faster than 60 (frames wait " + Math.round(med / 1e6) + " ms in the queue)"; }
                     else if (two >= cnt * 0.90 && f <= 33 && preFps >= 55 && ms - hzSwAt60 < 20000) { v = 120; no60Until = ms + 600000; why = "halved to " + f + " fps at 60 Hz (draws every 2nd refresh)"; }
                 }
             }
@@ -1306,8 +1318,10 @@ public class ThorGov {
             if (layerFps > 65) { v = 120; why = "asks Android for " + layerFps + " fps"; }
         }
         if (v != hzVote) { hzVote = v; hzVoteAt = ms; hzWhy = why; return 0; }
-        if (v == 0 || v == curHz || ms - hzVoteAt < 800 || ms < hzHoldUntil && v == 60) return 0;
-        hzWhy = why; return v;
+        boolean qBack = v == 60 && qProbeAt > 0 && ms - qProbeAt < 30000;
+        if (v == 0 || v == curHz || ms - hzVoteAt < 800 || ms < hzHoldUntil && v == 60 && !qBack) return 0;
+        if (qBack) { learn.setProperty(sKey + ".noq", "1"); save(learn, D + "/gov_learn.prop"); hzSws.clear(); hzHoldUntil = 0; log(sKey + " queue check off for this game: it buffers frames at 60"); }
+        qProbeAt = 0; hzWhy = why; return v;
     }
     static int layerVote(String layer) { // "Frame Rate (Explicit)" column of the layer's HWC row: "120.00 Hz Default ..." or blank
         try { String d = dump(sf); int i = d.indexOf("\n " + layer + "\n"); if (i < 0) return 0; int j = d.indexOf('\n', i + layer.length() + 3); if (j < 0) return 0; int k = d.indexOf('\n', j + 1); String row = d.substring(j + 1, k < 0 ? d.length() : k);
@@ -1334,6 +1348,7 @@ public class ThorGov {
         if (hzSws.size() >= 3 && hz == 60 && !hzFollow) { hzHoldUntil = ms + 120000; log(sKey + " Hz switched 3 times in 90 s: 120 Hz held 2 min"); hzVote = 0; return; }
         log(sKey + " auto " + curHz + " -> " + hz + " Hz: " + hzWhy);
         if (hz == 60) hzSwAt60 = ms;
+        qProbeAt = hz == 120 && hzWhy.startsWith("draws faster") ? ms : 0;
         learn.remove(sKey + (hz == 60 ? ".t120" : ".t60")); learn.setProperty(sKey + (hz == 60 ? ".t60" : ".t120"), "1"); save(learn, D + "/gov_learn.prop"); // known game starts here next time
         setHz(hz); target = capT(hz); settle = 8; fpsHist.clear(); initCaps(sKey, hz); autoAt = changedAt = ms; hzVote = 0;
         hzSetNs = (testFrames != null ? testNow : System.nanoTime()) + 1_500_000_000L; // the write lands ~1.5 s later (applyHz): older frames are the old rate
@@ -1779,8 +1794,13 @@ public class ThorGov {
 
         boolean deficit = fps < target - Math.max(3, target * 0.1) || jank >= 3; // user 2026-12-08: odd stutters are fine, only a real fps drop or a stutter streak raises clocks
         // app runs faster than the target we settled on (e.g. menu 30 -> gameplay 60): follow it up
-        if (!stl && fps >= capT(curHz) - 3) fullAt = ms; // the game reached its full rate: a later drop to a lower tier is us (see appLimited)
-        if (fps > target + 3 && target < curHz) { if (++upTicks >= 8) { target = Math.min(capT(curHz), tierAbove(fps, curHz)); upTicks = 0; noGain = 0; log(sKey + " target up " + target); osd(nameOf(sPkg) + " now runs at " + target + " fps"); } } else upTicks = 0;
+        if (!(sKey + "@" + curHz).equals(runK)) { runK = sKey + "@" + curHz; runT = 0; runN = 0; limAt = 0; }
+        int sn = stl ? -1 : snap(fps, curHz); if (sn > runT) { if (++runN >= 3) { runT = sn; runN = 0; } } else runN = 0; // the highest clean tier it held 3 ticks: its own rate (60 at 120 Hz for a 60 fps game)
+        if (!stl && (fps >= capT(curHz) - 3 || runT > 0 && fps >= Math.min(runT, capT(curHz)) - 3)) fullAt = ms; // the game reached its own rate: a later drop to a lower tier is us (see appLimited). capT alone never fired for a 60 fps game at 120 Hz: Banjo-Tooie went 60 -> 'app-limited' 30 in 23 s and the clocks then held it at 30-40
+        if (target < runT && target < capT(curHz) && !stl && fps >= 20) { // below its own rate: back up fast when it tries, and re-check every 45 s (clocks sized for 30 hold it at 30)
+            upTicks = fps > target + 2 ? upTicks + 1 : 0;
+            if (upTicks >= 3 || limAt > 0 && ms - limAt > 45000) { target = Math.min(capT(curHz), runT); upTicks = 0; noGain = 0; limAt = 0; log(sKey + " target back to " + target + " (its own rate)"); } }
+        else if (fps > target + 3 && target < curHz) { if (++upTicks >= 8) { target = Math.min(capT(curHz), tierAbove(fps, curHz)); upTicks = 0; noGain = 0; log(sKey + " target up " + target); osd(nameOf(sPkg) + " now runs at " + target + " fps"); } } else upTicks = 0;
 
         if ("auto".equals(hzMode) && on("gov_hz")) { int h = hzLook(ms, now); if (h != 0) { autoSwitch(h, ms); return; } }
         if (!on("gov")) return;
@@ -2241,10 +2261,10 @@ public class ThorGov {
         // wrong domains, 'app-limited' set 30 and lowering then held exactly 30). Keep the target, keep raising
         long ms = testMs > 0 ? testMs : System.currentTimeMillis(); if (ms - fullAt < 60000) return;
         int t = snap(avgFps(8), curHz);
-        if (t > 0 && t < target) { target = t; log(sKey + " target " + t + " (app-limited)"); osd(nameOf(sPkg) + " runs at " + t + " fps here, holding that"); }
+        if (t > 0 && t < target) { target = t; limAt = ms; log(sKey + " target " + t + " (app-limited)"); osd(nameOf(sPkg) + " runs at " + t + " fps here, holding that"); }
     }
 
-    static long fullAt;
+    static long fullAt, limAt; static int runT, runN; static String runK;
     static int peakFps() { ArrayList<Integer> a = new ArrayList<>(); try { for (int f : fpsHist) if (f > 0) a.add(f); } catch (RuntimeException e) { } // the game's usual rate: median of the non-zero samples (paused = 0s, loading screens spike)
         if (a.isEmpty()) return 0; Collections.sort(a); return a.get(a.size() / 2); }
     static double avgFps(int n) { double a = 0; int k = 0; for (Iterator<Integer> it = fpsHist.descendingIterator(); it.hasNext() && k < n; k++) a += it.next(); return k == 0 ? 0 : a / k; }
@@ -2692,7 +2712,8 @@ public class ThorGov {
         "Cap a game at 30 or 40 fps to save battery: Thor Manager > Performance",
         "Set the frame rate to 60 or 120 Hz per game in Thor Manager > Performance",
         "Each game can have its own fan speed and power limit: Thor Manager > Power",
-        "Standby kicks in after 15 s idle: lowest clocks, muted, any button wakes it"};
+        "Standby kicks in after 15 s idle: lowest clocks, muted, any button wakes it",
+        "Like Thor Tuner? Star it on GitHub so more Thor owners can find it"};
     static int tipLast = -1; static String banTop; static String appliedPkg; static long appliedAt;
     static String tip() { int i; do { i = (int) (Math.random() * TIPS.length); } while (i == tipLast && TIPS.length > 1); tipLast = i; return TIPS[i]; }
     static void loadBanner(String pkg) { int hz = hzOf(keyOf(pkg), pkg); String m = hzSrc(keyOf(pkg), pkg); banner("Loading " + nameOf(pkg), (("set".equals(m) || "cap".equals(m) || "forced".equals(m)) ? hz + " Hz · " : "") + "Tip: " + tip(), 1); }
@@ -3135,6 +3156,54 @@ public class ThorGov {
         try { Object hb = shot.getClass().getMethod("getHardwareBuffer").invoke(shot); hb.getClass().getMethod("close").invoke(hb); } catch (Throwable t) { }
         if (hw != null) hw.recycle(); return bm;
     }
+    // ---------------- Top screen views (v5.8): parts of the top screen shown live on the bottom screen, in Thor Manager's place.
+    // WindowManager.mirrorDisplay(0) hands out a mirror of the top screen's windows that SurfaceFlinger composes a second time on the
+    // bottom screen: no copies through the CPU, the game's own frame rate. Each view is one mirror, cropped to the part chosen and
+    // scaled, parented under Thor Manager's window at a negative z: Thor Manager's (translucent) buffer lies over it, black with
+    // round holes where the views are, and draws the buttons on top. Root only (READ_FRAME_BUFFER); both screens share rotation 1.
+    static Class<?> scC; static Constructor<?> txNew, scNew; static Method txReparent, txLayer, txCrop, txMatrix, txPos, txShow, txRemove, txApply, scRelease, scValid, wmMirror; static Field scNative; static Object iwm;
+    static void scInit() throws Exception {
+        if (scC != null) return;
+        Class<?> sc = Class.forName("android.view.SurfaceControl"), tx = Class.forName("android.view.SurfaceControl$Transaction"), rc = android.graphics.Rect.class;
+        txNew = tx.getConstructor(); scNew = sc.getConstructor(); txReparent = tx.getMethod("reparent", sc, sc); txLayer = tx.getMethod("setLayer", sc, int.class); txCrop = tx.getMethod("setCrop", sc, rc);
+        txMatrix = tx.getMethod("setMatrix", sc, float.class, float.class, float.class, float.class); txPos = tx.getMethod("setPosition", sc, float.class, float.class);
+        txShow = tx.getMethod("show", sc); txRemove = tx.getMethod("remove", sc); txApply = tx.getMethod("apply"); scRelease = sc.getMethod("release"); scValid = sc.getMethod("isValid");
+        scNative = sc.getDeclaredField("mNativeObject"); scNative.setAccessible(true);
+        Object w = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null);
+        wmMirror = w.getClass().getMethod("mirrorDisplay", int.class, sc); iwm = w; scC = sc;
+    }
+    static Object mirrorTop() throws Exception { scInit(); Object out = scNew.newInstance(); return (Boolean) wmMirror.invoke(iwm, 0, out) && (Boolean) scValid.invoke(out) ? out : null; }
+    static int topW = 1920, topH = 1080; static boolean topSized;
+    static void topSize() { if (topSized) return; try { Object[] w = displayWin(0); int a = (Integer) w[2], b = (Integer) w[3]; if (a > 0 && b > 0) { topW = a; topH = b; topSized = true; } } catch (Throwable t) { } }
+    // views are kept per game as "x,y,w,h;..." in parts of the top screen (0-1), at most 4
+    static List<float[]> vParse(String v) {
+        List<float[]> l = new ArrayList<>(); if (v == null) return l;
+        for (String r : v.split(";")) { String[] a = r.split(","); if (a.length != 4) continue;
+            try { float x = Float.parseFloat(a[0]), y = Float.parseFloat(a[1]), w = Float.parseFloat(a[2]), h = Float.parseFloat(a[3]);
+                if (w >= 0.02f && h >= 0.02f && x >= 0 && y >= 0 && x + w <= 1.001f && y + h <= 1.001f) l.add(new float[]{x, y, Math.min(w, 1 - x), Math.min(h, 1 - y)}); } catch (NumberFormatException e) { }
+            if (l.size() == 4) break; }
+        return l; }
+    static String vFormat(List<float[]> l) { StringBuilder b = new StringBuilder(); for (float[] r : l) b.append(b.length() > 0 ? ";" : "").append(String.format(Locale.US, "%.4f,%.4f,%.4f,%.4f", r[0], r[1], r[2], r[3])); return b.toString(); }
+    // where the views go on the bottom screen: cells (parts of the area) for 1-4 views in a few arrangements; the one that shows
+    // the most picture wins (each view keeps its shape, centred in its cell). With 3, each view is tried in the big cell.
+    static final float[][][][] VL = {
+        {{{0, 0, 1, 1}}},
+        {{{0, 0, .5f, 1}, {.5f, 0, 1, 1}}, {{0, 0, 1, .5f}, {0, .5f, 1, 1}}},
+        {{{0, 0, 1 / 3f, 1}, {1 / 3f, 0, 2 / 3f, 1}, {2 / 3f, 0, 1, 1}}, {{0, 0, 1, 1 / 3f}, {0, 1 / 3f, 1, 2 / 3f}, {0, 2 / 3f, 1, 1}},
+         {{0, 0, .6f, 1}, {.6f, 0, 1, .5f}, {.6f, .5f, 1, 1}}, {{0, 0, 1, .6f}, {0, .6f, .5f, 1}, {.5f, .6f, 1, 1}}},
+        {{{0, 0, .5f, .5f}, {.5f, 0, 1, .5f}, {0, .5f, .5f, 1}, {.5f, .5f, 1, 1}}, {{0, 0, .25f, 1}, {.25f, 0, .5f, 1}, {.5f, 0, .75f, 1}, {.75f, 0, 1, 1}}, {{0, 0, 1, .25f}, {0, .25f, 1, .5f}, {0, .5f, 1, .75f}, {0, .75f, 1, 1}}}};
+    static float[][] vLayout(List<float[]> regs, int tw, int th, float l, float t, float r, float b, float gap) {
+        int n = Math.min(4, regs.size()); float[][] best = new float[n][]; if (n == 0) return best; double bestA = -1; float aw = r - l, ah = b - t;
+        for (float[][] cells : VL[n - 1]) for (int big = 0; big < (n == 3 ? 3 : 1); big++) {
+            int[] at = new int[n]; for (int i = 0, j = 1; i < n; i++) at[i] = n == 3 ? (i == big ? 0 : j++) : i; // region i -> cell at[i]
+            float[][] out = new float[n][]; double area = 0;
+            for (int i = 0; i < n; i++) { float[] f = cells[at[i]], g = regs.get(i);
+                float cl = l + f[0] * aw + (f[0] > 0 ? gap / 2 : 0), ct = t + f[1] * ah + (f[1] > 0 ? gap / 2 : 0), cr = l + f[2] * aw - (f[2] < 1 ? gap / 2 : 0), cb = t + f[3] * ah - (f[3] < 1 ? gap / 2 : 0);
+                float pw = g[2] * tw, ph = g[3] * th, k = Math.min((cr - cl) / pw, (cb - ct) / ph), w = pw * k, h = ph * k, x = (cl + cr) / 2 - w / 2, y = (ct + cb) / 2 - h / 2;
+                out[i] = new float[]{x, y, x + w, y + h}; area += w * h; }
+            if (area > bestA + 1) { bestA = area; best = out; } }
+        return best; }
+
     // the two ring parts as one MP4: video samples copied as they are (no re-encode), the second part's timestamps moved after the first. Returns length in us, -1 on failure
     static long joinClips(String[] srcs, String dst) {
         android.media.MediaMuxer mx = null; long off = 0, last = 0; int track = -1;
@@ -3864,7 +3933,7 @@ public class ThorGov {
     }
     static final Set<String> held = java.util.concurrent.ConcurrentHashMap.newKeySet(), sbSkip = new HashSet<>(); // sbSkip: input nodes without keys (sensors)
     static void input() { lastInput = System.currentTimeMillis(); if (standby) { standby = false; sbOffAt = lastInput; ui.post(ThorGov::standbyOff); } }
-    static long sbTickAt, bootAt; static String sbFor;
+    static long sbTickAt, bootAt, sbTopAt; static String sbFor, sbTop;
     static void standbyTick(long ms, boolean screen) {
         if (ms - sbTickAt > 5000) lastInput = ms; sbTickAt = ms; // a gap = the SoC was suspended (lid closed before a screen-off tick ran): not idle time
         if (bootAt == 0) { String u = read("/proc/uptime"); double up = 0; try { up = Double.parseDouble(u.trim().split(" ")[0]); } catch (Exception e) { } bootAt = ms - (long) (up * 1000); }
@@ -3877,8 +3946,14 @@ public class ThorGov {
         String a = vis[0] != null && !isHome(vis[0]) ? vis[0] : vis[1] != null && !isHome(vis[1]) ? vis[1] : null, name = a == null ? "Home" : gameTitle(a);
         if (standby && (!on("standby") || !java.util.Objects.equals(a, sbFor))) { // standby switched off, or another app opened under it (a launch): it goes
             standby = false; lastInput = sbOffAt = ms; log("standby off: " + (on("standby") ? "an app opened" : "switched off")); ui.post(ThorGov::standbyOff); return; }
-        if (standby || !on("standby") || ms - lastInput < Math.max(5, ci("standby_s", 15)) * 1000L) return; // 0 or junk = standby after every touch
+        if (!java.util.Objects.equals(a, sbTop)) { sbTop = a; sbTopAt = ms; }
+        boolean inGame = a != null && a.equals(sPkg);
+        if (!standby && (boosting() || inGame && (ms - sStart < 60000 || diskTick(ms) >= 8))) lastInput = ms; // loading (user 2026-12-19: standby came up on every game's loading screen): launch boost, a game's first minute, storage reads (level/save loads)
+        long idle = Math.max(5, ci("standby_s", 15)) * 1000L;
+        if (inGame && fps >= 20 && !still(ms)) idle = Math.max(idle * 4, 60000); // the picture moves (cutscene, attract loop): a minute with no input, not 15 s (Banjo-Tooie cutscenes were frozen mid-scene)
+        if (standby || !on("standby") || ms - lastInput < idle) return; // 0 or junk = standby after every touch
         if (grabsInput(a, ms)) { lastInput = ms; return; } // its pad input is invisible to us: no idle to judge
+        if (ms - sbTopAt < 60000 && gameLike(a)) return; // a game's first minute on screen, before its session starts (or after a daemon restart): loading
         if (sPkg == null && a != null && musicActive()) { lastInput = ms; return; } // a video or music app playing (not a game): watching, not idle
         standby = true; sbFor = a; sbReadyAt = ms + 1300; log("standby: " + name); ui.post(() -> standbyOn(a, name)); // clocks/saver drop at sbReadyAt, once the face has faded in (it stuttered at lowest clocks)
     }
@@ -4302,8 +4377,8 @@ public class ThorGov {
             Object[] bw = bottomWin(); if (bw == null) throw new IllegalStateException("no bottom display");
             WindowManager wm = (WindowManager) bw[1]; int w = (Integer) bw[2], h = (Integer) bw[3];
             Dash v = new Dash((android.content.Context) bw[0], wm);
-            // NOT_FOCUSABLE|IN_SCREEN|NO_LIMITS|HARDWARE_ACCELERATED, OPAQUE
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, 2024, 8 | 256 | 512 | 0x01000000, -1);
+            // NOT_FOCUSABLE|IN_SCREEN|NO_LIMITS|HARDWARE_ACCELERATED, TRANSLUCENT (v5.8: Top screen views show through holes in it; Thor Manager itself still paints every pixel black first)
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, 2024, 8 | 256 | 512 | 0x01000000, -3);
             lp.gravity = 48 | 3; lp.setTitle("ThorManager"); hwAccel(lp);
             v.setAlpha(0f); wm.addView(v, lp); dash = v; v.kick(); log("Thor Manager shown");
         } catch (Throwable t) { dashOn = false; log("Thor Manager failed: " + t); }
@@ -4460,6 +4535,7 @@ public class ThorGov {
                 int a = e.getActionMasked(), b = hit(e.getX(), e.getY());
                 if (a == 0) { touchAt = System.currentTimeMillis(); waking = dim; if (waking) { kick(); return true; } } // run() sees the fresh touch and restores the backlight // a tap on a dim screen only wakes it
                 if (waking) return true;
+                if (vOn && vTouch(e, a, b)) return true; // Top screen views: drawing/moving views, showing the buttons
                 try { // sliders: follow the finger from touch-down to release
                     if (a == 0 && (b >= 130 && b <= 133 || b == 135 || b == 138 || b == 288)) drag = b;
                     if (drag >= 0 && (a == 0 || a == 2 || a == 1)) { slide(drag, e.getX(), a == 0); if (a == 1) drag = -1; kick(); return true; }
@@ -4502,6 +4578,7 @@ public class ThorGov {
             if (b == 2) { tab ^= 1; // Game settings pause the game while open (user 2026-12-11) and resume it when you go back
                 if (tab == 1 && sPkg != null && !wantPause) { autoPause = true; requestPause(true, "Game settings opened"); } else if (tab == 0 && autoPause) requestPause(false, "left Game settings");
                 return; }
+            if (b == 7 || b >= 320 && b < 340) { vPress(b); return; } // Top screen views (work with or without a game)
             if (b >= 150 && b <= 157) { sub = b - 150; galView = null; return; }
             if (b >= 272 && b < 276) { final String f = galTopFor; if (f == null || galTopV == null) return; // v5.6 gallery buttons under a picture on the top screen
                 if (b == 275 && System.currentTimeMillis() - galDelArm > 3000) { galDelArm = System.currentTimeMillis(); haptic(0); kick(); return; } // delete: two taps
@@ -4556,21 +4633,27 @@ public class ThorGov {
                 if (r == 0) { if (sPkg != null) reqHz = o == 0 ? AUTO : Integer.parseInt(SV[0][o]); else reqCfg = new String[]{pkg, "hz", SV[0][o]}; }
                 else reqCfg = new String[]{pkg, SK[r], SV[r][o]}; }
         }
-        void gone() { if (gone) return; gone = true; Runnable gc = galTopClose; if (gc != null) gc.run(); if (autoPause && wantPause) requestPause(false, "Thor Manager closed"); if (dim) { dim = false; backlight(false); } ui.removeCallbacks(this); try { wm.removeView(this); } catch (Throwable t) {} if (dash == this) dash = null; }
+        void gone() { if (gone) return; gone = true; vDrop(); Runnable gc = galTopClose; if (gc != null) gc.run(); if (autoPause && wantPause) requestPause(false, "Thor Manager closed"); if (dim) { dim = false; backlight(false); } ui.removeCallbacks(this); try { wm.removeView(this); } catch (Throwable t) {} if (dash == this) dash = null; }
         public void run() {
             if (gone) return;
             long ms = System.currentTimeMillis(); boolean fast = false;
             float want = dashOn ? 1 : 0;
-            boolean d = dashOn && ms - touchAt > 15000; // untouched 15 s: dim (OLED burn-in, heat); a tap brings it back
+            boolean d = dashOn && !vOn && ms - touchAt > 15000; // untouched 15 s: dim (OLED burn-in, heat); a tap brings it back. Never over Top screen views: they're there to be watched
             if (d != dim) { dim = d; backlight(d); }
             else if (dim && num(read(BL), BL_LOW) != BL_LOW) backlight(true); // Android re-applied the brightness: dim again
             if (open != want) { if (open == 0 && want == 1) openAt = ms; open = want > open ? Math.min(1, open + 0.12f) : Math.max(0, open - 0.16f); setAlpha(1 - (1 - open) * (1 - open)); fast = true; }
             if (!dashOn && open <= 0) { gone(); return; }
+            float vt = vOn ? 1 : 0; // Thor Manager <-> Top screen views: a 180 ms cross-fade
+            if (vMixV != vt) { vMixV = vt > vMixV ? Math.min(1, vMixV + 0.09f) : Math.max(0, vMixV - 0.09f); fast = true; if (vMixV == 0) vDirty = true; }
+            if (!vEdit && ms - vLoadAt > 500) { vLoadAt = ms; vLoad(); } // the game (or the emulator's game) changed: its own views
+            vCheck();
             if (ms - dataAt >= 900) { refresh(); dataAt = ms; } // values jump once a second: easing them ran 60 fps most of the time in games (~20% of a core)
             if (!dim && (ms < animUntil || ms - actAt < 360 || ms - openAt < 450)) fast = true; // 60 fps only while something moves
             invalidate();
             // steady state: 1 frame/s, aligned to the second so the clock and cursor blink stay in step; 60 fps only while fading
-            ui.postDelayed(this, fast ? 16 : dim ? 5000 - ms % 1000 : ms - touchAt < 4000 ? 250 : 1000 - ms % 1000); // just touched: 4 frames/s so taps show at once; idle: 1/s; dimmed: 1 per 5 s // dim (~1.5% backlight): a frame per 5 s
+            long dl = fast ? 16 : dim ? 5000 - ms % 1000 : ms - touchAt < 4000 ? 250 : 1000 - ms % 1000; // just touched: 4 frames/s so taps show at once; idle: 1/s; dimmed: 1 per 5 s // dim (~1.5% backlight): a frame per 5 s
+            if (vOn && !vEdit && vCtlAt > 0 && ms < vCtlAt + 4000) dl = Math.min(dl, Math.max(16, vCtlAt + 4000 - ms)); // wake when the views' buttons are due to go
+            nextRunAt = ms + dl; ui.postDelayed(this, dl);
         }
         boolean refresh() { // sysfs reads only here, not per animation frame; true = a clock or cap moved (animate)
             boolean moved = false;
@@ -4641,6 +4724,7 @@ public class ThorGov {
             if (k == 'p') { c.drawRoundRect(cx - h * 0.7f, cy - h * 0.8f, cx - h * 0.2f, cy + h * 0.8f, 2 * s, 2 * s, p); c.drawRoundRect(cx + h * 0.2f, cy - h * 0.8f, cx + h * 0.7f, cy + h * 0.8f, 2 * s, 2 * s, p); }
             else if (k == 'r') { path.reset(); path.moveTo(cx - h * 0.55f, cy - h * 0.8f); path.lineTo(cx + h * 0.8f, cy); path.lineTo(cx - h * 0.55f, cy + h * 0.8f); path.close(); c.drawPath(path, p); }
             else if (k == 'c') { c.drawRoundRect(cx - h, cy - h * 0.6f, cx + h, cy + h * 0.75f, 4 * s, 4 * s, st); c.drawCircle(cx, cy + h * 0.08f, h * 0.36f, st); c.drawRect(cx - h * 0.35f, cy - h * 0.82f, cx + h * 0.35f, cy - h * 0.6f, p); }
+            else if (k == 'v') { c.drawRoundRect(cx - h, cy - h * 0.7f, cx + h, cy + h * 0.7f, 4 * s, 4 * s, st); c.drawRoundRect(cx + h * 0.05f, cy + h * 0.02f, cx + h * 0.72f, cy + h * 0.45f, 2 * s, 2 * s, p); } // picture in picture: a part of the top screen
             else { if (live) { p.setColor(HOT); c.drawCircle(cx, cy, h * 0.5f, p); } st.setColor(live ? HOT : col); c.drawCircle(cx, cy, h * 0.82f, st); }
         }
         void card(android.graphics.Canvas c, float l, float t, float r, float b, String title) {
@@ -5144,7 +5228,19 @@ public class ThorGov {
         @Override protected void onDraw(android.graphics.Canvas c) {
             s = Math.min(getWidth() / 1240f, getHeight() / 1080f); hn = 0; cv = c;
             if (galTopV != null && !(tab == 1 && sub == 6)) { Runnable gc = galTopClose; if (gc != null) ui.post(gc); } // v5.6 bug fix: left the Gallery (back to the game, another tab): the top-screen picture goes too
-            float L = 36 * s, R = getWidth() - 36 * s, mid = getWidth() / 2f, split = L + 668 * s; long ms = System.currentTimeMillis();
+            long ms = System.currentTimeMillis(); float W = getWidth(), H = getHeight();
+            if (vFor == null) vLoad();
+            float vk = vMixV; // v5.8: 0 = Thor Manager, 1 = Top screen views, between = cross-fading
+            if (vk > 0) viewsBg(c, W, H, ms);
+            if (vk < 1) { if (vk > 0) c.saveLayerAlpha(0, 0, W, H, Math.round(255 * (1 - vk))); manager(c, ms); if (vk > 0) c.restore(); }
+            if (vOn || vk > 0) { if (vOn) hn = 0; viewsTop(c, W, H, ms, vk); } // once views are picked only their buttons answer
+            drawFly(c, ms); drawBack(c, ms); // over everything, in view coordinates (the button rect is stored as a hit rect)
+            if (vDirty) vApply();
+            if (animUntil > ms + 20 && nextRunAt > ms + 40 && (ms - touchAt < 5000 || vOn && ms - vCtlAt < 6000)) { ui.removeCallbacks(this); ui.postDelayed(this, 16); nextRunAt = ms + 16; } // a spring started in this frame: 60 fps now, not at the next 1 s tick (it crept one step a second)
+        }
+        long nextRunAt;
+        void manager(android.graphics.Canvas c, long ms) {
+            float L = 36 * s, R = getWidth() - 36 * s, mid = getWidth() / 2f;
             c.drawColor(0xFF000000);
             float rise = Math.max(0, 1 - (ms - openAt) / 450f); rise = rise * rise * rise; c.save(); c.translate(0, rise * 48 * s);
             // header: the game on the left, battery / power / time on the right
@@ -5165,14 +5261,14 @@ public class ThorGov {
             float sT = 874 * s, sB = 946 * s, sy = (sT + sB) / 2 + 8 * s;
             if (tab == 1) seg(c, L, sT, R, sB, sy, "Back to monitor", false, 2);
             else { // Game settings, then the game tools (dim without a game)
-                float gw = 400 * s, tw1 = (R - L - gw - 3 * 10 * s) / 3; seg(c, L, sT, L + gw, sB, sy, "Game settings", false, 2);
+                float gw = 330 * s, tw1 = (R - L - gw - 4 * 10 * s) / 4; seg(c, L, sT, L + gw, sB, sy, "Game settings", false, 2); // v5.8: + Views (Top screen views)
                 boolean rpOn = "on".equals(user.getProperty("replay", "off"));
-                String[] tl = {wantPause != paused || pauseBusy ? (wantPause ? "Pausing" : "Resuming") : paused ? "Resume" : "Pause", "Screenshot", rpOn ? "Save clip" : "Replay off"};
-                for (int i = 0; i < 3; i++) { float l = L + gw + 10 * s + i * (tw1 + 10 * s), r = l + tw1; int id = 4 + i; boolean en = game && (i != 0 || sPkg != null), lit = i == 0 && paused, down = pressed == id;
+                String[] tl = {wantPause != paused || pauseBusy ? (wantPause ? "Pausing" : "Resuming") : paused ? "Resume" : "Pause", "Screenshot", rpOn ? "Save clip" : "Replay off", "Views"};
+                for (int i = 0; i < 4; i++) { float l = L + gw + 10 * s + i * (tw1 + 10 * s), r = l + tw1; int id = 4 + i; boolean en = i == 3 || game && (i != 0 || sPkg != null), lit = i == 0 && paused, down = pressed == id;
                     pushPress(c, id, l, sT, r, sB); rr(c, l, sT, r, sB, 20, lit ? ACC : down ? TONAL_DOWN : en ? TONAL : 0xFF0E0E0E, 0);
                     int col = lit ? INK : !en ? MUTE : i == 2 && rpOn ? ORANGE : WHITE; float iw = 24 * s;
                     String t = fit(tl[i], 22, R7, tw1 - iw - 24 * s); float x0 = (l + r) / 2 - (iw + 10 * s + tw(t, 22, R7)) / 2, icy = sy - 8 * s;
-                    tool(c, i == 0 ? (paused ? 'r' : 'p') : i == 1 ? 'c' : 'o', x0 + iw / 2, icy, iw, col, i == 2 && rpOn && en);
+                    tool(c, i == 0 ? (paused ? 'r' : 'p') : i == 1 ? 'c' : i == 3 ? 'v' : 'o', x0 + iw / 2, icy, iw, col, i == 2 && rpOn && en);
                     tx(c, t, x0 + iw + 10 * s, sy, 22, col, R7);
                     c.restore(); if (en) reg(l, sT, r, sB, id); }
             }
@@ -5197,8 +5293,170 @@ public class ThorGov {
                 rr(c, l, t0, l + w, b0, 32, WHITE, 0); tx(c, t, l + 32 * s, (t0 + b0) / 2 + 8 * s, 24, 0xFF000000, R6); c.restore();
             }
             c.restore();
-            drawFly(c, ms); drawBack(c, ms); // over everything, in view coordinates (the button rect is stored as a hit rect)
         }
+
+        // ---------------- Top screen views (v5.8; mirrors: see scInit). vOn = this game shows views in Thor Manager's place, vEdit = the picker
+        boolean vOn, vEdit, vDirty = true, vHint, vSb, vMoved; float vMixV, vAX, vAY, eL, eT, eR, eB; String vFor; long vLoadAt, vCtlAt, vCoverAt, vParN;
+        final List<float[]> vReg = new ArrayList<>(); List<float[]> vBak = new ArrayList<>(); float[][] vDst = new float[0][]; float[] vOrig;
+        final Object[] vm = new Object[5]; final List<Object> vOld = new ArrayList<>(); int vSel = -1, vMode, vCorner; android.graphics.Shader vShade; float vShadeH;
+        static Method vriGet, vriSc;
+        static final float VMIN = 0.05f; // the smallest view: 5% of the top screen each way (~96 x 54 px)
+        static final float[][] VPRE = {{0, 0, .26f, .32f}, {.74f, 0, .26f, .32f}, {0, .68f, .26f, .32f}, {.74f, .68f, .26f, .32f}, {.3f, .3f, .4f, .4f}, {0, 0, 1, 1}};
+        static final String[] VPRE_N = {"Top left", "Top right", "Bottom left", "Bottom right", "Centre", "Whole screen"};
+        static float clamp01(float v) { return Math.max(0, Math.min(1, v)); }
+        static void vFit(float[] r) { r[2] = Math.max(VMIN, Math.min(1, r[2])); r[3] = Math.max(VMIN, Math.min(1, r[3])); r[0] = Math.max(0, Math.min(1 - r[2], r[0])); r[1] = Math.max(0, Math.min(1 - r[3], r[1])); }
+        static List<float[]> vCopy(List<float[]> l) { List<float[]> o = new ArrayList<>(); for (float[] r : l) o.add(r.clone()); return o; }
+        static boolean vSame(float[][] a, float[][] b) { if (a.length != b.length) return false; for (int i = 0; i < a.length; i++) for (int j = 0; j < 4; j++) if (Math.abs(a[i][j] - b[i][j]) > 0.5f) return false; return true; }
+        String vPkg() { String pk = sPkg != null ? sPkg : vis[0]; return pk != null && !isHome(pk) ? pk : null; } // no game: one set for everything else
+        void vLoad() { // views and the last choice (views / Thor Manager) of the game in front; emulators per game (GAME_KEYS)
+            String pk = vPkg(), id = gameMap(pk == null ? "views" : pk + ".views"); if (id.equals(vFor)) return; boolean first = vFor == null; vFor = id;
+            vReg.clear(); vReg.addAll(vParse(user.getProperty(pk == null ? "views" : pk + ".views")));
+            boolean on = !vReg.isEmpty() && "views".equals(user.getProperty(pk == null ? "vmode" : pk + ".vmode"));
+            vEdit = false; vSel = -1; vMode = 0;
+            if (on && first) vMixV = 1; // opened straight onto the views: Thor Manager's own fade-in is enough
+            if (on != vOn) { vOn = on; vCtlAt = on ? System.currentTimeMillis() : 0; vHint = on; }
+            vCoverAt = on ? System.currentTimeMillis() : 0; vDirty = true; kick(); }
+        void vSave() { String pk = vPkg(); reqQ.add(new String[]{pk, "views", vReg.isEmpty() ? "off" : vFormat(vReg)}); reqQ.add(new String[]{pk, "vmode", vOn && !vReg.isEmpty() ? "views" : "off"}); }
+        // 7 Views (Thor Manager), 320-322 the views' buttons, 330-335 presets, 336 remove, 337 clear, 338 cancel, 339 done
+        void vPress(int b) {
+            long now = System.currentTimeMillis();
+            if (b == 7) { vBak = vCopy(vReg); vOn = true; vHint = true; vCtlAt = now; if (vReg.isEmpty()) { vEdit = true; vSel = -1; } else vSave(); }
+            else if (b == 320) { vOn = false; vEdit = false; vCtlAt = 0; vSave(); } // Thor Manager again (remembered for this game)
+            else if (b == 321) { vBak = vCopy(vReg); vEdit = true; vSel = -1; }
+            else if (b == 322) { vCtlAt = 0; dashButton(false); return; } // Hide, as Thor Manager's own Hide
+            else if (b >= 330 && b < 336) { float[] r = VPRE[b - 330].clone(); if (vReg.size() >= 4) { int i = vSel >= 0 ? vSel : 3; vReg.set(i, r); vSel = i; } else { vReg.add(r); vSel = vReg.size() - 1; } }
+            else if (b == 336) { if (vSel >= 0 && vSel < vReg.size()) vReg.remove(vSel); vSel = -1; }
+            else if (b == 337) { vReg.clear(); vSel = -1; }
+            else if (b == 338 || b == 339) { if (b == 338) { vReg.clear(); vReg.addAll(vBak); } vEdit = false; vSel = -1; vMode = 0;
+                if (vReg.isEmpty()) { vOn = false; vCtlAt = 0; } else vCtlAt = now; if (b == 339) vSave(); }
+            if (b == 7 || b == 321 || b == 338 || b == 339) vCoverAt = now; // the new arrangement fades in from black while the mirrors move under it
+            vDirty = true; animUntil = Math.max(animUntil, now + 300); kick(); }
+        void vCmd(String v) { // tests: /dev/tt_views
+            touchAt = System.currentTimeMillis();
+            if (v.startsWith("set ")) { vReg.clear(); vReg.addAll(vParse(v.substring(4))); vSel = -1; vDirty = true; kick(); return; }
+            int id = "on".equals(v) ? 7 : "off".equals(v) ? 320 : "edit".equals(v) ? 321 : "done".equals(v) ? 339 : "cancel".equals(v) ? 338 : "ctl".equals(v) ? -2 : -1;
+            if (id == -2) { vCtlAt = touchAt; kick(); } else if (id >= 0) press(id); }
+        boolean vTouch(android.view.MotionEvent e, int a, int b) {
+            long now = System.currentTimeMillis(); float x = e.getX(), y = e.getY();
+            if (!vEdit) { // the views: a tap anywhere shows or hides the buttons; the buttons themselves work as usual
+                if (b >= 0) { vCtlAt = now; return false; }
+                if (a == 0) { boolean shown = now - vCtlAt < 4000; vCtlAt = shown ? 0 : now; if (shown) vHint = false; kick(); }
+                return true; }
+            float ew = eR - eL, eh = eB - eT;
+            if (a == 0) { vMode = 0; if (b >= 0 || ew <= 0) return false; vAX = x; vAY = y; vMoved = false;
+                if (x < eL || x > eR || y < eT || y > eB) { vSel = -1; kick(); return true; }
+                float hr = 46 * s; // corner handles of the picked view first, then the views (top-most first), then a new view
+                if (vSel >= 0 && vSel < vReg.size()) { float[] r = vReg.get(vSel);
+                    for (int k = 0; k < 4; k++) { float cx = eL + (r[0] + (k % 2) * r[2]) * ew, cy = eT + (r[1] + (k / 2) * r[3]) * eh; if (Math.abs(x - cx) < hr && Math.abs(y - cy) < hr) { vMode = 3; vCorner = k; vOrig = r.clone(); kick(); return true; } } }
+                for (int i = vReg.size() - 1; i >= 0; i--) { float[] r = vReg.get(i);
+                    if (x >= eL + r[0] * ew - 8 * s && x <= eL + (r[0] + r[2]) * ew + 8 * s && y >= eT + r[1] * eh - 8 * s && y <= eT + (r[1] + r[3]) * eh + 8 * s) { vSel = i; vMode = 2; vOrig = r.clone(); kick(); return true; } }
+                if (vReg.size() < 4) { float nx = clamp01((x - eL) / ew), ny = clamp01((y - eT) / eh); vReg.add(new float[]{nx, ny, 0, 0}); vSel = vReg.size() - 1; vMode = 1; vOrig = new float[]{nx, ny}; }
+                else vSel = -1;
+                kick(); return true; }
+            if (vMode == 0) return false;
+            if (vSel < 0 || vSel >= vReg.size()) { vMode = 0; return true; }
+            float dx = (x - vAX) / ew, dy = (y - vAY) / eh; if (Math.abs(x - vAX) + Math.abs(y - vAY) > 14 * s) vMoved = true;
+            float[] r = vReg.get(vSel);
+            if (vMode == 1) { float cx = clamp01((x - eL) / ew), cy = clamp01((y - eT) / eh); r[0] = Math.min(vOrig[0], cx); r[1] = Math.min(vOrig[1], cy); r[2] = Math.abs(cx - vOrig[0]); r[3] = Math.abs(cy - vOrig[1]); }
+            else if (vMode == 2) { r[0] = Math.max(0, Math.min(1 - r[2], vOrig[0] + dx)); r[1] = Math.max(0, Math.min(1 - r[3], vOrig[1] + dy)); }
+            else { // corner 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right; the opposite corner stays put
+                float l = vOrig[0], t = vOrig[1], r2 = vOrig[0] + vOrig[2], b2 = vOrig[1] + vOrig[3];
+                if (vCorner % 2 == 0) l = Math.max(0, Math.min(r2 - VMIN, l + dx)); else r2 = Math.min(1, Math.max(l + VMIN, r2 + dx));
+                if (vCorner < 2) t = Math.max(0, Math.min(b2 - VMIN, t + dy)); else b2 = Math.min(1, Math.max(t + VMIN, b2 + dy));
+                r[0] = l; r[1] = t; r[2] = r2 - l; r[3] = b2 - t; }
+            if (a == 1 || a == 3) { if (vMode == 1) { if (!vMoved || r[2] < VMIN / 2 || r[3] < VMIN / 2) { vReg.remove(vSel); vSel = -1; } else vFit(r); } vMode = 0; }
+            animUntil = Math.max(animUntil, now + 60); kick(); return true; }
+        void vGeom(float W, float H) { // the picker's picture of the top screen, and where each view goes on the bottom screen
+            if (W <= 0) return; topSize(); eL = 24 * s; eR = W - 24 * s; eT = 24 * s; eB = eT + (eR - eL) * topH / topW;
+            if (!vEdit) { float m = 14 * s; float[][] d = vLayout(vReg, topW, topH, m, m, W - m, H - m, 12 * s); if (!vSame(d, vDst)) { vDst = d; vDirty = true; } } }
+        void viewsBg(android.graphics.Canvas c, float W, float H, long ms) { // black with round holes; the mirrors lie under them
+            vGeom(W, H); float rad = 18 * s; android.graphics.Path.Direction cw = android.graphics.Path.Direction.CW;
+            path.reset(); path.setFillType(android.graphics.Path.FillType.EVEN_ODD); path.addRect(0, 0, W, H, cw);
+            if (vEdit) path.addRoundRect(eL, eT, eR, eB, rad, rad, cw); else for (float[] r : vDst) path.addRoundRect(r[0], r[1], r[2], r[3], rad, rad, cw);
+            p.setColor(0xFF000000); c.drawPath(path, p); path.setFillType(android.graphics.Path.FillType.WINDING);
+            float k = vCoverAt == 0 ? 0 : 1 - Math.min(1, (ms - vCoverAt) / 280f);
+            if (k > 0) { animUntil = Math.max(animUntil, ms + 40); p.setColor(alpha(0xFF000000, k * k * (3 - 2 * k)));
+                if (vEdit) c.drawRect(eL, eT, eR, eB, p); else for (float[] r : vDst) c.drawRect(r[0], r[1], r[2], r[3], p); } }
+        void viewsTop(android.graphics.Canvas c, float W, float H, long ms, float vk) {
+            boolean lay = vk < 1; if (lay) c.saveLayerAlpha(0, 0, W, H, Math.round(255 * vk));
+            if (vEdit) editor(c, W, H); else pill(c, W, H, ms);
+            if (lay) c.restore(); }
+        void pill(android.graphics.Canvas c, float W, float H, long ms) { // the views' buttons: a tap shows them, they go after 4 s
+            boolean show = vOn && ms - vCtlAt < 4000; float k = spring(80001, show ? 1000 : 0) / 1000f; if (k <= 0.01f) return;
+            String[] lb = {"Thor Manager", "Edit views", "Hide"}; float fs = 24, pad = 34 * s, h = 82 * s, gap = 6 * s, tot = 12 * s + 2 * gap; float[] w = new float[3];
+            for (int i = 0; i < 3; i++) { w[i] = tw(lb[i], fs, R7) + pad * 2; tot += w[i]; }
+            float b = H - 26 * s + (1 - k) * 36 * s, t = b - h, l = W / 2 - tot / 2;
+            c.saveLayerAlpha(0, H - 230 * s, W, H, Math.round(255 * Math.min(1, k)));
+            if (vShade == null || vShadeH != H) { vShadeH = H; vShade = new android.graphics.LinearGradient(0, H - 230 * s, 0, H, new int[]{0x00000000, 0xB0000000}, null, android.graphics.Shader.TileMode.CLAMP); }
+            p.setShader(vShade); c.drawRect(0, H - 230 * s, W, H, p); p.setShader(null); // keeps the buttons readable over a bright game
+            rr(c, l, t, l + tot, b, h / 2 / s, 0xF2161616, 0xFF2C2C2C);
+            float x = l + 6 * s;
+            for (int i = 0; i < 3; i++) { int id = 320 + i; float sl = x, sr = x + w[i]; pushPress(c, id, sl, t + 6 * s, sr, b - 6 * s);
+                if (i == 0 || pressed == id) rr(c, sl, t + 6 * s, sr, b - 6 * s, (h - 12 * s) / 2 / s, i == 0 ? ACC : TONAL_DOWN, 0);
+                tx(c, lb[i], sl + pad, (t + b) / 2 + 8.5f * s, fs, i == 0 ? INK : WHITE, R7); c.restore();
+                if (vOn && k > 0.6f) reg(sl, t, sr, b, id); x = sr + gap; }
+            if (vHint) { String hs = "Tap the screen to show or hide these buttons"; tx(c, hs, W / 2 - tw(hs, 20, R4) / 2, t - 22 * s, 20, 0xFFBDBDBD, R4); }
+            c.restore(); }
+        void vBtn(android.graphics.Canvas c, float l, float t, float r, float b, String txt, boolean en, int id) {
+            pushPress(c, id, l, t, r, b); rr(c, l, t, r, b, 20, en ? (pressed == id ? TONAL_DOWN : TONAL) : 0xFF0E0E0E, 0);
+            tx(c, txt, (l + r) / 2 - tw(txt, 24, R7) / 2, (t + b) / 2 + 8 * s, 24, en ? WHITE : MUTE, R7); c.restore(); if (en) reg(l, t, r, b, id); }
+        void editor(android.graphics.Canvas c, float W, float H) { // the whole top screen, live; views are drawn on it with a finger
+            float ew = eR - eL, eh = eB - eT, rad = 18 * s; android.graphics.Path.Direction cw = android.graphics.Path.Direction.CW;
+            path.reset(); path.setFillType(android.graphics.Path.FillType.EVEN_ODD); path.addRoundRect(eL, eT, eR, eB, rad, rad, cw); // what isn't picked is dimmed
+            for (float[] r : vReg) if (r[2] > 0 && r[3] > 0) path.addRect(eL + r[0] * ew, eT + r[1] * eh, eL + (r[0] + r[2]) * ew, eT + (r[1] + r[3]) * eh, cw);
+            p.setColor(vReg.isEmpty() ? 0x33000000 : 0x8C000000); c.drawPath(path, p); path.setFillType(android.graphics.Path.FillType.WINDING);
+            st.setColor(0xFF2E2E2E); st.setStrokeWidth(2 * s); c.drawRoundRect(eL, eT, eR, eB, rad, rad, st);
+            float[][] lay = vLayout(vReg, topW, topH, 14 * s, 14 * s, W - 14 * s, H - 14 * s, 12 * s); // for the zoom each view will get
+            for (int i = 0; i < vReg.size(); i++) { float[] r = vReg.get(i); boolean sel = i == vSel; float l = eL + r[0] * ew, t = eT + r[1] * eh, rg = l + r[2] * ew, bt = t + r[3] * eh;
+                st.setColor(sel ? ACC : alpha(WHITE, 0.8f)); st.setStrokeWidth((sel ? 4 : 2.5f) * s); c.drawRect(l, t, rg, bt, st);
+                if (rg - l > 44 * s && bt - t > 44 * s) { String nm = String.valueOf(i + 1); p.setColor(sel ? ACC : 0xD0000000); c.drawCircle(l + 22 * s, t + 22 * s, 15 * s, p); tx(c, nm, l + 22 * s - tw(nm, 19, R7) / 2, t + 29 * s, 19, sel ? INK : WHITE, R7); }
+                if (i < lay.length && r[2] > 0) { String z = String.format(Locale.US, "%.1fx", (lay[i][2] - lay[i][0]) / (r[2] * topW)); float zw = tw(z, 18, R6) + 18 * s;
+                    if (rg - l > zw + 56 * s && bt - t > 48 * s) { rr(c, rg - zw - 8 * s, bt - 36 * s, rg - 8 * s, bt - 8 * s, 14, 0xD0000000, 0); tx(c, z, rg - zw + 1 * s, bt - 15 * s, 18, WHITE, R6); } }
+                if (sel) for (int k = 0; k < 4; k++) { float cx = k % 2 == 0 ? l : rg, cy = k < 2 ? t : bt; p.setColor(0x80000000); c.drawCircle(cx, cy, 17 * s, p); p.setColor(WHITE); c.drawCircle(cx, cy, 13 * s, p); p.setColor(ACC); c.drawCircle(cx, cy, 9 * s, p); } }
+            float pt = eB + 20 * s, pb = pt + 70 * s, pw = (W - 48 * s - 5 * 10 * s) / 6; // quick picks: corners (minimaps), centre, everything
+            for (int i = 0; i < 6; i++) { float l = 24 * s + i * (pw + 10 * s); vBtn(c, l, pt, l + pw, pb, VPRE_N[i], true, 330 + i); }
+            String hint = vReg.isEmpty() ? "Drag on the picture to choose a part of the top screen, or pick one above"
+                : vSel >= 0 && vSel < vReg.size() ? "View " + (vSel + 1) + ": drag it to move it, drag a corner to resize it"
+                : vReg.size() >= 4 ? "4 views is the most: tap one to change it" : "Drag on the picture to add another view, or tap one to change it";
+            tx(c, fit(hint, 22, R4, W - 48 * s), 24 * s, pb + 44 * s, 22, DIM, R4);
+            float sT = 874 * s, sB = 946 * s, mid = W / 2, bt = 960 * s, bb = H - 30 * s, cy = (bt + bb) / 2 + 11 * s;
+            vBtn(c, 24 * s, sT, mid - 6 * s, sB, "Remove view", vSel >= 0 && vSel < vReg.size(), 336);
+            vBtn(c, mid + 6 * s, sT, W - 24 * s, sB, "Clear all", !vReg.isEmpty(), 337);
+            pushPress(c, 338, 24 * s, bt, mid - 8 * s, bb); rr(c, 24 * s, bt, mid - 8 * s, bb, 22, pressed == 338 ? TONAL_DOWN : TONAL, 0);
+            tx(c, "Cancel", (24 * s + mid - 8 * s) / 2 - tw("Cancel", 30, R7) / 2, cy, 30, WHITE, R7); c.restore(); reg(24 * s, bt, mid - 8 * s, bb, 338);
+            String dl = vReg.isEmpty() ? "Done: Thor Manager" : "Done";
+            pushPress(c, 339, mid + 8 * s, bt, W - 24 * s, bb); rr(c, mid + 8 * s, bt, W - 24 * s, bb, 22, ACC, 0);
+            tx(c, dl, (mid + 8 * s + W - 24 * s) / 2 - tw(dl, 30, R7) / 2, cy, 30, INK, R7); c.restore(); reg(mid + 8 * s, bt, W - 24 * s, bb, 339); }
+        Object vParent() throws Exception { // Thor Manager's window surface (the mirrors' parent)
+            if (vriGet == null) vriGet = View.class.getMethod("getViewRootImpl"); Object vri = vriGet.invoke(this); if (vri == null) return null;
+            if (vriSc == null) vriSc = vri.getClass().getMethod("getSurfaceControl"); Object sc = vriSc.invoke(vri); return sc != null && (Boolean) scValid.invoke(sc) ? sc : null; }
+        boolean vAny() { for (Object o : vm) if (o != null) return true; return false; }
+        void vCheck() { // ~1/s: the window's surface was made again (it hides for a screenshot) or standby came or went -> attach again
+            if (!vOn && vMixV <= 0 && !vAny()) return;
+            try { scInit(); Object par = vParent(); long pn = par == null ? 0 : scNative.getLong(par); if (pn != vParN || standby != vSb) vDirty = true; } catch (Throwable t) { vDirty = true; }
+            if (vDirty) vApply(); }
+        void vApply() { // one transaction: mirrors made, moved or dropped to match what's on screen (none in standby)
+            try { scInit(); vGeom(getWidth(), getHeight());
+                boolean want = (vOn || vMixV > 0) && !standby && !gone; Object par = want ? vParent() : null; long pn = par == null ? 0 : scNative.getLong(par);
+                boolean moved = pn != vParN; vParN = pn; vSb = standby;
+                Object t = txNew.newInstance(); boolean any = false;
+                for (int i = 0; i < 5; i++) {
+                    boolean use = par != null && (vEdit ? i == 4 : i < Math.min(vReg.size(), vDst.length));
+                    if (!use) { if (vm[i] != null) { txRemove.invoke(t, vm[i]); vOld.add(vm[i]); vm[i] = null; any = true; } continue; }
+                    boolean fresh = vm[i] == null; if (fresh && (vm[i] = mirrorTop()) == null) { log("views: the top screen mirror was refused"); continue; }
+                    float[] src = i == 4 ? new float[]{0, 0, 1, 1} : vReg.get(i), dst = i == 4 ? new float[]{eL, eT, eR, eB} : vDst[i];
+                    int cl = Math.round(src[0] * topW), ct = Math.round(src[1] * topH), cr = Math.round((src[0] + src[2]) * topW), cb = Math.round((src[1] + src[3]) * topH);
+                    float k = (dst[2] - dst[0]) / Math.max(1, cr - cl);
+                    if (fresh || moved) { txReparent.invoke(t, vm[i], par); txLayer.invoke(t, vm[i], -1); txShow.invoke(t, vm[i]); }
+                    txCrop.invoke(t, vm[i], new android.graphics.Rect(cl, ct, cr, cb)); txMatrix.invoke(t, vm[i], k, 0f, 0f, k); txPos.invoke(t, vm[i], dst[0] - k * cl, dst[1] - k * ct); any = true; }
+                if (any) txApply.invoke(t);
+                for (Object o : vOld) try { scRelease.invoke(o); } catch (Throwable e) { }
+            } catch (Throwable e) { log("views: " + (e instanceof InvocationTargetException ? e.getCause() : e)); }
+            vOld.clear(); vDirty = false; }
+        void vDrop() { // Thor Manager going: the mirrors go with it
+            if (!vAny()) return;
+            try { scInit(); Object t = txNew.newInstance(); for (int i = 0; i < 5; i++) if (vm[i] != null) { txRemove.invoke(t, vm[i]); vOld.add(vm[i]); vm[i] = null; } txApply.invoke(t); for (Object o : vOld) scRelease.invoke(o); } catch (Throwable e) { log("views: " + e); }
+            vOld.clear(); vParN = 0; }
     }
 
     // ---------------- main loop
@@ -5282,6 +5540,7 @@ public class ThorGov {
             if (slow && new File("/dev/tt_pause").delete()) requestPause(!wantPause, "tt_pause"); // `touch /dev/tt_pause` = Pause/Resume (mappable)
             if (slow && new File("/dev/tt_dashtab").exists()) { String v = String.valueOf(read("/dev/tt_dashtab")).trim(); new File("/dev/tt_dashtab").delete(); Dash d = dash; // `echo "1 3" > /dev/tt_dashtab` = Thor Manager page (tab, sub): screenshots/tests (injected taps don't reach it)
                 if (d != null) { String[] a = v.split(" "); d.tab = (int) num(a[0], 0); if (a.length > 1) d.sub = (int) num(a[1], 0); d.kick(); } }
+            if (slow && new File("/dev/tt_views").exists()) { String v = String.valueOf(read("/dev/tt_views")).trim(); new File("/dev/tt_views").delete(); Dash d = dash; if (d != null) ui.post(() -> d.vCmd(v)); } // tests: `echo on|off|edit|done|cancel|ctl > /dev/tt_views`, `echo "set x,y,w,h;..." >` = Top screen views
             if (slow && new File("/dev/tt_dash").delete()) new Thread(() -> toggleDash(null)).start(); // `touch /dev/tt_dash` = the AYN button's Thor Manager toggle
             String top = vis[0], bot = vis[1];
             if (govOn) boostTick(ms, top, limit);
@@ -5648,6 +5907,15 @@ public class ThorGov {
     static void selfTest() {
         { String dump = "Output thread 0x1, name AudioOut_D, tid 1, type 0 (MIXER):\n  Standby: no\n            numTracks=1 writeErrors=0 underruns=64 overruns=2\nOutput thread 0x2, name AudioOut_15:\n  Standby: yes\n            numTracks=0 writeErrors=0 underruns=9 overruns=0\n";
           if (mixUnder(dump) != 64) throw new AssertionError("mixer underruns " + mixUnder(dump)); System.out.println("audio watch ok"); }
+        { List<float[]> r = vParse("0.74,0,0.26,0.32;0,0,1,1;bad;0.5,0.5,0.9,0.9;0.1,0.1,0.01,0.5"); // v5.8 Top screen views: kept per game, laid out on the bottom screen
+          if (r.size() != 2 || !vFormat(r).equals("0.7400,0.0000,0.2600,0.3200;0.0000,0.0000,1.0000,1.0000")) throw new AssertionError("views parse " + vFormat(r));
+          float[][] one = vLayout(r.subList(0, 1), 1920, 1080, 0, 0, 1240, 1080, 12); // a minimap: as wide as the bottom screen, centred
+          if (one.length != 1 || Math.abs(one[0][2] - one[0][0] - 1240) > 1 || Math.abs((one[0][1] + one[0][3]) / 2 - 540) > 1) throw new AssertionError("views one " + Arrays.toString(one[0]));
+          List<float[]> four = vParse("0,0,.5,.5;.5,0,.5,.5;0,.5,.5,.5;.5,.5,.5,.5"); float[][] d4 = vLayout(four, 1920, 1080, 0, 0, 1240, 1080, 12);
+          for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) if (d4[i][0] < d4[j][2] - 0.5f && d4[j][0] < d4[i][2] - 0.5f && d4[i][1] < d4[j][3] - 0.5f && d4[j][1] < d4[i][3] - 0.5f) throw new AssertionError("views overlap " + i + " " + j);
+          for (float[] q : d4) if (q[0] < -0.5f || q[1] < -0.5f || q[2] > 1240.5f || q[3] > 1080.5f) throw new AssertionError("views outside " + Arrays.toString(q));
+          float[][] d3 = vLayout(vParse("0,0,1,1;.74,0,.26,.32;0,.68,.26,.32"), 1920, 1080, 0, 0, 1240, 1080, 12); if (d3[0][2] - d3[0][0] < d3[1][2] - d3[1][0]) throw new AssertionError("views big cell");
+          System.out.println("views layout ok"); }
         { int[] h = new int[251]; h[16] = 990; h[33] = 9; h[100] = 1; if (ftPct(h, 0.99) != 16 || ftPct(h, 0.999) != 33 || ftPct(new int[251], 0.99) != 0) throw new AssertionError("frame time percentiles"); System.out.println("history ok"); } // v5.6 1% / 0.1% lows
         { Properties u0 = user; String p0 = sPkg, g0 = topGame; try { user = new Properties(); user.setProperty("x.emu.flt", "crt"); user.setProperty("x.emu#Game_B.flt", "lcd"); sPkg = "x.emu"; // v5.6 per-game filters
             topGame = "Game A"; String a = fltOf("x.emu"); topGame = "Game B"; String b = fltOf("x.emu"); topGame = null; String c = fltOf("x.emu"), k = fltKey("x.emu"); topGame = "Game B"; String k2 = fltKey("x.emu"), o = fltOf("other.app");
@@ -5842,6 +6110,9 @@ public class ThorGov {
                   curHz = 120; vsync = P1; long[][] f60 = fr.apply(new long[]{2 * P1}, new long[]{P1});
                   if (look.apply(f60, 100000L) != 0 || look.apply(f60, 101000L) != 60) throw new RuntimeException("hz: locked 60 at 120 not switched");
                   long[][] f30 = fr.apply(new long[]{4 * P1}, new long[]{P1}); hzVote = 0; if (look.apply(f30, 100500L) != 0 || look.apply(f30, 101400L) != 60) throw new RuntimeException("hz: locked 30 at 120 not switched");
+                  { long[][] fj = fr.apply(new long[]{P1, 2 * P1, 3 * P1, 2 * P1}, new long[]{P1}); hzVote = 0; j60At = 0;
+                    if (look.apply(fj, 102000L) != 0 || look.apply(fj, 104000L) != 0 || look.apply(fj, 107000L) != 0 || look.apply(fj, 108000L) != 60) throw new RuntimeException("hz: unevenly paced 60 at 120 not switched");
+                    long[][] f80 = fr.apply(new long[]{P1, 2 * P1}, new long[]{P1}); hzVote = 0; j60At = 0; if (look.apply(f80, 102000L) != 0 || look.apply(f80, 108000L) != 0 || look.apply(f80, 109000L) != 0) throw new RuntimeException("hz: 80 fps sent to 60"); hzVote = 0; j60At = 0; }
                   autoSwitch(60, 101000L); if (curHz != 60 || !"1".equals(learn.getProperty("x.test.t60")) || autoStart("x.test") != 60) throw new RuntimeException("hz: 60 not applied/learned");
                   // 60 Hz, same game capped (frames shown at once) -> stays
                   vsync = P2; hzSetNs = 0; long[][] c60 = fr.apply(new long[]{P2}, new long[]{P2 / 3});
@@ -5850,6 +6121,11 @@ public class ThorGov {
                   long[][] bp = fr.apply(new long[]{P2}, new long[]{2 * P2});
                   if (look.apply(bp, 120000L) != 0 || look.apply(bp, 121000L) != 120) throw new RuntimeException("hz: held-back game kept at 60");
                   autoSwitch(120, 121000L); if (curHz != 120 || autoStart("x.test") != 120) throw new RuntimeException("hz: 120 not applied/learned");
+                  // ...but still every 2nd refresh at 120 = it was an emulator's buffering: straight back to 60, queue rule off for it
+                  if (qProbeAt != 121000L) throw new RuntimeException("hz: queue switch not marked as a probe");
+                  vsync = P1; hzSetNs = 0; if (look.apply(f60, 122000L) != 0 || look.apply(f60, 123000L) != 60 || !"1".equals(learn.getProperty("x.test.noq"))) throw new RuntimeException("hz: buffering emulator not sent back to 60");
+                  curHz = 60; vsync = P2; hzVote = 0; if (look.apply(bp, 124000L) != 0 || look.apply(bp, 125000L) != 0) throw new RuntimeException("hz: queue rule still on after it was disproved");
+                  curHz = 120; vsync = P1; learn.remove("x.test.noq"); qProbeAt = 0; hzVote = 0;
                   // 120 Hz: 120 fps, 90 fps mix, a 45 fps struggle, a loading trickle -> all stay 120
                   vsync = P1; hzSetNs = 0;
                   for (long[] g : new long[][]{{P1}, {P1, 2 * P1}, {2 * P1, 3 * P1}, {3 * P1}, {P1 * 12}}) { long[][] x = fr.apply(g, new long[]{P1}); if (look.apply(x, 130000L) != 0 || look.apply(x, 131000L) != 0) throw new RuntimeException("hz: 120 content dropped (gap " + g[0] / 1000 + " us)"); }
@@ -5863,7 +6139,7 @@ public class ThorGov {
                   // flapping: a 3rd switch in 90 s holds 120
                   autoReset(0); autoSwitch(60, 200000L); autoSwitch(120, 210000L); curHz = 120; autoSwitch(60, 220000L); if (curHz != 120 || hzHoldUntil <= 220000L) throw new RuntimeException("hz: flapping not held");
                   sKey = k0; curHz = c1; vsync = v0; frames = f0; lats = l0; hzSetNs = ns0; testFrames = null; sLayer = sl0; autoReset(0);
-                  learn.remove("x.test.t60"); learn.remove("x.test.t120"); save(learn, D + "/gov_learn.prop"); System.out.println("adaptive hz ok"); }
+                  learn.remove("x.test.t60"); learn.remove("x.test.noq"); learn.remove("x.test.t120"); save(learn, D + "/gov_learn.prop"); System.out.println("adaptive hz ok"); }
                 { // Peanuts Native: an app on its own screens, a game only in GameActivity; its game picks its own Hz; emulator menus are apps
                   boolean pp = pnPlaying; String[] vp = visPkg.clone(), vc = visCls.clone(); long pm = pnMt; String pi = pnId, pnm = pnName;
                   pnPlaying = false; if (!launcher(PN) || gameLike(PN) || idleHz(PN) != baseHz) throw new RuntimeException("peanuts: its library counted as a game");

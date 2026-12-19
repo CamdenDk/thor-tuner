@@ -237,8 +237,14 @@ public class MainActivity extends Activity {
         // v5.6: links in the page (GitHub issues for error reports, Ko-fi in About) open in the browser; only these two places
         @JavascriptInterface
         public boolean open(final String u) {
-            if (u == null || !(u.startsWith("https://github.com/CamdenDk/thor-tuner/") || u.equals("https://ko-fi.com/camdendk"))) return false;
+            if (u == null || !(u.startsWith("https://github.com/CamdenDk/thor-tuner/") || u.equals("https://ko-fi.com/camdendk") || u.equals("https://buymeacoffee.com/camdendk"))) return false;
             web.post(() -> { try { startActivity(new android.content.Intent("android.intent.action.VIEW", android.net.Uri.parse(u)).addFlags(0x10000000)); } catch (Throwable t) { } });
+            return true;
+        }
+        // About > Share Thor Tuner: Android share sheet with a fixed text + the repo link (no page-supplied text)
+        @JavascriptInterface
+        public boolean shareApp() {
+            web.post(() -> { try { startActivity(android.content.Intent.createChooser(new android.content.Intent("android.intent.action.SEND").setType("text/plain").putExtra("android.intent.extra.TEXT", "Thor Tuner: free all-in-one tuning for the AYN Thor, no root needed. https://github.com/CamdenDk/thor-tuner"), "Share Thor Tuner").addFlags(0x10000000)); } catch (Throwable t) { } });
             return true;
         }
         // the crash-log setting is shown only once there is a report inbox to send to
