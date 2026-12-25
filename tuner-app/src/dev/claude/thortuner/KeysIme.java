@@ -16,34 +16,53 @@ import java.io.File;
 
 // Thor Keys: the soft keyboard on the bottom screen. The IME's own window on the top screen is 0 px tall, so the app or
 // game keeps its whole screen; the keys are an overlay on the bottom display that never takes focus, so the app on top
-// keeps the text field and its input connection. files/kb_up exists while it is up: ThorGov hides Thor Manager then.
+// keeps the text field and its input connection. It has its own process (manifest) and asks the text field questions only from a
+// worker thread: in the app's process a question to the app's own text fields waited for the very thread it blocked, 2 s each, and
+// Android closed the app ("isn't responding", crash 2026-12-25). files/kb_up exists while it is up: ThorGov hides Thor Manager then.
 public class KeysIme extends InputMethodService {
-    WindowManager wm; Keys keys; File flag;
+    WindowManager wm; Keys keys; File flag; boolean docked;
+    final java.util.concurrent.ExecutorService ask = java.util.concurrent.Executors.newSingleThreadExecutor();
+    final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    final Runnable off = this::hide;
 
-    @Override public void onCreate() { super.onCreate(); flag = new File(getFilesDir(), "kb_up"); flag.delete(); }
+    @Override public void onCreate() {
+        super.onCreate(); flag = new File(getFilesDir(), "kb_up"); flag.delete();
+        // same crash log as the app: MainActivity hands crash.txt to the module at its next start
+        final File log = new File(getFilesDir(), "crash.txt"); final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((th, e) -> {
+            try (java.io.FileOutputStream o = new java.io.FileOutputStream(log, true)) { java.io.StringWriter w = new java.io.StringWriter(); e.printStackTrace(new java.io.PrintWriter(w)); o.write(("keyboard crash: " + w + "\n").getBytes("UTF-8")); } catch (Throwable t) { }
+            if (prev != null) prev.uncaughtException(th, e); });
+    }
     @Override public View onCreateInputView() { return new Zero(this); }
     @Override public boolean onEvaluateFullscreenMode() { return false; } // landscape top screen: never the full-screen extract view
     @Override public void onStartInputView(EditorInfo ei, boolean restarting) { super.onStartInputView(ei, restarting); show(ei); }
-    @Override public void onFinishInputView(boolean finishing) { hide(); super.onFinishInputView(finishing); }
-    @Override public void onDestroy() { hide(); super.onDestroy(); }
+    @Override public void onFinishInputView(boolean finishing) { main.removeCallbacks(off); main.postDelayed(off, 120); super.onFinishInputView(finishing); } // moving to the next field: no flicker
+    @Override public void onDestroy() { main.removeCallbacks(off); hide(); ask.shutdownNow(); super.onDestroy(); }
 
     void show(EditorInfo ei) {
+        main.removeCallbacks(off);
+        if (keys != null && !docked && !keys.isAttachedToWindow()) hide(); // the bottom display went away and took the window with it
         if (keys == null) {
-            Display d = bottom(); if (d == null) return;
-            Context c = createDisplayContext(d);
-            wm = (WindowManager) c.getSystemService("window");
-            Keys k = new Keys(c, this);
-            // APPLICATION_OVERLAY; NOT_FOCUSABLE | LAYOUT_IN_SCREEN | LAYOUT_NO_LIMITS | HARDWARE_ACCELERATED; opaque
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(-1, -1, 2038, 8 | 256 | 512 | 0x01000000, -1);
-            lp.setTitle("ThorKeys");
-            try { wm.addView(k, lp); keys = k; } catch (Throwable t) { return; } // no overlay permission: nothing shown
+            Keys k = null;
+            try {
+                Display d = bottom(); Context c = d == null ? null : createDisplayContext(d);
+                if (c != null) {
+                    wm = (WindowManager) c.getSystemService("window"); k = new Keys(c, this);
+                    // APPLICATION_OVERLAY; NOT_FOCUSABLE | LAYOUT_IN_SCREEN | LAYOUT_NO_LIMITS | HARDWARE_ACCELERATED; opaque
+                    WindowManager.LayoutParams lp = new WindowManager.LayoutParams(-1, -1, 2038, 8 | 256 | 512 | 0x01000000, -1);
+                    lp.setTitle("ThorKeys"); wm.addView(k, lp); docked = false;
+                }
+            } catch (Throwable t) { k = null; }
+            if (k == null) { k = new Keys(this, this); k.dock = true; docked = true; setInputView(k); } // no bottom screen or no overlay permission: keys on the top screen, never no keyboard at all
+            keys = k;
         }
         keys.setMode(ei);
-        try { flag.createNewFile(); } catch (Exception e) { }
+        if (!docked) try { flag.createNewFile(); } catch (Exception e) { }
     }
     void hide() {
         Keys k = keys; keys = null;
-        if (k != null) try { wm.removeView(k); } catch (Throwable t) { }
+        if (k != null) { k.gone(); try { if (docked) setInputView(new Zero(this)); else wm.removeViewImmediate(k); } catch (Throwable t) { } }
+        docked = false;
         if (flag != null) flag.delete();
     }
     Display bottom() { // the Thor's second panel: the first presentation display
@@ -74,11 +93,11 @@ public class KeysIme extends InputMethodService {
         {null, null, null, null}};
 
     static class Keys extends View {
-        static final int BLACK = 0xFF000000, WHITE = 0xFFFFFFFF, LINE = 0xFF2C2C2C, MUTE = 0xFF7A7A7A;
+        static final int BLACK = 0xFF000000, WHITE = 0xFFF4F4F5, MUTE = 0xFF74747C, KEY = 0xFF19191B, FN = 0xFF101011, EDGE = 0xFF343438, EDGE_FN = 0xFF29292B; // the app's design system: filled keys, lit on their top edge
         final KeysIme ime; final Paint p = new Paint(); final Typeface tf = Typeface.create(Typeface.DEFAULT, 500, false);
         final float[][] kx = new float[64][]; final String[] kl = new String[64]; int n = -1;
         final int[] down = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1}; // pointer id -> key
-        int layer, inputType, action; boolean shift, caps, multi, secret; long shiftAt; String preview = "", hint = "";
+        volatile int asked; int layer, inputType, action; boolean dock, capNext, shift, caps, multi, secret; long shiftAt; String preview = "", hint = "";
         final Runnable rep = new Runnable() { public void run() { ime.sendDownUpKeyEvents(67); refresh(); postDelayed(this, 50); } };
 
         Keys(Context c, KeysIme ime) { super(c); this.ime = ime; p.setAntiAlias(true); p.setTypeface(tf); p.setTextAlign(Paint.Align.CENTER); }
@@ -92,16 +111,27 @@ public class KeysIme extends InputMethodService {
             int opt = ei == null ? 0 : ei.imeOptions;
             action = (opt & 0x40000000) != 0 ? 0 : opt & 0xff; // IME_FLAG_NO_ENTER_ACTION: plain enter
             hint = ei == null || ei.hintText == null ? "" : ei.hintText.toString();
-            caps = false; n = -1; refresh(); autoShift();
+            caps = false; shift = false; preview = ""; n = -1; java.util.Arrays.fill(down, -1); removeCallbacks(rep); autoShift();
         }
         InputConnection ic() { return ime.getCurrentInputConnection(); }
-        void autoShift() { if (caps || layer != 0) return; InputConnection c = ic(); shift = c != null && c.getCursorCapsMode(inputType) != 0; invalidate(); }
-        void refresh() {
-            InputConnection c = ic(); CharSequence t = c == null ? null : c.getTextBeforeCursor(80, 0);
-            String s = t == null ? "" : t.toString(); int nl = s.lastIndexOf('\n'); if (nl >= 0) s = s.substring(nl + 1);
-            if (secret) { StringBuilder b = new StringBuilder(); for (int i = 0; i < s.length(); i++) b.append('•'); s = b.toString(); }
-            preview = s; invalidate();
+        void autoShift() { query(true); }
+        void refresh() { query(false); }
+        void gone() { asked++; removeCallbacks(rep); }
+        // the text before the cursor (preview line) and, with sh, whether a capital comes next. Answers come back later; only the newest counts
+        void query(final boolean sh) {
+            invalidate(); final InputConnection c = ic(); if (c == null) { preview = ""; return; }
+            final int id = ++asked, type = inputType; final boolean hide = secret, cap = sh || capNext; capNext = cap;
+            try { ime.ask.execute(() -> {
+                if (id != asked) return;
+                String s = ""; boolean up = false;
+                try { CharSequence t = c.getTextBeforeCursor(80, 0); s = t == null ? "" : t.toString(); up = cap && c.getCursorCapsMode(type) != 0; } catch (Throwable t) { }
+                int nl = s.lastIndexOf('\n'); if (nl >= 0) s = s.substring(nl + 1);
+                if (hide) { StringBuilder b = new StringBuilder(); for (int i = 0; i < s.length(); i++) b.append('•'); s = b.toString(); }
+                final String text = s; final boolean u = up;
+                ime.main.post(() -> { if (id != asked) return; preview = text; if (cap) { capNext = false; if (!caps && layer == 0) shift = u; } invalidate(); });
+            }); } catch (java.util.concurrent.RejectedExecutionException e) { }
         }
+        @Override protected void onMeasure(int w, int h) { if (dock) setMeasuredDimension(w & 0x3fffffff, (int) (getResources().getDisplayMetrics().heightPixels * 0.55f)); else super.onMeasure(w, h); }
         String enterLabel() { switch (action) { case 2: return "Go"; case 3: return "Search"; case 4: return "Send"; case 5: return "Next"; case 6: return "Done"; case 7: return "Back"; default: return "⏎"; } }
 
         @Override protected void onSizeChanged(int w, int h, int ow, int oh) { n = -1; }
@@ -135,25 +165,33 @@ public class KeysIme extends InputMethodService {
             String s = preview.isEmpty() ? hint : preview + "▏"; p.setColor(preview.isEmpty() ? MUTE : WHITE);
             float avail = W - bar * 1.4f - bar * 0.3f; while (s.length() > 1 && p.measureText(s) > avail) s = s.substring(1);
             c.drawText(s, bar * 0.3f, bar / 2 - (p.ascent() + p.descent()) / 2, p);
-            p.setColor(LINE); c.drawRect(0, bar - 2, W, bar, p);
             p.setTextAlign(Paint.Align.CENTER);
             for (int i = 0; i < n; i++) {
                 float[] k = kx[i]; String l = kl[i]; boolean on = held(i) || l.equals(SHIFT) && (shift || caps);
                 float rad = (k[3] - k[1]) * 0.18f;
                 if (!l.equals(HIDE)) {
-                    p.setStyle(on ? Paint.Style.FILL : Paint.Style.STROKE); p.setStrokeWidth(2); p.setColor(on ? WHITE : LINE);
-                    c.drawRoundRect(k[0], k[1], k[2], k[3], rad, rad, p);
+                    boolean fn = l.length() > 1 || l.equals(SHIFT) || l.equals(BACK) || l.equals(ENTER) || l.equals(LEFT) || l.equals(RIGHT); // keys that don't type sit a shade lower
+                    p.setColor(on ? WHITE : fn ? EDGE_FN : EDGE); c.drawRoundRect(k[0], k[1], k[2], k[3] - 2, rad, rad, p);
+                    if (!on) { p.setColor(fn ? FN : KEY); c.drawRoundRect(k[0], k[1] + 1.5f, k[2], k[3], rad, rad, p); }
                 }
-                p.setStyle(Paint.Style.FILL);
                 String t = l.equals(ENTER) ? enterLabel() : l.equals(SPACE) ? "" : l.equals(SHIFT) && caps ? "⇪" : l.length() == 1 && (shift || caps) && layer == 0 ? l.toUpperCase() : l;
                 boolean word = t.length() > 1; float kh = k[3] - k[1];
                 p.setTextSize(word ? kh * 0.28f : kh * 0.42f); p.setColor(on ? BLACK : l.equals(HIDE) ? MUTE : WHITE);
-                c.drawText(t, (k[0] + k[2]) / 2, (k[1] + k[3]) / 2 - (p.ascent() + p.descent()) / 2, p);
+                float cx = (k[0] + k[2]) / 2, cy = (k[1] + k[3]) / 2, max = (k[2] - k[0]) * 0.74f, w = p.measureText(t);
+                if (l.equals(SHIFT) || l.equals(LEFT) || l.equals(RIGHT) || l.equals(HIDE)) { icon(c, l, cx, cy, kh); continue; }
+                if (word && w > max) p.setTextSize(kh * 0.28f * max / w); // "Search" stays inside its key
+                c.drawText(t, cx, cy - (p.ascent() + p.descent()) / 2, p);
             }
+        }
+        void icon(Canvas c, String l, float x, float y, float kh) { // arrows as even, centred strokes (the font's are thin and sit low)
+            float a = kh * 0.14f, h = kh * 0.1f; p.setStrokeWidth(kh * 0.036f); p.setStrokeCap(Paint.Cap.ROUND);
+            if (l.equals(HIDE)) { c.drawLine(x - h, y - h / 2, x, y + h / 2, p); c.drawLine(x, y + h / 2, x + h, y - h / 2, p); }
+            else if (l.equals(SHIFT)) { c.drawLine(x, y - a, x, y + a, p); c.drawLine(x, y - a, x - h, y - a + h, p); c.drawLine(x, y - a, x + h, y - a + h, p); if (caps) c.drawLine(x - h, y + a + h * 0.7f, x + h, y + a + h * 0.7f, p); }
+            else { float d = l.equals(LEFT) ? -1 : 1; c.drawLine(x - a, y, x + a, y, p); c.drawLine(x + d * a, y, x + d * (a - h), y - h, p); c.drawLine(x + d * a, y, x + d * (a - h), y + h, p); }
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
-            int a = e.getActionMasked();
+            int a = e.getActionMasked(); if (n < 0) layout(); // a tap before the first draw was lost
             if (a == 0 || a == 5) { // a finger down: the key lights up; backspace fires now and repeats while held
                 int i = e.getActionIndex(), id = e.getPointerId(i); if (id >= down.length) return true;
                 int k = hit(e.getX(i), e.getY(i)); down[id] = k;
@@ -170,30 +208,32 @@ public class KeysIme extends InputMethodService {
             } else if (a == 3) { java.util.Arrays.fill(down, -1); removeCallbacks(rep); invalidate(); }
             return true;
         }
+        // another set of keys: fingers still down belong to the old set (their key numbers typed something else)
+        void layer(int l) { layer = l; java.util.Arrays.fill(down, -1); removeCallbacks(rep); layout(); invalidate(); }
         void release(String l) {
             InputConnection c = ic();
             switch (l) {
                 case BACK: removeCallbacks(rep); autoShift(); return;
                 case HIDE: ime.requestHideSelf(0); return;
-                case SHIFT: long now = System.currentTimeMillis();
+                case SHIFT: capNext = false; asked++; long now = System.currentTimeMillis();
                     if (caps) { caps = false; shift = false; } else if (shift && now - shiftAt < 400) caps = true; else shift = !shift;
                     shiftAt = now; invalidate(); return;
-                case SYM: layer = 1; n = -1; invalidate(); return;
-                case MORE: layer = 2; n = -1; invalidate(); return;
-                case ABC: layer = 0; n = -1; autoShift(); invalidate(); return;
+                case SYM: layer(1); return;
+                case MORE: layer(2); return;
+                case ABC: layer(0); autoShift(); return;
                 case LEFT: ime.sendDownUpKeyEvents(21); refresh(); return;
                 case RIGHT: ime.sendDownUpKeyEvents(22); refresh(); return;
                 case ENTER:
                     if (c == null) return;
                     // the field's action wins even on multi-line fields (Play Store search is multi-line + SEARCH); action is 0 when NO_ENTER_ACTION
                     if (action < 2) { if (multi) c.commitText("\n", 1); else ime.sendDownUpKeyEvents(66); } else if (!c.performEditorAction(action)) ime.sendDownUpKeyEvents(66);
-                    refresh(); autoShift(); return;
+                    autoShift(); return;
             }
             if (c == null) return;
             String t = layer == 0 && (shift || caps) ? l.toUpperCase() : l;
             c.commitText(t, 1);
             if (shift && !caps) shift = false;
-            refresh(); if (l.equals(SPACE) || l.equals(".")) autoShift();
+            capNext = false; if (l.equals(SPACE) || l.equals(".")) autoShift(); else refresh();
         }
     }
 }

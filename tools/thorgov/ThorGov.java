@@ -131,6 +131,23 @@ public class ThorGov {
     static final Object saveLock = new Object();
 
     // ---------------- binder services (hidden APIs through reflection; app_process has no hidden-API limits)
+    // Android's system process restarted (a crash in it takes every app down, but not us): each binder we hold is dead for good, so Thor
+    // Manager, Auto Hz and the standby would stay broken until a reboot. Leave; tt.sh _gov starts a fresh daemon once Android is up (exit 5)
+    static void watchSystem(String service) {
+        try {
+            Class<?> dr = Class.forName("android.os.IBinder$DeathRecipient");
+            Object r = java.lang.reflect.Proxy.newProxyInstance(dr.getClassLoader(), new Class<?>[]{dr}, (p, m, a) -> {
+                if (m.getName().equals("binderDied")) systemDied();
+                return m.getName().equals("hashCode") ? (Object) 5 : m.getName().equals("equals") ? (Object) (p == a[0]) : m.getName().equals("toString") ? "sysdeath" : null; });
+            Class.forName("android.os.IBinder").getMethod("linkToDeath", dr, int.class).invoke(svc(service), sysDeath = r, 0);
+        } catch (Throwable t) { log("system watch failed: " + t); }
+    }
+    static Object sysDeath; // kept: a collected recipient never fires
+    static void systemDied() {
+        log("Android restarted (its system process died): starting again with it");
+        Thread k = new Thread(() -> { try { Thread.sleep(4000); } catch (InterruptedException e) { } Runtime.getRuntime().halt(5); }, "halt"); k.setDaemon(true); k.start(); // the exit hooks talk to dead services: never hang in them
+        System.exit(5);
+    }
     static Object svc(String n) throws Exception { return Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, n); }
     static Object sf, wms, power, atm; static volatile int topTaskId = -1;
     // dumpAsync + pipe: the service writes, then closes its end, so reading to EOF never deadlocks on a full pipe
@@ -541,7 +558,7 @@ public class ThorGov {
         int lvl() { return cap - park; }
         int undoCap, undoPark; long probeAt, bigFailAt; // where a raise / extra step down started (undone together)
         int vFail; long vNext; String kErr; // applyCaps read-back: writes in a row the kernel didn't take, next retry, what it reads instead (null = applied)
-        boolean refused() { return kErr != null && vFail >= 2; } // one miss is a race (pservice re-applies its floor every ~10 s, the perf HAL's launch boost): the retry fixes it
+        boolean refused() { return kErr != null && vFail >= 2 && !kErr.startsWith("min"); } // one miss is a race (pservice re-applies its floor every ~10 s, the perf HAL's launch boost): the retry fixes it
         int heavyLvl = Integer.MIN_VALUE, lightLvl = Integer.MIN_VALUE; // scene profiles: lowest levels that held fps in demanding areas / elsewhere
         // core parking (Qualcomm core_ctl pauses cores; the scheduler stops using them): park = cores paused, a step below the lowest clock
         String cc; int park, maxPark, ccMin0, parkWritten = -1;
@@ -551,6 +568,11 @@ public class ThorGov {
         double obsF, obsPrev; long obsAt; // highest clock it really ran at (avg per sample) this 10 s window and the last: what the game needs
         void obs(double fr, long ms) { if (ms - obsAt >= 10000) { obsPrev = obsAt == 0 ? fr * 99 : obsF; obsF = 0; obsAt = ms; } obsF = Math.max(obsF, fr); }
         double ran() { return Math.max(obsF, obsPrev); }
+        // the most work (load x clock) seen in the last 5-10 s: one 250 ms sample is no measure of a spiky load. 42 of 137 "light load"
+        // jumps lagged within 10 s (log 18-22 Dec 2026): sized by a quiet sample, the next heavy frame didn't fit
+        double wkF, wkPrev; long wkAt;
+        void work(double hz, long ms) { if (ms < wkAt || ms - wkAt >= 5000) { wkPrev = ms < wkAt || ms - wkAt >= 10000 ? 0 : wkF; wkF = 0; wkAt = ms; } wkF = Math.max(wkF, hz); }
+        double peakWork() { return Math.max(wkF, wkPrev); }
         int ranIdx() { return obsPrev <= 0 || obsPrev > f[top] * 2 ? top : Math.min(top, idxAtLeast((long) ran()) + 1); } // 1 step over what it really ran at (top until one full window)
         int coolIdx() { if (coolI < 0) { coolI = 0; for (int k = 0; k <= top; k++) if (f[k] <= f[top] * 0.65) coolI = k; } return coolI; } // Cool = at most ~65% of the top clock
         boolean pinned() { return "max".equals(domMode(this)); }
@@ -604,15 +626,16 @@ public class ThorGov {
     // A CPU policy's scaling_max/min read back the limits in force (all QoS requests merged), not what was written:
     // max below our cap = another limit holds it lower (kernel thermal, fine); above = our cap isn't in force.
     // min is clamped to max, so under a lower thermal max it reads that max, not our floor.
+    static boolean capOk(long kMax, long wMax) { return kMax > 0 && kMax <= wMax; } // the cap itself: a raised minimum under it (the kernel's touch boost) is put back too, but nothing was refused
     static boolean cpuOk(long kMax, long kMin, long wMax, long wMin) { return kMax > 0 && kMax <= wMax && kMin == Math.min(wMin, kMax); }
     // null = the kernel enforces cap step c with floor step mi (and the parked cores); else what it reads instead
     static String kErr(Dom d, int c, int mi) {
         if (d.gpu) {
             long mx = num(read(KGSL + "max_pwrlevel"), -1), mn = num(read(KGSL + "min_pwrlevel"), -1); int lv = d.f.length - 1 - c, mlv = d.f.length - 1 - mi;
-            return mx == lv && mn == mlv ? null : "max_pwrlevel " + mx + " min_pwrlevel " + mn + " (want " + lv + "/" + mlv + ")";
+            return mx == lv && mn == mlv ? null : (mx == lv ? "min raised: " : "") + "max_pwrlevel " + mx + " min_pwrlevel " + mn + " (want " + lv + "/" + mlv + ")";
         }
         String p = CPUF + d.cpus[0]; long kx = num(read(p + "/scaling_max_freq"), -1), kn = num(read(p + "/scaling_min_freq"), -1);
-        if (!cpuOk(kx, kn, d.f[c], d.f[mi])) return "max " + kx / 1000 + " min " + kn / 1000 + " MHz (want " + d.f[c] / 1000 + "/" + d.f[mi] / 1000 + ")";
+        if (!cpuOk(kx, kn, d.f[c], d.f[mi])) return (capOk(kx, d.f[c]) ? "min raised: " : "") + "max " + kx / 1000 + " min " + kn / 1000 + " MHz (want " + d.f[c] / 1000 + "/" + d.f[mi] / 1000 + ")";
         if (d.cc != null && d.parkWritten > 0) { long m = num(read(d.cc + "max_cpus"), -1); if (m != d.cpus.length - d.parkWritten) return "max_cpus " + m + " (want " + (d.cpus.length - d.parkWritten) + ")"; }
         return null;
     }
@@ -667,8 +690,8 @@ public class ThorGov {
             // verify: a cap is only "applied" once the kernel reads it back (the log and Thor Manager say so otherwise)
             String e = kErr(d, c, mi);
             if (e == null) { if (d.refused()) log(d.name + " " + d.mhz() + " MHz in force again after " + d.vFail + " refused writes"); d.vFail = 0; d.vNext = 0; }
-            else { d.vFail++; d.vNext = now + Math.min(10000, 250L << Math.min(d.vFail, 6));
-                if (d.vFail == 2 || d.vFail % 30 == 0) log(d.name + " cap " + d.mhz() + " MHz not in force: kernel reads " + e + " (" + d.vFail + "x, retrying)"); }
+            else { if (d.kErr != null && d.kErr.startsWith("min") != e.startsWith("min")) d.vFail = 0; d.vFail++; d.vNext = now + Math.min(10000, 250L << Math.min(d.vFail, 6));
+                if (!e.startsWith("min") && (d.vFail == 2 || d.vFail % 30 == 0)) log(d.name + " cap " + d.mhz() + " MHz not in force: kernel reads " + e + " (" + d.vFail + "x, retrying)"); }
             d.kErr = e;
         }
         if (clocksOwned && num(read(DDR), 0) != 547000) write(DDR, 547000); // pservice re-pins it after boot
@@ -781,7 +804,7 @@ public class ThorGov {
         for (String l : lines(D + "/bottom_keep.txt")) { l = l.trim(); if (!l.isEmpty() && !l.startsWith("#")) keepBottom.add(l); }
         for (String l : lines(D + "/gov_hz.txt")) { String[] kv = l.trim().split("\\s*=\\s*"); if (kv.length == 2 && !l.startsWith("#")) forced.put(kv[0], kv[1]); }
         for (String l : lines(D + "/gov_exclude.txt")) { l = l.trim(); if (!l.isEmpty() && !l.startsWith("#")) home.add(l); }
-        learn = props(D + "/gov_learn.prop"); Properties up = props(D + "/gov_user.prop"); if (botMigrate(up)) { save(up, D + "/gov_user.prop"); log("bottom brightness: saved values moved to the panel's own scale"); } user = new GameProps(up);
+        learn = props(D + "/gov_learn.prop"); for (Object k : new ArrayList<>(learn.keySet())) if (((String) k).contains(".jump.")) learn.remove(k); /* 6.0: counted with the old jump sizing */ Properties up = props(D + "/gov_user.prop"); if (botMigrate(up)) { save(up, D + "/gov_user.prop"); log("bottom brightness: saved values moved to the panel's own scale"); } user = new GameProps(up);
     }
     // the rate for this game: your Thor Manager game-settings choice, else the Thor Tuner list, else the system rate untouched
     // (never a rate of its own: old learned .hz values and the 60 default switched games the user never set)
@@ -845,13 +868,15 @@ public class ThorGov {
     }
     // Thor Keys guard: with bottom_keys on, Thor Keys must stay the keyboard. Android resets the keyboard when the app updates, and
     // other apps (Cocoon) can claim it; tt.sh only set it at boot, so the keyboard silently became the top-screen one.
-    static final String KEYS_IME = "dev.claude.thortuner/.KeysIme"; static int keysFixes; static long keysFixAt;
+    static final String KEYS_IME = "dev.claude.thortuner/.KeysIme"; static int keysFixes; static long keysFixAt, keysAt;
     static String getSec(String k) {
         try { String v = setting("GET_secure", k, null); return v == null ? "" : v; }
         catch (Throwable e) { setCall = null; return sh("settings get secure " + k).trim(); }
     }
     static void keysGuard() {
         try {
+            // force-stopped while typing (recent apps): nobody cleared the flag and Thor Manager stayed hidden
+            if (kbUp && sh("pidof dev.claude.thortuner:keys").trim().isEmpty()) { new File(KB_DIR, "kb_up").delete(); kbSet(false); }
             String cur = getSec("default_input_method").trim(); if (cur.isEmpty() || "null".equals(cur) || cur.equals(KEYS_IME)) return;
             long ms = System.currentTimeMillis(); if (ms - keysFixAt > 600000) keysFixes = 0;
             if (keysFixes >= 5) return; // something keeps taking it back: stop fighting for 10 min
@@ -905,7 +930,7 @@ public class ThorGov {
     // domain); aperture, shadow mask, soft CRT, dot, Pocket, Light and VHS are our own takes on the libretro looks of the same names.
     static final String[] FN = {"off", "vivid", "crt", "aperture", "shadow", "softcrt", "scan", "vhs", "lcd", "dot",
         "gb", "pocket", "gblight", "gba", "nds", "psp", "film", "warm", "bw", "sepia"};
-    static final String[] FL = {"Off", "Vivid", "CRT", "Aperture", "Shadow mask", "Soft CRT", "Scanlines", "VHS", "LCD grid", "Dot matrix",
+    static final String[] FL = {"Off", "Vivid", "CRT", "Aperture", "Shadow", "Soft CRT", "Scanlines", "VHS", "LCD grid", "Dot matrix",
         "Game Boy", "GB Pocket", "GB Light", "GBA colour", "DS colour", "PSP colour", "Film", "Warm", "B&W", "Sepia"};
     // v5.6 bug fix (user): an emulator's filter was saved under the emulator, so every game in it got it. Now per game: <pkg>#<game>.flt
     // when the running game is known inside the emulator (same game key as per-game settings), <pkg>.flt stays the emulator-wide default
@@ -1095,7 +1120,7 @@ public class ThorGov {
             wm.addView(v, lp); hdrWm = wm; hdrView = v;
         } catch (Throwable t) { log("hdr overlay: " + t); hdrBroken = true; }
     }
-    static volatile double hdrAbl = 1, hdrSc, hdrApl; static int hdrDil; static long tcP;
+    static volatile double hdrAbl = 1, hdrSc, hdrApl;
     static void shift(float[] v, float[] t, int w, int h, int dx, int dy) { // content moves by (dx, dy) cells, edges clamped
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) t[y * w + x] = v[Math.max(0, Math.min(h - 1, y - dy)) * w + Math.max(0, Math.min(w - 1, x - dx))];
         System.arraycopy(t, 0, v, 0, w * h);
@@ -1271,7 +1296,7 @@ public class ThorGov {
     static void userHz(int hz) {
         if (sPkg == null) return;
         if (learn.remove(sKey + ".fghz") != null) save(learn, D + "/gov_learn.prop"); // the user's own Hz now, frame generation stops choosing
-        if (hz == AUTO) { user.setProperty(sKey + ".hz", "auto"); save(user, D + "/gov_user.prop"); hzMode = appHz(sPkg) ? "app" : "auto"; autoReset(System.currentTimeMillis()); learn.remove(sKey + ".t60"); learn.remove(sKey + ".t120"); save(learn, D + "/gov_learn.prop"); setHz(appHz(sPkg) ? 0 : 120); // picked Auto again: one new look (from 120)
+        if (hz == AUTO) { user.setProperty(sKey + ".hz", "auto"); save(user, D + "/gov_user.prop"); hzMode = appHz(sPkg) ? "app" : "auto"; autoReset(System.currentTimeMillis()); learn.remove(sKey + ".t60"); learn.remove(sKey + ".t120"); learn.remove(sKey + ".noq"); save(learn, D + "/gov_learn.prop"); setHz(appHz(sPkg) ? 0 : 120); // picked Auto again: one new look (from 120)
             changedAt = System.currentTimeMillis(); log(sKey + " set to Auto Hz in Thor Manager"); osd(nameOf(sPkg) + ": Auto Hz (saved for this game)"); return; }
         user.setProperty(sKey + ".hz", String.valueOf(hz)); save(user, D + "/gov_user.prop"); hzMode = "set";
         changedAt = System.currentTimeMillis(); log(sKey + " set to " + hz + " Hz in Thor Manager"); osd(nameOf(sPkg) + ": " + hz + " Hz (saved for this game)");
@@ -1344,7 +1369,6 @@ public class ThorGov {
         try { String d = dump(sf); int i = d.indexOf("\n " + layer + "\n"); if (i < 0) return 0; int j = d.indexOf('\n', i + layer.length() + 3); if (j < 0) return 0; int k = d.indexOf('\n', j + 1); String row = d.substring(j + 1, k < 0 ? d.length() : k);
             Matcher m = Pattern.compile("(\\d+(?:\\.\\d+)?) Hz").matcher(row); return m.find() ? (int) Math.round(Double.parseDouble(m.group(1))) : 0; } catch (Throwable x) { return 0; }
     }
-    static Object disp;
     // the game's own refresh request, from its window attributes (our lock window is the top requester, so DisplayModeDirector's
     // AppRequestObserver shows ours): preferredDisplayMode id, else preferredRefreshRate, else the preferred min/max range. 0 = none
     static final Pattern WA_MODE = Pattern.compile("preferredDisplayMode=(\\d+)"), WA_RATE = Pattern.compile("preferredRefreshRate=([\\d.]+)"),
@@ -1451,7 +1475,7 @@ public class ThorGov {
         // Android's own UI (HWUI) draws with GL in every app, often more submits than the game: real Vulkan work = a Vulkan game (PPSSPP: 1.3k VK vs 967k GL)
         return vk >= 300 ? "Vulkan" : gl + vk < 1000 ? null : "OpenGL ES";
     }
-    static String apiFor; static long fgHzAt;
+    static String apiFor;
     static boolean isHome(String p) { return p == null || home.contains(p) || BLANK_PKG.equals(p); } // our black bottom screen counts as home
 
     // ---------------- refresh rate
@@ -1520,7 +1544,7 @@ public class ThorGov {
         wifiLow(true);
         if (emuAudT == null) { emuAudT = new Thread(ThorGov::emuAudioLoop, "audWatch"); emuAudT.setDaemon(true); emuAudT.start(); } // every game: sound running dry = lag (v5.6)
         if (EMU.matcher(pkg).find()) {
-            if (learn.getProperty(pkg + ".emuaud") == null) { int n = 0; for (Object k : new ArrayList<>(learn.keySet())) { String ks = (String) k; if (ks.startsWith(pkg) && (ks.contains("@") || ks.contains(".jump.") || ks.endsWith(".oku"))) { learn.remove(ks); n++; } } // clocks it learned by fps alone were too low (melonDS prime 595 MHz): start over
+            if (learn.getProperty(pkg + ".emuaud") == null) { int n = 0; for (Object k : new ArrayList<>(learn.keySet())) { String ks = (String) k; if (ks.startsWith(pkg) && (ks.contains("@") || ks.contains(".jmp.") || ks.endsWith(".oku"))) { learn.remove(ks); n++; } } // clocks it learned by fps alone were too low (melonDS prime 595 MHz): start over
                 learn.setProperty(pkg + ".emuaud", "1"); save(learn, D + "/gov_learn.prop"); log(pkg + ": emulator clocks relearned with its sound as the lag signal (" + n + " old values cleared)"); } }
         recBegin(pkg); fgNote(pkg); fgFinalAt = 0; sPkg = pkg; sKey = pkg.equals(vis[0]) ? keyOf(pkg) : pkg; sTitle = sKey.equals(pkg) ? null : gameTitle(pkg); sLayer = layer; sStart = System.currentTimeMillis();
         fpsHist.clear(); good = noGain = upTicks = 0; lastLowered = null; lastRaisedAt = holdUntil = raiseHold = soloUntil = 0; raised.clear(); lowAlso.clear(); hitchAt.clear(); jankStreak = 0; ddrLvl = 0; ddrUp = false; ddrBlock = 0; lightFails = 0; prevJank = 0;
@@ -1800,6 +1824,7 @@ public class ThorGov {
     static void control0(long now) {
         long ms = testMs > 0 ? testMs : System.currentTimeMillis();
         sample(now);
+        for (Dom d : doms) d.work(d.util * d.f[d.effCap()], ms);
         boolean stl = still(ms); if (stl) { fps = target; jank = 0; } // still picture: nothing late, clocks drop on load alone (user: stuck at max on the Roblox menu)
         if (fps < 5 && held(sKey, sPkg) && testFrames == null) return; // menu of a held game: show it, change no clocks
         if (ms < govQuietUntil) { if (!thawing) thaw(); prevJank = 0; defTicks = 0; hitchAt.clear(); good = 0; return; } // just thawed (standby, pause): its first frames hitch, not a lag
@@ -1872,7 +1897,7 @@ public class ThorGov {
             // lowering comes first: a raise that didn't lift fps (menu, loading, network, a core busy at any clock) is taken back
             if (!raised.isEmpty() && !jankRaise && ms - lastRaisedAt < 12000 && fps <= fpsAtRaise + 2) { // (a raise for hitches can't lift fps: judged by hitches)
                 StringBuilder n = new StringBuilder(); for (Dom d : raised) { d.okU = okClamp(d.okU + 0.02); n.append(n.length() > 0 ? "+" : "").append(d.name); }
-                noHelp.addAll(raised); noHelpAt = ms; // next lag tries another domain first
+                raiseResult(false); noHelp.addAll(raised); noHelpAt = ms; // next lag tries another domain first
                 undo(raised); raiseHold = ms + 6000; markDirty(); settle = 4; // short wait: the next try is a different domain
                 log(sKey + " raising " + n + " didn't help (" + fpsAtRaise + " -> " + fps + " fps): back to " + capStr());
                 appLimited(); return;
@@ -1885,6 +1910,9 @@ public class ThorGov {
             boolean big = fps < target * 0.8; int extra = 0;
             if (ms - noHelpAt > 120000) noHelp.clear(); // 2 min on: everything may be tried again
             raised.clear(); for (Dom d : doms) if (need(d) >= 0.85 && canRaise(d) && !noHelp.contains(d)) raised.add(d);
+            if (raised.size() == 1 && raiseUseless(raised.get(0))) { // known not to help alone in this game: the busiest other domain with real work goes up instead
+                Dom o = null; for (Dom d : doms) if (d != raised.get(0) && d.util >= 0.5 && canRaise(d) && !noHelp.contains(d) && !raiseUseless(d) && (o == null || d.util > o.util)) o = d;
+                if (o != null) { raised.clear(); raised.add(o); } }
             // lag with a working cluster below a parked one: the heavy thread can only speed up on the faster cluster, so wake it at its top
             // (lowering finds its clock later). RotMG under FEX: thread spread over mid (56-77%), prime parked, 42-49 fps; prime on = 60 fps
             List<Dom> woke = new ArrayList<>();
@@ -1941,6 +1969,7 @@ public class ThorGov {
         }
         defTicks = 0; noGain = 0; // fps held: the last raise stays, and is what this demanding area needs
         ddrUp = false; if (ddrLvl > 0 && ms - ddrAt > 20000 && ms - lastRaisedAt > 20000) { ddrLvl--; ddrAt = ms; markDirty(); } // memory floor drifts back down 1 step / 20 s clean
+        if (!raised.isEmpty() && fps > fpsAtRaise + 2) raiseResult(true);
         for (Dom d : raised) d.heavyLvl = Math.max(d.heavyLvl, d.lvl()); raised.clear();
         if (lastLowered != null && ms - lastLoweredAt > 8000) { // held: that step stays, remembered for this kind of scene
             jumpResult(true); boolean lt = lightScene(); lowAlso.add(lastLowered);
@@ -1984,10 +2013,10 @@ public class ThorGov {
         if (lastParked) { pick.cap = 0; pick.park++; }
         else { // from the heat ceiling if lower; 2 steps when its load says so, never past its floor (a probe goes 1)
             int e = pick.effCap(), to = Math.min(e - 1, Math.max(e - 2, needIdx(pick)));
-            if (pick != probe && ms >= soloUntil && ms >= lightBlock && pick.util < 0.4 && ms - pick.bigFailAt > 120000 && jumpOk(pick)) to = Math.min(e - 1, needIdx(pick, 0.7)); // light load: straight to 70% load (85% in one jump lagged)
+            if (pick != probe && ms >= soloUntil && ms >= lightBlock && pick.util < 0.4 && ms - pick.bigFailAt > 120000 && jumpOk(pick)) to = Math.min(e - 1, jumpIdx(pick)); // light load: straight to 70% load (85% in one jump lagged)
             if (pick != probe && pick.floorLvl != Integer.MIN_VALUE) to = Math.max(to, pick.floorLvl);
             if (pick == probe) to = pick.util < 0.4 && (pick.failLvl != pick.lvl() || pick.util < pick.floorUtil * 0.6) && ms >= soloUntil ? // failLvl was a heavier scene (demanding-area jump): this one is much lighter (RotMG realm: cpu0 1 step/10 min at 35%)
-                 Math.min(e - 1, needIdx(pick, 0.7)) : e - 1; // light and no real lag set this floor (old hitch raises, saved caps): straight to 70% load, every 30 s
+                 Math.min(e - 1, jumpIdx(pick)) : e - 1; // light and no real lag set this floor (old hitch raises, saved caps): straight to 70% load, every 30 s
             if (fgS) to = Math.min(e - 1, Math.max(Math.min(e - 3, pick.ranIdx()), needIdx(pick, 0.75))); // (user 2026-12-13) its real clocks sat lower: straight to them, not 3 steps at a time // FG / emulators: up to 3 steps, never past 75% load (fps can't show their headroom, load can)
             to = Math.max(to, pick.thrIdx(ms)); // never under what the emulation thread needs
             if (to >= e) return; // its floor is at the heat ceiling already
@@ -1997,7 +2026,7 @@ public class ThorGov {
         lowAlso.clear();
         if (pick != probe && pick != busy && ms >= soloUntil) for (Dom d : doms) {
             if (d == pick || d.util >= 0.85 || d.lvl() <= d.floorLvl || d.effCap() == 0 || fgS && (d.util >= 0.6 || emuS() && emuHot(d))) continue; // FG / emulators: only clusters with clear headroom come along
-            int e = d.effCap(), to = Math.min(e - 1, d.util < 0.4 && ms >= lightBlock && jumpOk(d) ? needIdx(d, 0.7) : Math.max(e - 2, needIdx(d)));
+            int e = d.effCap(), to = Math.min(e - 1, d.util < 0.4 && ms >= lightBlock && jumpOk(d) ? jumpIdx(d) : Math.max(e - 2, needIdx(d)));
             if (d.floorLvl != Integer.MIN_VALUE) to = Math.max(to, d.floorLvl);
             to = Math.max(to, d.thrIdx(ms));
             if (needIdx(d) >= e || to >= e) continue;
@@ -2102,9 +2131,9 @@ public class ThorGov {
         testPw = -2;
         rbAt = 0; rbPrime = null; rbMid = null; rbTry = 0; rbKeep = 0; holdUntil = 0;
         { String k0 = sKey; sKey = "x.jtest"; jumped.clear(); jumped.add(gpuDom); jumpResult(false); jumped.add(gpuDom); jumpResult(false); // 2 lags: no more jumps
-          if (jumpOk(gpuDom)) throw new AssertionError("jump: still allowed after 2 lags " + learn.getProperty("x.jtest.jump.gpu"));
-          jumped.add(gpuDom); jumpResult(true); jumped.add(gpuDom); jumpResult(true); if (!jumpOk(gpuDom)) throw new AssertionError("jump: holds don't re-allow");
-          learn.remove("x.jtest.jump.gpu"); sKey = k0; }
+          if (jumpOk(gpuDom)) throw new AssertionError("jump: still allowed after 2 lags " + learn.getProperty("x.jtest.jmp.gpu"));
+          for (int i = 0; i < 3; i++) { jumped.add(gpuDom); jumpResult(true); } if (jumpOk(gpuDom)) throw new AssertionError("jump: 2 lags in 5 allowed"); jumped.add(gpuDom); jumpResult(true); if (!jumpOk(gpuDom)) throw new AssertionError("jump: holds don't re-allow");
+          learn.remove("x.jtest.jmp.gpu"); sKey = k0; }
         { // launch boost: CPU caps to the top while loading, back to the session's caps when loaded, never learned
           int[] bc0 = new int[doms.size()]; for (int i = 0; i < bc0.length; i++) { bc0[i] = doms.get(i).cap; doms.get(i).cap = 2; }
           boostUntil = 1; boostAt = 0; boostFor = sPkg; boostCaps();
@@ -2119,7 +2148,27 @@ public class ThorGov {
         for (Dom d : doms) { d.cap = d.floorLvl = 2; d.util = 0.5; }
         g.cap = g.top; g.floorLvl = Integer.MIN_VALUE; g.util = 0.2; soloUntil = holdUntil = 0; lastLowered = null; settle = good = defTicks = 0;
         simTicks(8, 120); if (g.cap > g.top - 3) throw new AssertionError("light jump: " + g.cap);
+        { // a spiky load: quiet samples with a heavy one every 2 s. The jump may only go where the heavy one still fits
+          Dom[] all = doms.toArray(new Dom[0]); g.cap = g.top; g.floorLvl = Integer.MIN_VALUE; soloUntil = holdUntil = 0; lastLowered = null; settle = good = defTicks = 0; int low = g.top; double heavy = 0.6 * g.f[g.top];
+          for (Dom d : all) d.wkF = d.wkPrev = 0;
+          for (int i = 0; i < 24; i++) { g.util = Math.min(1, (i % 8 == 0 ? heavy : 0.15 * g.f[g.top]) / g.f[g.effCap()]); simTicks(1, 120); if (low == g.top) low = g.effCap(); } // where the first step down landed
+          if (g.f[low] * 0.86 < heavy) throw new AssertionError("spiky load: jumped to " + g.f[low] + " under " + heavy); if (low == g.top) throw new AssertionError("spiky load: never lowered");
+          for (Dom d : all) d.wkF = d.wkPrev = 0; g.util = 0.2; g.cap = g.top; g.floorLvl = Integer.MIN_VALUE; soloUntil = holdUntil = 0; lastLowered = null; lowAlso.clear(); jumped.clear(); settle = good = defTicks = 0; simTicks(8, 120); if (g.cap > g.top - 3) throw new AssertionError("steady light jump after spikes: " + g.cap);
+          System.out.println("jump sizing ok"); }
         simTicks(10, 90); if (g.cap != g.top || g.floorLvl != Integer.MIN_VALUE || g.failLvl != Integer.MIN_VALUE && g.failLvl == g.top) throw new AssertionError("light jump undone: " + g.cap + " floor " + g.floorLvl);
+        { // a domain whose raise never helps: remembered per game, the busy other one goes first; one that helps clears it
+          for (Dom d : doms) learn.remove(sKey + ".raise." + d.name);
+          Dom lit = doms.get(0); java.util.function.IntConsumer lagOnce = f -> { for (Dom d : doms) { d.cap = d.floorLvl = 2; d.park = 0; d.util = 0.2; d.heavyLvl = d.lightLvl = Integer.MIN_VALUE; d.floorRetry = Long.MAX_VALUE; d.probeAt = Long.MAX_VALUE / 4; } lit.util = 0.95; g.util = 0.7;
+              noHelp.clear(); noHelpAt = 0; noGain = 0; raised.clear(); raiseHold = lastRaisedAt = holdUntil = 0; lastLowered = null; lowAlso.clear(); settle = good = defTicks = 0; hitchAt.clear(); simTicks(6, f); };
+          lagOnce.accept(100); if (lit.cap <= 2 || g.cap != 2) throw new AssertionError("raise pick: " + lit.cap + "/" + g.cap); simTicks(14, 100);
+          int[] rr = raiseRec(lit); if (rr[0] != 1) throw new AssertionError("useless raise not remembered: " + rr[0]);
+          learn.setProperty(sKey + ".raise." + lit.name, "3,0"); lagOnce.accept(100); if (lit.cap != 2 || g.cap <= 2) throw new AssertionError("known useless raise picked: " + lit.cap + "/" + g.cap);
+          simTicks(8, 120); if (raiseRec(g)[1] != 1) throw new AssertionError("helpful raise not remembered");
+          for (Dom d : doms) { learn.remove(sKey + ".raise." + d.name); learn.remove(sKey + ".jmp." + d.name); d.probeAt = 0; } System.out.println("raise memory ok"); }
+            { long sv = recLastFrame; int sf = recRowFrames, sw = recRowWorst; int[] sh = ftHist.clone(); recLastFrame = 0; recRowFrames = 0; Arrays.fill(ftHist, 0); long[] fr = new long[127]; // history: 10 s at 60 fps, two starts
+              for (int k = 0; k < 20; k++) { if (k == 10) recLastFrame = 0; for (int q = 0; q < 127; q++) fr[q] = 5_000_000_000L + (k * 30 + q) * 16_666_667L; recFrames(fr); }
+              if (recRowFrames != 18 * 30) throw new RuntimeException("history frames " + recRowFrames); if (lowFps(ftPct(ftHist, 0.99), 60) > 60) throw new RuntimeException("history low above average"); if (lowFps(33, 60) < 29 || lowFps(33, 60) > 31) throw new RuntimeException("history low");
+              recLastFrame = sv; recRowFrames = sf; recRowWorst = sw; System.arraycopy(sh, 0, ftHist, 0, sh.length); System.out.println("history frames ok"); }
         // clocks all at top, still lagging: memory floor up one step; no fps gain in 3 s: back to scaling and blocked
         for (Dom d : doms) { d.cap = d.floorLvl = d.top; d.park = 0; d.util = 1.0; d.heavyLvl = Integer.MIN_VALUE; }
         noHelp.clear(); noHelpAt = 0; noGain = 0; raised.clear(); raiseHold = lastRaisedAt = 0; lastLowered = null; ddrLvl = 0; ddrUp = false; ddrBlock = ddrAt = 0; settle = good = defTicks = 0;
@@ -2200,17 +2249,28 @@ public class ThorGov {
         if (lightBlock - testMs < 110000) throw new AssertionError("light backoff " + (lightBlock - testMs)); lightFails = 0; for (Dom d : doms) d.probeAt = 0;
     }
     static double okClamp(double u) { return Math.max(0.6, Math.min(0.95, u)); }
-    // Light-load jumps (straight to 70% load), remembered per game + domain in gov_learn.prop <key>.jump.<dom> = fails,holds.
+    // Light-load jumps (straight to 70% load), remembered per game + domain in gov_learn.prop <key>.jmp.<dom> = fails,holds.
     // Eden/Odyssey 2026-12-11: 30 of 50 jumps lagged within 10 s (gpu 6/7, cpu7 9/13, cpu3 13/21) = a stutter + a raise each time,
     // and bigFailAt only remembered it 2 min. Two fails more than holds: that domain steps 1-2 at a time in that game.
     static final Set<Dom> jumped = new HashSet<>();
-    static int[] jumpRec(Dom d) { String[] v = learn.getProperty(sKey + ".jump." + d.name, "0,0").split(","); try { return new int[]{Integer.parseInt(v[0]), Integer.parseInt(v[1])}; } catch (Exception e) { return new int[]{0, 0}; } }
-    static boolean jumpOk(Dom d) { if (sKey == null) return true; int[] r = jumpRec(d); return r[0] < 2 || r[1] >= r[0]; }
+    static int[] jumpRec(Dom d) { String[] v = learn.getProperty(sKey + ".jmp." + d.name, "0,0").split(","); try { return new int[]{Integer.parseInt(v[0]), Integer.parseInt(v[1])}; } catch (Exception e) { return new int[]{0, 0}; } }
+    static boolean jumpOk(Dom d) { if (sKey == null) return true; int[] r = jumpRec(d); return r[0] < 2 || r[1] >= 2 * r[0]; } // each lag is a stutter: jumps stay only while at least 2 of 3 hold
     static void jumpResult(boolean ok) {
         if (sKey == null || jumped.isEmpty()) { jumped.clear(); return; }
         for (Dom d : jumped) { int[] r = jumpRec(d); if (ok) r[1] = Math.min(20, r[1] + 1); else r[0] = Math.min(20, r[0] + 1);
-            learn.setProperty(sKey + ".jump." + d.name, r[0] + "," + r[1]); if (!ok && !jumpOk(d)) log(sKey + " " + d.name + ": light-load jumps keep lagging here, steps down 1-2 at a time now"); }
+            learn.setProperty(sKey + ".jmp." + d.name, r[0] + "," + r[1]); if (!ok && !jumpOk(d)) log(sKey + " " + d.name + ": light-load jumps keep lagging here, steps down 1-2 at a time now"); }
         jumped.clear(); save(learn, D + "/gov_learn.prop");
+    }
+    // Raises, remembered the same way (<key>.raise.<dom> = fails,helps; only single-domain raises for an fps drop, so the result is that
+    // domain's). A domain that failed 3 times more than it helped isn't the first choice again when another one has work to do: cpu0 alone was
+    // raised and taken back over and over while the GPU or a faster cluster was the limit, 3-6 s of lag each time.
+    static int[] raiseRec(Dom d) { String[] v = learn.getProperty(sKey + ".raise." + d.name, "0,0").split(","); try { return new int[]{Integer.parseInt(v[0]), Integer.parseInt(v[1])}; } catch (Exception e) { return new int[]{0, 0}; } }
+    static boolean raiseUseless(Dom d) { if (sKey == null) return false; int[] r = raiseRec(d); return r[0] - r[1] >= 3; }
+    static void raiseResult(boolean ok) {
+        if (sKey == null || jankRaise || raised.size() != 1) return;
+        Dom d = raised.get(0); int[] r = raiseRec(d); boolean was = raiseUseless(d);
+        if (ok) { r[1] = Math.min(12, r[1] + 1); r[0] = Math.max(0, r[0] - 1); } else r[0] = Math.min(6, r[0] + 1); // one help weighs more: games and scenes change
+        learn.setProperty(sKey + ".raise." + d.name, r[0] + "," + r[1]); if (!was && raiseUseless(d)) log(sKey + " raising " + d.name + " alone never helps here: others first from now on");
     }
     // lowest step where this domain's current work (util x clock) would sit at its learned okU
     static final Set<Dom> noHelp = new HashSet<>(); static long noHelpAt; // domains whose raise didn't lift fps just now
@@ -2246,6 +2306,7 @@ public class ThorGov {
     }
     static int needIdx(Dom d) { return needIdx(d, 1); }
     static int needIdx(Dom d, double cap) { double w = d.util * d.f[d.effCap()], u = Math.min(d.okU, cap); for (int i = 0; i <= d.top; i++) if (w / d.f[i] <= u) return i; return d.top; }
+    static int jumpIdx(Dom d) { return Math.max(needIdx(d, 0.7), d.idxAtLeast((long) (d.peakWork() / 0.85))); } // where a big step down may land: 70% load now, and the heaviest moment of the last seconds still under 85%
     // CPU- vs GPU-bound, learned per game (gov_learn.prop <key>.bound, -100 CPU .. +100 GPU): only ticks where exactly one
     // side is busy (>= 85%) move it, so menus and light scenes keep what heavy scenes taught; ~12 s to swing
     static double bound; static String boundStr = "mixed";
@@ -2687,7 +2748,7 @@ public class ThorGov {
         static final int H = 120, PH = 88, TOP = 18; // window, pill height, gap from the screen edge
         final String title, text; final int kind, w; float k; // k = how far in (0..1)
         final android.graphics.Paint p = new android.graphics.Paint(1); final android.graphics.Typeface tb = font("InterVariable.ttf", 650), tr = font("InterVariable.ttf", 450);
-        String t1, t2;
+        String t1, t2; android.graphics.Shader fill, glow, edge;
         Banner(android.content.Context c, String title, String text, int kind, int max) {
             super(c); this.title = title; this.text = text; this.kind = kind;
             float iw = 96; t1 = cut(title, tb, 27, max - iw - 36); t2 = cut(text, tr, 23, max - iw - 36);
@@ -2703,14 +2764,19 @@ public class ThorGov {
                 ui.postDelayed(done, PauseView.real(260) + 40); }, PauseView.real(320) + hold);
         }
         @Override protected void onDraw(android.graphics.Canvas c) {
-            float y = TOP - (1 - k) * (PH + TOP + 8), r = PH / 2f; int acc = kind == 2 ? 0xFFFF453A : kind == 1 ? 0xFFF5C542 : Dash.ACC == 0xFFFFFFFF ? 0xFF34D399 : Dash.ACC;
+            float y = TOP - (1 - k) * (PH + TOP + 8), r = PH / 2f; int acc = kind == 2 ? Dash.HOT : kind == 1 ? Dash.ORANGE : Dash.ACC == 0xFFFFFFFF ? Dash.OK : Dash.ACC;
             c.save(); c.translate(0, y); p.setAlpha(255);
-            p.setStyle(android.graphics.Paint.Style.FILL); p.setColor(kind == 2 ? 0xF22A0D0D : 0xF0141414); c.drawRoundRect(2, 0, w - 2, PH, r, r, p);
-            p.setStyle(android.graphics.Paint.Style.STROKE); p.setStrokeWidth(2); p.setColor(kind == 2 ? 0xAAFF453A : 0x40FFFFFF); c.drawRoundRect(2, 1, w - 2, PH - 1, r, r, p);
-            p.setStyle(android.graphics.Paint.Style.FILL); p.setColor(acc); c.drawCircle(48, PH / 2f, 22, p);
+            if (fill == null) { boolean h = kind == 2; // made once per banner
+                fill = new android.graphics.LinearGradient(0, 0, 0, PH, h ? 0xF8301412 : 0xF81C1C1F, h ? 0xF81E0C0A : 0xF80E0E0F, android.graphics.Shader.TileMode.CLAMP);
+                glow = new android.graphics.RadialGradient(48, PH / 2f, 170, new int[]{0x4C000000 | acc & 0xFFFFFF, acc & 0xFFFFFF}, null, android.graphics.Shader.TileMode.CLAMP);
+                edge = new android.graphics.LinearGradient(0, 0, 0, PH * 0.6f, 0x38FFFFFF, 0x00FFFFFF, android.graphics.Shader.TileMode.CLAMP); }
+            p.setStyle(android.graphics.Paint.Style.FILL); p.setColor(0xFF000000);
+            p.setShader(fill); c.drawRoundRect(2, 0, w - 2, PH, r, r, p); p.setShader(glow); c.drawRoundRect(2, 0, w - 2, PH, r, r, p);
+            p.setStyle(android.graphics.Paint.Style.STROKE); p.setStrokeWidth(2); p.setShader(edge); c.drawRoundRect(3, 1, w - 3, PH - 1, r, r, p); p.setShader(null);
+            float ik = Math.min(1, k * 1.25f); p.setStyle(android.graphics.Paint.Style.FILL); p.setColor(acc); c.drawCircle(48, PH / 2f, 22 * (0.6f + 0.4f * ik), p);
             p.setColor(kind == 0 ? 0xFF000000 : kind == 1 ? 0xFF000000 : 0xFFFFFFFF); p.setTypeface(tb); p.setTextSize(28); String g = kind == 2 ? "!" : kind == 1 ? "i" : "✓"; c.drawText(g, 48 - p.measureText(g) / 2, PH / 2f + 10, p);
             boolean two = !t2.isEmpty(); p.setColor(0xFFFFFFFF); p.setTypeface(tb); p.setTextSize(27); c.drawText(t1, 96, two ? 38 : PH / 2f + 10, p);
-            if (two) { p.setColor(kind == 2 ? 0xFFFFB4AE : 0xFFB0B0B0); p.setTypeface(tr); p.setTextSize(23); c.drawText(t2, 96, 70, p); }
+            if (two) { p.setColor(kind == 2 ? 0xFFFFB4AE : 0xFFA1A1A8); p.setTypeface(tr); p.setTextSize(23); c.drawText(t2, 96, 70, p); }
             c.restore();
         }
     }
@@ -2935,7 +3001,7 @@ public class ThorGov {
     // animation scale). Touches are absorbed: a tap meant for a touch game (Roblox) used to resume it at once. Start or Thor Manager resume.
     static class PauseView extends View {
         final boolean light; final String game; final android.graphics.Paint pt = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        final android.graphics.RectF rf = new android.graphics.RectF(); float k, o; boolean startDown;
+        final android.graphics.RectF rf = new android.graphics.RectF(); float k, o, shadeH; android.graphics.Shader shade; boolean startDown;
         PauseView(android.content.Context c, boolean light, String game) { super(c); this.light = light; this.game = game; }
         static long real(long ms) { float ds = android.animation.ValueAnimator.getDurationScale(); return (long) (ms / (ds > 0.05f ? ds : 1)); }
         void in() { android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(0, 1); va.setDuration(real(650)); va.setInterpolator(new android.view.animation.LinearInterpolator());
@@ -2945,8 +3011,8 @@ public class ThorGov {
         @Override protected void onDraw(android.graphics.Canvas c) {
             float W = getWidth(), Hh = getHeight(), cx = W / 2, cy = Hh * 0.42f, s = Hh / 1080f, fo = 1 - o * o, sc0 = 1 + 0.25f * o;
             float sk = Face.seg(k, 0, 0.45f) * fo;
-            pt.setShader(new android.graphics.LinearGradient(0, 0, 0, Hh, light ? new int[]{0x40000000, 0x99000000} : new int[]{0xA0000000, 0xE6000000}, null, android.graphics.Shader.TileMode.CLAMP));
-            pt.setAlpha((int) (255 * sk)); c.drawRect(0, 0, W, Hh, pt); pt.setShader(null); pt.setAlpha(255);
+            if (shade == null || shadeH != Hh) { shadeH = Hh; shade = new android.graphics.LinearGradient(0, 0, 0, Hh, light ? new int[]{0x40000000, 0x99000000} : new int[]{0xA0000000, 0xE6000000}, null, android.graphics.Shader.TileMode.CLAMP); }
+            pt.setColor(0xFF000000); pt.setShader(shade); pt.setAlpha((int) (255 * sk)); c.drawRect(0, 0, W, Hh, pt); pt.setShader(null); pt.setAlpha(255);
             float r = (light ? 64 : 92) * s, bk = Face.back(k, 0.08f, 0.6f), bs = (0.5f + 0.5f * bk) * sc0; int fa = (int) (255 * Face.seg(k, 0.08f, 0.35f) * fo);
             c.save(); c.scale(bs, bs, cx, cy);
             pt.setStyle(android.graphics.Paint.Style.FILL); pt.setColor(0x26FFFFFF); pt.setAlpha(fa * 0x26 / 255); c.drawCircle(cx, cy, r, pt);
@@ -3362,16 +3428,17 @@ public class ThorGov {
     static void recBegin(String pkg) {
         if (recPkg != null && recPkg.equals(pkg) && recEndAt > 0) { recEndAt = 0; return; } // same game back within 20 s: one visit
         if (recPkg != null) recFinish();
-        recPkg = pkg; recKey = null; recName = appName(pkg); recId = System.currentTimeMillis() / 1000; recT0 = System.currentTimeMillis(); recEndAt = 0; recLastFrame = 0; recRowAt = recT0; recActiveMs = 0; recWsMs = 0;
+        recPkg = pkg; recKey = null; recTitle = null; recName = appName(pkg); recId = System.currentTimeMillis() / 1000; recT0 = System.currentTimeMillis(); recEndAt = 0; recLastFrame = 0; recRowAt = recT0; recActiveMs = 0; recWsMs = 0;
         recBatt0 = (int) num(read(BAT + "capacity"), -1); recTMax = 0; recRowFrames = 0; recRowWorst = 0; recHz = curHz; recN = 0; recChg = 0; recFps = recT = recW = recWs = 0; Arrays.fill(ftHist, 0); recRows = new StringBuilder();
     }
+    static String recTitle; // the running game's whole name: keys can be cut or a bare title ID
     static void recPause() { if (recPkg != null && recEndAt == 0) recEndAt = System.currentTimeMillis(); }
     static void recTick(long ms) { // every tick of a running session (after sample)
         if (recPkg == null || recEndAt > 0) return;
         if (recKey == null || !recKey.contains("#")) { String k = sKey; if (k != null) recKey = k.replace("#fg", "").replaceAll("#fg\\d.*$", ""); }
+        if (recTitle == null && recKey != null && recKey.contains("#") && recPkg.equals(vis[0])) { String t = gameTitle(recPkg); if (!t.equals(recName) && !t.matches("[0-9A-Fa-f]{16}")) recTitle = t.replaceAll("[\\t\\r\\n]", " "); }
         if (paused || standby || still(ms) || !scrOn) { recLastFrame = 0; recRowAt = ms; recRowFrames = 0; recRowWorst = 0; return; } // nothing to judge: no gap counted either
-        long[] f = frames; if (f != null) { long[] t = f.clone(); Arrays.sort(t);
-            for (long x : t) if (x > recLastFrame) { if (recLastFrame > 0) { int dt = (int) Math.min(250, (x - recLastFrame) / 1_000_000L); ftHist[dt]++; recRowFrames++; recRowWorst = Math.max(recRowWorst, dt); } recLastFrame = x; } }
+        recFrames(frames);
         if (ms - recRowAt < 2000) return;
         long dt = ms - recRowAt; recRowAt = ms; double fp = recRowFrames * 1000.0 / dt; int tc = temp; double w = Math.max(0, powerNow());
         long cpu = 0, gpu = 0; for (Dom d : doms) { long v = d.gpu ? num(read(KGSL + "gpuclk"), 0) / 1000000 : num(read(CPUF + d.cpus[0] + "/scaling_cur_freq"), 0) / 1000; if (d.gpu) gpu = v; else cpu = Math.max(cpu, v); }
@@ -3380,12 +3447,21 @@ public class ThorGov {
         recFps += fp * dt; recT += tc * dt; recActiveMs += dt; if (w > 0) { recWs += w * dt; recWsMs += dt; } recTMax = Math.max(recTMax, tc); recN++; recRowFrames = 0; recRowWorst = 0;
         if (recN % 150 == 0) recFlush(false); // every 5 min: a crash or reboot loses at most that
     }
+    // new presented frames since the last tick. After a start, pause or still picture it begins at the newest one: the list also holds the last
+    // ~2 s, already counted or not ours (they made a 60 Hz session read 62 fps)
+    static void recFrames(long[] f) {
+        if (f == null || f.length == 0) return; long[] t = f.clone(); Arrays.sort(t);
+        if (recLastFrame == 0) { recLastFrame = Math.max(0, t[t.length - 1]); return; }
+        for (long x : t) if (x > recLastFrame) { int dt = (int) Math.min(250, (x - recLastFrame) / 1_000_000L); ftHist[dt]++; recRowFrames++; recRowWorst = Math.max(recRowWorst, dt); recLastFrame = x; }
+    }
+    // a 1 ms bucket holds n to n+1 ms: its middle, and never a "low" above the average
+    static double lowFps(int ms, double avg) { return ms <= 0 ? 0 : Math.round(Math.min(avg, 1000 / (ms + 0.5)) * 10) / 10.0; }
     static int ftPct(int[] h, double q) { long n = 0; for (int v : h) n += v; if (n == 0) return 0; long k = (long) Math.ceil(n * q), c = 0; for (int i = 0; i < h.length; i++) { c += h[i]; if (c >= k) return Math.max(1, i); } return 250; }
     static String recSummary() { // index.tsv line (no newline)
         long dur = ((recEndAt > 0 ? recEndAt : System.currentTimeMillis()) - recT0) / 1000; double act = Math.max(1, recActiveMs); long frames = 0; for (int v : ftHist) frames += v;
         int p99 = ftPct(ftHist, 0.99), p999 = ftPct(ftHist, 0.999);
-        return recId + "\t" + recPkg + "\t" + recName.replace('\t', ' ') + "\t" + dur + "\t" + Math.round(recFps / act * 10) / 10.0 + "\t" + (p99 > 0 ? Math.round(10000.0 / p99) / 10.0 : 0) + "\t" + (p999 > 0 ? Math.round(10000.0 / p999) / 10.0 : 0)
-            + "\t" + Math.round(recT / act) + "\t" + recTMax + "\t" + (recWsMs > 0 ? Math.round(recWs / recWsMs * 100) / 100.0 : 0) + "\t" + recBatt0 + "\t" + num(read(BAT + "capacity"), -1) + "\t" + recChg + "\t" + recHz + "\t" + frames + "\t" + (recKey == null ? recPkg : recKey).replace('\t', ' ');
+        return recId + "\t" + recPkg + "\t" + recName.replace('\t', ' ') + "\t" + dur + "\t" + Math.round(recFps / act * 10) / 10.0 + "\t" + lowFps(p99, recFps / act) + "\t" + lowFps(p999, recFps / act)
+            + "\t" + Math.round(recT / act) + "\t" + recTMax + "\t" + (recWsMs > 0 ? Math.round(recWs / recWsMs * 100) / 100.0 : 0) + "\t" + recBatt0 + "\t" + num(read(BAT + "capacity"), -1) + "\t" + recChg + "\t" + recHz + "\t" + frames + "\t" + (recKey == null ? recPkg : recKey).replace('\t', ' ') + "\t" + (recTitle == null ? "" : recTitle);
     }
     static synchronized void recFlush(boolean fin) {
         if (recPkg == null || recRows == null) return;
@@ -3409,8 +3485,10 @@ public class ThorGov {
         learn.setProperty(sPkg + ".dis_s", String.valueOf(num(learn.getProperty(sPkg + ".dis_s"), 0) + Math.round(sessDis)));
         save(learn, D + "/gov_learn.prop");
     }
+    static volatile boolean demo; // `touch /dev/tt_demo` = pictures for the README: no playtime, a neutral clock and date; delete the file to end it
+    static Date now() { return demo ? new Date(126, 0, 1, 10, 10) : new Date(); }
     static String played(String pkg) {
-        if (pkg == null) return ""; boolean live = pkg.equals(sPkg);
+        if (pkg == null || demo) return ""; boolean live = pkg.equals(sPkg);
         long s0 = num(learn.getProperty(pkg + ".play_s"), 0) + (live ? (System.currentTimeMillis() - sStart) / 1000 : 0);
         double wh = num(learn.getProperty(pkg + ".mwh"), 0) / 1000.0 + (live ? sessWh : 0), ds = num(learn.getProperty(pkg + ".dis_s"), 0) + (live ? sessDis : 0);
         if (s0 < 60) return "";
@@ -3761,9 +3839,44 @@ public class ThorGov {
         } catch (Throwable t) { }
         return -1;
     }
+    // Android 13 bug (InputDispatcher "Cannot find focused window for Pointer Capture", crash 2026-12-25): starting or removing an activity on
+    // the bottom display makes that display the focused one before any window there can take focus. A game that turns on mouse capture in
+    // that gap (DroidDeck while Megabonk loads) aborts system_server: the whole Thor restarts. So a see-through 1 px window holds the bottom
+    // display's focus over every change and there is never a gap. It goes again once focus settled: a game's own bottom window must get keys.
+    static View guardV; static WindowManager guardWm; static volatile long guardUntil; static Object inputSvc;
+    static final Runnable guardOff = new Runnable() { public void run() {
+        long left = guardUntil - System.currentTimeMillis(); if (left > 0) { ui.postDelayed(this, left); return; }
+        View v = guardV; guardV = null; if (v != null) try { guardWm.removeView(v); } catch (Throwable t) { }
+    } };
+    // the display has a window that can take focus (dumpsys input, FocusedWindows section)
+    static boolean hasFocusWindow(String input, int disp) {
+        int a = input.indexOf("FocusedWindows:"); if (a < 0) return false; int b = input.indexOf("FocusRequests:", a);
+        return input.substring(a, b < 0 ? input.length() : b).contains("displayId=" + disp + ",");
+    }
+    static boolean guardFocused(String input) { int a = input.indexOf("FocusedWindows:"), g = input.indexOf("ThorTunerFocus", Math.max(a, 0)), b = input.indexOf("FocusRequests:", Math.max(a, 0)); return a >= 0 && g > a && (b < 0 || g < b); }
+    /** Holds the bottom display's focus for ms. From a worker thread it returns once the window really has it; false = no guard, change nothing. */
+    static boolean focusGuard(int disp, long ms) {
+        guardUntil = Math.max(guardUntil, System.currentTimeMillis() + ms);
+        Runnable add = () -> {
+            ui.removeCallbacks(guardOff); ui.postDelayed(guardOff, 50); // it re-posts itself until guardUntil
+            if (guardV != null) return;
+            try {
+                Object[] bw = displayWin(disp); View v = new View((android.content.Context) bw[0]);
+                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(1, 1, 2024, 16 | 32 | 256 | 512 | 0x20000, -3); // focusable, no touches, never a keyboard target
+                lp.gravity = 48 | 3; lp.setTitle("ThorTunerFocus"); guardWm = (WindowManager) bw[1]; guardWm.addView(v, lp); guardV = v;
+            } catch (Throwable t) { log("focus guard failed: " + t); }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) { add.run(); return guardV != null; }
+        ui.post(add);
+        for (int i = 0; i < 25; i++) {
+            try { Thread.sleep(40); if (inputSvc == null) inputSvc = svc("input"); if (guardFocused(dump(inputSvc))) return true; } catch (Throwable t) { return false; }
+        }
+        log("focus guard: the bottom display did not take it"); return false;
+    }
     static void showBlankAsync(boolean refocus) {
         new Thread(() -> {
             int d = bottomDisplay();
+            if (d > 0 && !focusGuard(d, 8000)) d = -1; // no guard, no activity start: the overlay below changes no focus
             if (d > 0) {
                 sh("am start --display " + d + " --activity-no-animation -n " + BLANK_PKG + "/.BlankActivity");
                 for (int i = 0; i < 15; i++) {
@@ -3771,7 +3884,8 @@ public class ThorGov {
                     if (BLANK_PKG.equals(visibleTop()[1])) {
                         blankShownAt = System.currentTimeMillis(); blankIsActivity = true;
                         // starting it made the bottom display the focused one (its window can't take focus): gamepad keys would go nowhere
-                        if (refocus) refocusGame();
+                        if (refocus) refocusGame(); else try { Thread.sleep(700); } catch (InterruptedException e) { }
+                        guardUntil = System.currentTimeMillis() + 700; // the blank activity resumes late: focus may move once more
                         return;
                     }
                 }
@@ -3786,6 +3900,7 @@ public class ThorGov {
     static void refocusGame() {
         if (paused || pauseBusy) return; // the pause screen keeps the focus: a frozen game given input would ANR
         for (int i = 0; i < 6; i++) {
+            guardUntil = Math.max(guardUntil, System.currentTimeMillis() + 2000);
             if (dump(wms, "windows").contains("mTopFocusedDisplayId=0")) { if (i > 0) log("refocused game task " + topTaskId); return; }
             // as recents does: brings the game's task (and its display) back to the top, so display 0 is focused again
             try { Thread.sleep(300); atm.getClass().getMethod("startActivityFromRecents", int.class, Class.forName("android.os.Bundle")).invoke(atm, topTaskId, null); } catch (Throwable t) { log("refocus failed " + t); return; }
@@ -3797,7 +3912,8 @@ public class ThorGov {
             if (getTasksM == null) visibleTop();
             for (Object t : (List<?>) getTasksM.invoke(atm, getTasksA)) {
                 Class<?> c = t.getClass(); Object comp = c.getField("topActivity").get(t);
-                if (comp != null && BLANK_PKG.equals(comp.getClass().getMethod("getPackageName").invoke(comp)) && c.getField("displayId").getInt(t) != 0)
+                if (comp != null && BLANK_PKG.equals(comp.getClass().getMethod("getPackageName").invoke(comp)) && c.getField("displayId").getInt(t) != 0
+                    && (focusGuard(c.getField("displayId").getInt(t), 1500) || true)) // the launcher under it needs a moment before it can take focus
                     atm.getClass().getMethod("removeTask", int.class).invoke(atm, c.getField("taskId").getInt(t));
             }
         } catch (Throwable t) { log("blank remove failed " + t); }
@@ -4223,13 +4339,13 @@ public class ThorGov {
         void block(android.graphics.Canvas c) {
             p.setStyle(android.graphics.Paint.Style.FILL);
             if (top) {
-                Date d = new Date(); String t = clockText(d); boolean h12 = !clk24;
+                Date d = now(); String t = clockText(d); boolean h12 = !clk24;
                 p.setTypeface(thin); p.setTextSize(240); float tw = p.measureText(t);
                 float ck = seg(ip, 0.22f, 0.75f), sc = 0.92f + 0.08f * ck; fa = ck; c.save(); c.scale(sc, sc, x, y - 40);
                 text(c, t, x, y + 40, 240, 0xFFF2F2F2, thin, 0);
                 if (h12) { p.setTypeface(reg); p.setTextSize(34); p.setLetterSpacing(0.1f); p.setColor(col(0xFF8A8A8A)); c.drawText(new java.text.SimpleDateFormat("a").format(d).toUpperCase(), x + tw / 2 + 14, y - 100, p); p.setLetterSpacing(0); }
                 c.restore(); float dk = seg(ip, 0.42f, 0.88f); fa = dk;
-                text(c, new java.text.SimpleDateFormat("EEEE  ·  MMMM d").format(d).toUpperCase(), x, y + 120 + (1 - dk) * 18, 30, 0xFF8A8A8A, reg, 0.22f);
+                text(c, new java.text.SimpleDateFormat("EEEE  \u00b7  MMMM d").format(d).toUpperCase(), x, y + 120 + (1 - dk) * 18, 30, 0xFF8A8A8A, reg, 0.22f);
                 String b = "/sys/class/power_supply/battery/", st = String.valueOf(read(b + "status")).trim(); int pct = (int) num(String.valueOf(read(b + "capacity")), 0);
                 boolean chg = st.equals("Charging") || st.equals("Full");
                 String left = System.currentTimeMillis() - lastLeftAt < 600000 ? lastLeft.replace(" \u00b7 ", "").toUpperCase() : "";
@@ -4239,7 +4355,7 @@ public class ThorGov {
                 float bw = 58, bh = 28, gap = 16, l = x - (bw + 6 + gap + lw) / 2, by = y + 200 + (1 - bk) * 18, bt = by - 22;
                 p.setStyle(android.graphics.Paint.Style.STROKE); p.setStrokeWidth(2.5f); p.setColor(col(0xFF6A6A6A)); c.drawRoundRect(l, bt, l + bw, bt + bh, 9, 9, p);
                 p.setStyle(android.graphics.Paint.Style.FILL); c.drawRoundRect(l + bw + 2, bt + 9, l + bw + 6, bt + bh - 9, 2, 2, p);
-                p.setColor(col(chg ? 0xFF34D399 : pct <= 15 ? 0xFFFF453A : accent)); c.drawRoundRect(l + 5, bt + 5, l + 5 + (bw - 10) * Math.max(4, pct) / 100f * seg(ip, 0.62f, 1f), bt + bh - 5, 5, 5, p);
+                p.setColor(col(chg ? 0xFF34D399 : pct <= 15 ? 0xFFFF5A4F : accent)); c.drawRoundRect(l + 5, bt + 5, l + 5 + (bw - 10) * Math.max(4, pct) / 100f * seg(ip, 0.62f, 1f), bt + bh - 5, 5, 5, p);
                 p.setTypeface(reg); p.setTextSize(28); p.setLetterSpacing(0.12f); p.setColor(col(0xFF8A8A8A)); c.drawText(lbl, l + bw + 6 + gap, by, p); p.setLetterSpacing(0);
             } else {
                 float sz = 240, icx = x, icy = y - 130;
@@ -4308,7 +4424,7 @@ public class ThorGov {
     // Is this app a game at all? Only games get sessions, learning, Thor Manager and the black bottom screen; other apps
     // (Discord, YouTube, the store) only get the launch boost. Checked once per app: Android's game category (what the Play
     // Store and Game Mode use), an emulator / game launcher, a Thor Manager setting, or a game engine inside the APK.
-    static final Map<String, Boolean> games = new HashMap<>();
+    static final Map<String, Boolean> games = new java.util.concurrent.ConcurrentHashMap<>(); // asked by the governor and by the AYN button's thread
     static final Pattern ENGINE = Pattern.compile("lib/[^/]+/lib(unity|il2cpp|UE4|Unreal|UnrealGame|godot_android|cocos2d\\w*|cocos\\w*|yoyo|gdx|SDL2|fmod|AkSoundEngine|xash|love|renpython|retroarch)\\.so");
     static boolean gameLike(String p) {
         if (p == null || isHome(p) || p.equals("dev.claude.thortuner")) return false;
@@ -4418,8 +4534,10 @@ public class ThorGov {
     static void osd(String msg) { osd('i', msg); }
     static volatile String toast; static volatile long toastAt;
     static void note(String msg) { osd(msg); toast = msg; toastAt = System.currentTimeMillis(); Dash d = dash; if (d != null) d.kick(); }
+    static final Object actLock = new Object(); // several threads report here: two at once wrote the same line
     static void osd(char kind, String msg) {
-        int i = actN % actMsg.length; actTime[i] = String.format("%tR", new Date()); actMsg[i] = msg; actKind[i] = kind; actN++; actAt = System.currentTimeMillis();
+        String at = String.format("%tR", now());
+        synchronized (actLock) { int i = actN % actMsg.length; actTime[i] = at; actMsg[i] = msg; actKind[i] = kind; actN++; actAt = System.currentTimeMillis(); }
         // no redraw here: Thor Manager picks it up on its next 1 s frame (events come in bursts)
     }
     static boolean fontsOk;
@@ -4519,10 +4637,10 @@ public class ThorGov {
         else { if (cur == BL_LOW) write(BL, bl1Saved()); if (state.remove("bl1") != null) save(state, D + "/gov.state"); }
     }
     static long bl1Saved() { long r = botRaw(heatDim * autoDim()); if (r > 0) return r; long b = num(state.getProperty("bl1"), 4095); return b > BL_LOW ? b : 4095; } // bottom slider set: Thor Manager lights up to it
-    // Thor Tuner's look: OLED black, #0a0a0a cards with #1c1c1c lines, Roboto, mono terminal header with a blinking bar
+    // Thor Manager. Same design system as the Thor Tuner app (6.0, :root in index.html): OLED black, surfaces told apart by tone and one
+    // light from above (no outlines), Inter with tabular figures, sentence case, one accent (System theme), green/amber/red only for state
     static class Dash extends View implements Runnable {
-        // OLED: pure black, white elements, grey outlines; green = good (cool, on time, steady), red = bad (hot, late, short)
-        static final int WHITE = 0xFFFFFFFF, DIM = 0xFF9A9A9A, MUTE = 0xFF5E5E5E, LINE = 0xFF3A3A3A, CARD = 0xFF000000, OK = 0xFF34D399, WARM = 0xFFFFFFFF, HOT = 0xFFFF453A, ORANGE = 0xFFFF9F0A;
+        static final int WHITE = 0xFFF4F4F5, DIM = 0xFFA1A1A8, MUTE = 0xFF74747C, S1 = 0xFF101011, S1B = 0xFF0B0B0C, S2 = 0xFF19191B, S3 = 0xFF242427, WELL = 0xFF0A0A0B, OK = 0xFF34D399, HOT = 0xFFFF5A4F, ORANGE = 0xFFFF9F0A;
         static android.graphics.Typeface R4, R6, R7, MONO, MONOB;
         // v5.0 look shared with the Thor Tuner app's bottom screen: accent = the System theme (OLED white), sliding spring pills, gradient
         // cards with an accent mark, ring gauges, icon buttons
@@ -4543,17 +4661,14 @@ public class ThorGov {
         final android.graphics.RectF arcR = new android.graphics.RectF();
         void ring(android.graphics.Canvas c, int key, float cx, float cy, float r, float f, int col) { // 270 degree gauge, sweeps to f with the spring
             float v = Math.max(0, Math.min(1, spring(key, Math.max(0, Math.min(1, f)) * 1000) / 1000f)); arcR.set(cx - r, cy - r, cx + r, cy + r);
-            st.setStrokeWidth(12 * s); st.setStrokeCap(android.graphics.Paint.Cap.ROUND); st.setColor(0xFF1A1A1A); c.drawArc(arcR, 135, 270, false, st);
-            if (v > 0.003f) { int cc = col | 0xFF000000; /* grad() colours carry no alpha byte */
-                st.setStrokeWidth(26 * s); st.setColor(alpha(cc, 0.14f)); c.drawArc(arcR, 135, 270 * v, false, st); // soft glow under the arc
-                st.setStrokeWidth(12 * s); st.setColor(cc); c.drawArc(arcR, 135, 270 * v, false, st);
-                double a = Math.toRadians(135 + 270 * v); p.setColor(alpha(WHITE, 0.9f)); c.drawCircle(cx + r * (float) Math.cos(a), cy + r * (float) Math.sin(a), 3.6f * s, p); } // bright tip rides the sweep
+            st.setStrokeWidth(9 * s); st.setStrokeCap(android.graphics.Paint.Cap.ROUND); st.setColor(S3); c.drawArc(arcR, 135, 270, false, st);
+            if (v > 0.003f) { st.setStrokeWidth(17 * s); st.setColor(0x26000000 | col & 0xFFFFFF); c.drawArc(arcR, 135, 270 * v, false, st); st.setStrokeWidth(9 * s); /* its glow */ st.setColor(col | 0xFF000000); /* grad() colours carry no alpha byte */ c.drawArc(arcR, 135, 270 * v, false, st); }
             st.setStrokeCap(android.graphics.Paint.Cap.BUTT); }
         final WindowManager wm; final android.graphics.Paint p = new android.graphics.Paint(), st = new android.graphics.Paint();
         float open, s = 1; long dataAt, touchAt = System.currentTimeMillis(); boolean gone, dim, waking; int pressed = -1, n, tab; // tab 1 = game settings
         final float[][] hits = new float[160][]; int hn; // touch targets laid out by the last onDraw: l, t, r, b, id
         float ty; // current draw offset (translate) so touch targets match what is drawn
-        int drag = -1, briShown = -1, botShown = -1, ledShown2 = -1, volShown = -1, satShown = -1, volMaxV = 15; float slL, slW; long dragAt; // sliders: 130 brightness, 131 volume, 132 saturation
+        int drag = -1, briShown = -1, botShown = -1, ledShown2 = -1, volShown = -1, satShown = -1, volMaxV = 15; float slW; long dragAt; // sliders: 130 brightness, 131 volume, 132 saturation
         final float[] btn5 = new float[4], flyR = new float[4]; volatile android.graphics.Bitmap flyBm; volatile long flyAt; volatile boolean flyFlash = true;
         final float[][] galR = new float[8][4]; volatile android.graphics.Bitmap backBm; volatile long backAt; final float[] backR = new float[4];
         // the gallery picture coming home: in from the top edge, down into its tile (small settle), then it fades into the tile
@@ -4752,7 +4867,7 @@ public class ThorGov {
             }
             return moved;
         }
-        void face(android.graphics.Typeface tf) { p.setTypeface(tf); p.setFontFeatureSettings(tf == MONO || tf == MONOB ? "tnum" : null); }
+        void face(android.graphics.Typeface tf) { p.setTypeface(tf); p.setFontFeatureSettings(tf == MONO || tf == MONOB ? "tnum, cv11, ss03" : "cv11, ss03"); }
         float tx(android.graphics.Canvas c, String t, float x, float y, float size, int col, android.graphics.Typeface tf) { face(tf); p.setTextSize(size * s); p.setColor(col); c.drawText(t, x, y, p); return p.measureText(t); }
         float tw(String t, float size, android.graphics.Typeface tf) { face(tf); p.setTextSize(size * s); return p.measureText(t); }
         float txR(android.graphics.Canvas c, String t, float r, float y, float size, int col, android.graphics.Typeface tf) { float w = tw(t, size, tf); tx(c, t, r - w, y, size, col, tf); return w; }
@@ -4764,11 +4879,24 @@ public class ThorGov {
             int aa = a >>> 24, ar = a >> 16 & 255, ag = a >> 8 & 255, ab = a & 255, ba = b >>> 24, br = b >> 16 & 255, bg = b >> 8 & 255, bb = b & 255;
             return Math.round(aa + (ba - aa) * k) << 24 | Math.round(ar + (br - ar) * k) << 16 | Math.round(ag + (bg - ag) * k) << 8 | Math.round(ab + (bb - ab) * k); }
         static int alpha(int col, float a) { return Math.round((col >>> 24) * Math.max(0, Math.min(1, a))) << 24 | col & 0xFFFFFF; }
-        static final int TONAL = 0xFF171717, TONAL_DOWN = 0xFF222222;
+        static final int TONAL = S2, TONAL_DOWN = S3;
+        // light from above: a hairline on the top edge that fades out down the corners
+        void lit(android.graphics.Canvas c, float l, float t, float r, float b, float rad) {
+            long k = -1 - (long) t; android.graphics.Shader sh = cardSh.get(k);
+            if (sh == null) cardSh.put(k, sh = new android.graphics.LinearGradient(0, t, 0, t + 16 * s, 0x24FFFFFF, 0x00FFFFFF, android.graphics.Shader.TileMode.CLAMP));
+            st.setColor(0xFFFFFFFF); st.setShader(sh); st.setStrokeWidth(1.5f * s); c.drawRoundRect(l + 0.75f * s, t + 0.75f * s, r - 0.75f * s, b - 0.75f * s, rad * s, rad * s, st); st.setShader(null); }
+        // the mark, as in the app: the bolt as a solid piece on a dark plate, turned 34 degrees, its edge in shade; it turns into place when Thor Manager opens
+        static final float[] BOLT = {13, 2.5f, 5.5f, 13.5f, 11, 13.5f, 10, 21.5f, 18.5f, 10, 12.5f, 10};
+        void mark(android.graphics.Canvas c, float x, float y, float z, float turn) {
+            rr(c, x, y, x + z, y + z, z * 0.29f / s, 0xFF1A1A1C, 0); lit(c, x, y, x + z, y + z, z * 0.29f / s);
+            double a = Math.toRadians(-34 - 180 * turn); float cs = (float) Math.cos(a), sn = (float) Math.sin(a), u = z * 0.74f / 24, cx = x + z / 2, cy = y + z / 2, d = z * 0.026f;
+            for (int q = 0; q < 9; q++) { int i = cs >= 0 ? q : 8 - q; float ox = cx + (i - 4) * d * sn, oy = cy - (i - 4) * d * 0.28f; path.reset();
+                for (int k = 0; k < 12; k += 2) { float px = ox + (BOLT[k] - 12) * u * cs, py = oy + (BOLT[k + 1] - 12) * u; if (k == 0) path.moveTo(px, py); else path.lineTo(px, py); }
+                path.close(); p.setColor(i == (cs >= 0 ? 8 : 0) ? ACC : mix(0xFF000000, ACC, 0.28f + 0.03f * q)); c.drawPath(path, p); } }
         // a filled toggle pill: grey off, accent on, the colour springs between them; returns its left edge
         float toggle(android.graphics.Canvas c, float r, float t, float b, String label, boolean on, int id) {
             float k = spring(30000 + id, on ? 1000 : 0) / 1000f, w = tw(label, 21, R7) + 44 * s, l = r - w;
-            pushPress(c, id, l, t, r, b); rr(c, l, t, r, b, (b - t) / 2 / s, mix(0xFF262626, ACC, k), 0);
+            pushPress(c, id, l, t, r, b); rr(c, l, t, r, b, (b - t) / 2 / s, mix(S3, ACC, k), 0);
             tx(c, label, l + 22 * s, (t + b) / 2 + 7.5f * s, 21, mix(WHITE, INK, k), R7); c.restore();
             reg(l - 8 * s, t - 10 * s, r + 8 * s, b + 10 * s, id); return l; }
         // a modern slider: thick rounded track, accent fill that springs to new values (follows the finger exactly while dragged),
@@ -4776,7 +4904,7 @@ public class ThorGov {
         void slider(android.graphics.Canvas c, int id, float x, float w, float y, float f, boolean auto) {
             boolean act = drag == id; float fv = act ? f : spring(40000 + id, f * 1000) / 1000f, ka = spring(50000 + id, act ? 1000 : 0) / 1000f;
             fv = Math.max(0, Math.min(1, fv)); float h = 7 * s, kx = x + fv * w;
-            rr(c, x, y - h, x + w, y + h, 7, 0xFF2A2A2A, 0);
+            rr(c, x, y - h, x + w, y + h, 7, S3, 0);
             if (fv > 0.004f) rr(c, x, y - h, Math.max(x + 2 * h, kx), y + h, 7, auto ? 0xFF6E6E6E : ACC, 0);
             float kr = (16 + 5 * ka) * s;
             if (ka > 0.01f) { p.setColor(alpha(auto ? 0xFF8A8A8A : ACC, 0.22f * ka)); c.drawCircle(kx, y, kr + 16 * s * ka, p); }
@@ -4786,9 +4914,11 @@ public class ThorGov {
         // a picker tile (filters, colours): filled, sinks when pressed, the selection ring fades in/out; caller draws the content, then c.restore()
         void tileBg(android.graphics.Canvas c, float l, float t, float r, float b, int id, boolean on) {
             pushPress(c, id, l, t, r, b); float k = spring(70000 + id, on ? 1000 : 0) / 1000f;
-            rr(c, l, t, r, b, 18, pressed == id ? TONAL_DOWN : 0xFF121212, 0);
+            rr(c, l, t, r, b, 18, pressed == id ? TONAL_DOWN : S2, 0); lit(c, l, t, r, b, 18);
             if (k > 0.01f) { st.setColor(alpha(ACC, k)); st.setStrokeWidth(3.5f * s); c.drawRoundRect(l + 1.75f * s, t + 1.75f * s, r - 1.75f * s, b - 1.75f * s, 16.5f * s, 16.5f * s, st); } }
+        // every accent pill and button goes through here: anything tall enough gets the sheen
         void rr(android.graphics.Canvas c, float l, float t, float r, float b, float rad, int fill, int line) {
+            if (fill == ACC && line == 0 && b - t > 30 * s && r - l > 30 * s) { sheen(c, l, t, r, b, rad); return; }
             p.setColor(fill); c.drawRoundRect(l, t, r, b, rad * s, rad * s, p);
             if (line != 0) { st.setColor(line); st.setStrokeWidth(1.5f * s); c.drawRoundRect(l, t, r, b, rad * s, rad * s, st); }
         }
@@ -4801,25 +4931,43 @@ public class ThorGov {
             else if (k == 'v') { c.drawRoundRect(cx - h, cy - h * 0.7f, cx + h, cy + h * 0.7f, 4 * s, 4 * s, st); c.drawRoundRect(cx + h * 0.05f, cy + h * 0.02f, cx + h * 0.72f, cy + h * 0.45f, 2 * s, 2 * s, p); } // picture in picture: a part of the top screen
             else { if (live) { p.setColor(HOT); c.drawCircle(cx, cy, h * 0.5f, p); } st.setColor(live ? HOT : col); c.drawCircle(cx, cy, h * 0.82f, st); }
         }
-        void card(android.graphics.Canvas c, float l, float t, float r, float b, String title) {
+        // a soft pool of light in a surface's top left corner; col = a state's colour or white. Made once per place and colour
+        void pool(android.graphics.Canvas c, float l, float t, float r, float b, float rad, int col, int a) {
+            long k = 1L << 62 | (long) l << 48 | (long) t << 36 | (long) a << 24 | col & 0xFFFFFFL; android.graphics.Shader sh = cardSh.get(k);
+            if (sh == null) { if (cardSh.size() > 400) cardSh.clear(); // state colours blend: never let them pile up
+                cardSh.put(k, sh = new android.graphics.RadialGradient(l + (r - l) * 0.22f, t - 10 * s, Math.min(r - l, 520 * s) * 0.75f, new int[]{a << 24 | col & 0xFFFFFF, col & 0xFFFFFF}, null, android.graphics.Shader.TileMode.CLAMP)); }
+            p.setColor(0xFF000000); p.setShader(sh); c.drawRoundRect(l, t, r, b, rad * s, rad * s, p); p.setShader(null); }
+        // an accent surface: lighter on top, a shade darker at the bottom
+        void sheen(android.graphics.Canvas c, float l, float t, float r, float b, float rad) {
+            long k = 1L << 59 | (long) t << 36 | (long) (b - t) << 24 | ACC & 0xFFFFFFL; android.graphics.Shader sh = cardSh.get(k);
+            if (sh == null) cardSh.put(k, sh = new android.graphics.LinearGradient(0, t, 0, b, new int[]{mix(ACC, 0xFFFFFFFF, 0.3f), ACC, mix(ACC, 0xFF000000, 0.2f)}, new float[]{0, 0.45f, 1}, android.graphics.Shader.TileMode.CLAMP));
+            p.setColor(0xFF000000); p.setShader(sh); c.drawRoundRect(l, t, r, b, rad * s, rad * s, p); p.setShader(null); }
+        // a raised button
+        void raised(android.graphics.Canvas c, float l, float t, float r, float b, float rad, boolean down) {
+            long k = (down ? 3L : 2L) << 57 | (long) t << 36 | (long) (b - t) << 24; android.graphics.Shader sh = cardSh.get(k);
+            if (sh == null) cardSh.put(k, sh = new android.graphics.LinearGradient(0, t, 0, b, down ? 0xFF1B1B1E : 0xFF2A2A2E, down ? 0xFF242428 : 0xFF17171A, android.graphics.Shader.TileMode.CLAMP));
+            p.setColor(0xFF000000); p.setShader(sh); c.drawRoundRect(l, t, r, b, rad * s, rad * s, p); p.setShader(null); lit(c, l, t, r, b, rad); }
+        // a big reading: the figure gives off a little of its own colour
+        float big(android.graphics.Canvas c, String t, float x, float y, float size, int col) {
+            if (dim) return tx(c, t, x, y, size, col, MONOB); p.setShadowLayer(22 * s, 0, 0, 0x66000000 | col & 0xFFFFFF); float w = tx(c, t, x, y, size, col, MONOB); p.setShadowLayer(0, 0, 0, 0); return w; }
+        void card(android.graphics.Canvas c, float l, float t, float r, float b, String title) { panel(c, l, t, r, b, 24);
+            sheen(c, l + 20 * s, t + 19 * s, l + 25 * s, t + 37 * s, 2.5f); tx(c, title, l + 35 * s, t + 35 * s, 21, WHITE, R6); }
+        void panel(android.graphics.Canvas c, float l, float t, float r, float b, float rad) { // every raised card
             long gk = (long) t << 20 | (long) b; android.graphics.Shader sh0 = cardSh.get(gk);
-            if (sh0 == null) { sh0 = new android.graphics.LinearGradient(0, t, 0, b, new int[]{0xFF111111, 0xFF0A0A0A}, null, android.graphics.Shader.TileMode.CLAMP); cardSh.put(gk, sh0); }
-            p.setShader(sh0); c.drawRoundRect(l, t, r, b, 18 * s, 18 * s, p); p.setShader(null);
-            st.setColor(0xFF1C1C1C); st.setStrokeWidth(1.5f * s); c.drawRoundRect(l, t, r, b, 18 * s, 18 * s, st);
-            p.setColor(ACC); c.drawRoundRect(l + 18 * s, t + 19 * s, l + 22 * s, t + 35 * s, 2 * s, 2 * s, p);
-            p.setLetterSpacing(0.16f); tx(c, title, l + 30 * s, t + 32 * s, 14, DIM, R6); p.setLetterSpacing(0);
+            if (sh0 == null) { sh0 = new android.graphics.LinearGradient(0, t, 0, b, 0xFF19191C, 0xFF0C0C0E, android.graphics.Shader.TileMode.CLAMP); cardSh.put(gk, sh0); }
+            p.setColor(0xFF000000); p.setShader(sh0); c.drawRoundRect(l, t, r, b, rad * s, rad * s, p); p.setShader(null); pool(c, l, t, r, b, rad, 0xFFFFFFFF, 0x16); lit(c, l, t, r, b, rad);
         }
         float chip(android.graphics.Canvas c, float r, float y, String label, String val, int vc) { return chip(c, r, y, label, val, vc, 17); }
         float chip(android.graphics.Canvas c, float r, float y, String label, String val, int vc, float fs) { // pill, right-aligned at r; returns its left edge
             float lw = label.isEmpty() ? 0 : tw(label + " ", fs, R4), vw = tw(val, fs, R6), l = r - lw - vw - 30 * s, h = fs * 1.05f;
-            rr(c, l, y - h * 1.45f * s, r, y + h * 0.65f * s, 22, 0xFF141414, 0);
+            rr(c, l, y - h * 1.45f * s, r, y + h * 0.65f * s, 22, S1, 0);
             if (lw > 0) tx(c, label + " ", l + 15 * s, y, fs, DIM, R4);
             tx(c, val, l + 15 * s + lw, y, fs, vc, R6);
             return l;
         }
         void seg(android.graphics.Canvas c, float l, float t, float r, float b, float y, String txt, boolean on, int id) {
             reg(l, t, r, b, id); boolean down = pressed == id; pushPress(c, id, l, t, r, b);
-            rr(c, l, t, r, b, 20, on ? ACC : down ? TONAL_DOWN : TONAL, 0);
+            if (on) sheen(c, l, t, r, b, 20); else raised(c, l, t, r, b, 20, down);
             float w = tw(txt, 24, R7); tx(c, txt, (l + r) / 2 - w / 2, y, 24, on ? INK : WHITE, R7); c.restore();
         }
         // GAME SETTINGS (redesign 2026-12-11): three pages behind a segmented control, every target at least ~100 px (6 mm on the 420 ppi
@@ -4846,14 +4994,15 @@ public class ThorGov {
         } int i = Arrays.asList("off", "vivid", "crt", "scan", "lcd", "gb", "film", "warm", "bw", "sepia").indexOf(f); return i >= 0 ? FD[i] : ""; }
         void gameTab(android.graphics.Canvas c, float L, float R, String pkg, boolean game) {
             if (sub < 0) sub = game ? 0 : 1;
-            int n = SUBS.length; float t0 = 84 * s, b0 = 160 * s, sw = (R - L) / n, in = 6 * s;
+            int n = SUBS.length; float t0 = 84 * s, b0 = 160 * s, in = 6 * s, tf = 21, sum = 0;
+            for (String nm : SUBS) sum += tw(nm, tf, R7);
+            float pad = (R - L - sum) / n; float[] tl = new float[n + 1]; tl[0] = L; for (int j = 0; j < n; j++) tl[j + 1] = tl[j] + tw(SUBS[ORD[j]], tf, R7) + pad;
             rr(c, L, t0, R, b0, 38, TRACK, 0); // segmented control: one track, the open page's pill slides (spring)
-            float px = spring(-1, L + slotOf(Math.max(0, sub)) * sw);
-            for (int j = 0; j < n; j++) { int i = ORD[j]; if (pressed == 150 + i && i != sub) rr(c, L + j * sw + in, t0 + in, L + (j + 1) * sw - in, b0 - in, 32, SEG_DOWN, 0); }
-            rr(c, px + in, t0 + in, px + sw - in, b0 - in, 32, ACC, 0);
-            float tf = 22; for (String nm : SUBS) tf = Math.min(tf, 22 * (sw - 22 * s) / tw(nm, 22, R7)); // every tab the same size, all whole
+            int cur = slotOf(Math.max(0, sub)); float px = spring(-1, tl[cur]), pw = spring(-2, tl[cur + 1] - tl[cur]);
+            for (int j = 0; j < n; j++) { int i = ORD[j]; if (pressed == 150 + i && i != sub) rr(c, tl[j] + in, t0 + in, tl[j + 1] - in, b0 - in, 32, SEG_DOWN, 0); }
+            rr(c, px + in, t0 + in, px + pw - in, b0 - in, 32, ACC, 0);
             for (int j = 0; j < n; j++) { int i = ORD[j];
-                float l = L + j * sw, k = 1 - Math.min(1, Math.abs(px - l) / sw); // label colour follows the sliding pill
+                float l = tl[j], sw = tl[j + 1] - l, k = 1 - Math.min(1, Math.abs(px - l) / sw); // label colour follows the sliding pill
                 String nm = SUBS[i]; tx(c, nm, l + sw / 2 - tw(nm, tf, R7) / 2, (t0 + b0) / 2 + tf * 0.36f * s, tf, mix(DIM, INK, k), R7); reg(l, t0, l + sw, b0, 150 + i);
             }
             if (sub == 6) { galleryPage(c, L, R, pkg, game); return; }
@@ -4868,7 +5017,7 @@ public class ThorGov {
             tx(c, title, L + 6 * s, y, 24, dim ? MUTE : WHITE, R7);
             if (hint != null && !hint.isEmpty()) txR(c, fit(hint, 18, R4, R - L - tw(title, 24, R7) - 40 * s), R - 6 * s, y, 18, hc, R4); }
         // one row of big choice buttons: title + hint, then n buttons (main + small line); on[o] = lit
-        static final int TRACK = 0xFF151515, SEG_DOWN = 0xFF242424, DIVIDE = 0xFF2A2A2A;
+        static final int TRACK = S1, SEG_DOWN = S3, DIVIDE = S3;
         boolean rowDim; // next choiceRow drawn greyed out, no taps (e.g. frame generation that can't run in this game)
         boolean[] segOff; // next choiceRow: these choices greyed out, no taps (frame rate while frame generation runs)
         void choiceRow(android.graphics.Canvas c, float L, float R, float y, String title, String hint, int hc, String[] mains, String[] subs, boolean[] on, int id0) {
@@ -4876,12 +5025,12 @@ public class ThorGov {
             if (title != null) rowHead(c, L, R, y + 22 * s, title, hint, dim ? MUTE : hc, dim);
             int n = mains.length, cnt = 0, sel = -1; float t = y + 36 * s, b = y + 100 * s, bw = (R - L) / n, in = 5 * s;
             for (int o = 0; o < n; o++) if (on[o]) { cnt++; sel = o; }
-            rr(c, L, t, R, b, 22, dim ? 0xFF0C0C0C : TRACK, 0);
+            if (dim) rr(c, L, t, R, b, 22, 0xFF0C0C0C, 0); else panel(c, L, t, R, b, 22);
             float px = cnt == 1 ? spring(id0, L + sel * bw) : -1; // one choice lit: the pill slides there (spring)
             for (int o = 0; o < n; o++) { float l = L + o * bw; // pressed segment, then dividers that don't touch the pill
                 if (!dim && !(so != null && so[o]) && pressed == id0 + o && !(cnt == 1 && o == sel)) rr(c, l + in, t + in, l + bw - in, b - in, 16, SEG_DOWN, 0);
                 if (o > 0 && !(on[o] || on[o - 1]) && (cnt != 1 || Math.abs(px - l) > bw * 0.6 && Math.abs(px + bw - l) > bw * 0.6)) { p.setColor(DIVIDE); c.drawRect(l - s, t + 18 * s, l + s, b - 18 * s, p); } }
-            int pill = dim ? 0xFF2A2A2A : ACC;
+            int pill = dim ? S3 : ACC;
             if (cnt == 1) rr(c, px + in, t + in, px + bw - in, b - in, 16, pill, 0); else for (int o = 0; o < n; o++) if (on[o]) { float l = L + o * bw; rr(c, l + in, t + in, l + bw - in, b - in, 16, pill, 0); }
             for (int o = 0; o < n; o++) {
                 float l = L + o * bw; int id = id0 + o; boolean lit = !dim && (cnt == 1 ? Math.abs(px - l) < bw / 2 : on[o]);
@@ -4890,7 +5039,7 @@ public class ThorGov {
                 boolean x = so != null && so[o] && !lit;
                 int mc = dim || x ? MUTE : mix(WHITE, INK, k), sc = dim || x ? 0xFF3A3A3A : mix(DIM, INK == 0xFF000000 ? 0xFF4A4A4A : 0xFFDDDDDD, k);
                 String mn = fit(mains[o], 24, R7, bw - 20 * s); tx(c, mn, l + bw / 2 - tw(mn, 24, R7) / 2, two ? t + 30 * s : (t + b) / 2 + 8 * s, 24, mc, R7);
-                if (two) { String sl = fit(subs[o], 15, R4, bw - 20 * s); tx(c, sl, l + bw / 2 - tw(sl, 15, R4) / 2, t + 53 * s, 15, sc, R4); }
+                if (two) { String sl = fit(subs[o], 16, R4, bw - 20 * s); tx(c, sl, l + bw / 2 - tw(sl, 16, R4) / 2, t + 51 * s, 16, sc, R4); }
                 if (!dim && !x) reg(l, t, l + bw, b, id);
             }
         }
@@ -5022,7 +5171,9 @@ public class ThorGov {
             int sc = 2; // pattern rows / columns, same alphas as the real overlay
             for (int y = 0; t + y * sc < b; y++) { int a = fltPx(f, 1, y, 9999, 9999); if (a > 0) { p.setColor(a << 24); c.drawRect(l, t + y * sc * s * 1.5f, r, t + (y + 1) * sc * s * 1.5f, p); } }
             for (int x = 0; l + x * sc < r; x++) { int a = fltPx(f, x, 0, 9999, 9999); if (a > 0 && fltPx(f, x, 1, 9999, 9999) > 0) { p.setColor(a << 24); c.drawRect(l + x * sc * s * 1.5f, t, l + (x + 1) * sc * s * 1.5f, b, p); } }
-            if (fltPx(f, 0, 0, 9999, 9999) > fltPx(f, 4992, 4992, 9999, 9999)) { p.setShader(new android.graphics.RadialGradient((l + r) / 2, (t + b) / 2, (r - l) * .75f, new int[]{0, 0, 0xA0000000}, new float[]{0, .55f, 1}, android.graphics.Shader.TileMode.CLAMP)); c.drawRect(l, t, r, b, p); p.setShader(null); }
+            if (fltPx(f, 0, 0, 9999, 9999) > fltPx(f, 4992, 4992, 9999, 9999)) { long k = 1L << 60 | (long) l << 40 | (long) t << 20 | (long) (r - l); android.graphics.Shader v = cardSh.get(k);
+                if (v == null) cardSh.put(k, v = new android.graphics.RadialGradient((l + r) / 2, (t + b) / 2, (r - l) * .75f, new int[]{0, 0, 0xA0000000}, new float[]{0, .55f, 1}, android.graphics.Shader.TileMode.CLAMP));
+                p.setColor(0xFF000000); p.setShader(v); c.drawRect(l, t, r, b, p); p.setShader(null); }
             c.restore();
         }
         void soundPage(android.graphics.Canvas c, float L, float R, String pkg, boolean game) {
@@ -5030,7 +5181,7 @@ public class ThorGov {
             slCard(c, L, R, 222 * s, 131, "Volume", "Media", volShown, volMaxV, volShown < 0 || volMaxV <= 0 ? "-" : Math.round(Math.min(1, volShown / (float) volMaxV) * 100) + "%", false);
             if (!game) { String t = "Open a game to set its speaker sound"; tx(c, t, (L + R) / 2 - tw(t, 24, R6) / 2, 560 * s, 24, MUTE, R6); return; }
             String a = gget(pkg, "audio", "std");
-            choiceRow(c, L, R, 440 * s, "Speaker sound", "Speakers only, headphones are left alone", OK, new String[]{"Standard", "Bass", "Voice", "Night"},
+            choiceRow(c, L, R, 440 * s, "Speaker sound", "Speakers only, headphones are left alone", DIM, new String[]{"Standard", "Bass", "Voice", "Night"},
                 new String[]{"Tuned speaker EQ", "More low end", "Clearer speech", "Loud parts tamed"}, one(4, Math.max(0, Arrays.asList("std", "bass", "voice", "night").indexOf(a))), 192);
             rowNote(c, L, R, 440 * s, "Changes only the built-in speakers' sound. Recommended: Standard");
         }
@@ -5055,15 +5206,15 @@ public class ThorGov {
         }
         void capturePage(android.graphics.Canvas c, float L, float R, boolean game) {
             boolean rp = "on".equals(user.getProperty("replay", "off"));
-            choiceRow(c, L, R, 190 * s, "Instant replay", rp ? (sPkg != null ? "Recording this game (720p, no sound)" : "Records while a game runs") : "Off: nothing is recorded", OK, new String[]{"Off", "On"},
+            choiceRow(c, L, R, 190 * s, "Instant replay", rp ? (sPkg != null ? "Recording this game (720p, no sound)" : "Records while a game runs") : "Off: nothing is recorded", rp ? OK : DIM, new String[]{"Off", "On"},
                 new String[]{"Nothing recorded", "Keeps the last 20-40 s"}, one(2, rp ? 1 : 0), 190);
             boolean both = shotBoth();
-            choiceRow(c, L, R, 330 * s, "Screenshot takes", "Thor Manager hides for the shot, then comes back", OK, new String[]{"Both screens", "Top screen"},
+            choiceRow(c, L, R, 330 * s, "Screenshot takes", "Thor Manager hides for the shot, then comes back", DIM, new String[]{"Both screens", "Top screen"},
                 new String[]{"Top above bottom, one picture", "The game only"}, one(2, both ? 0 : 1), 310);
             float m = (L + R) / 2, t = 476 * s, b = 612 * s;
             for (int i = 0; i < 2; i++) {
                 float l = i == 0 ? L : m + 6 * s, r = i == 0 ? m - 6 * s : R; int id = 5 + i; boolean en = i == 0 || rp && sPkg != null, down = pressed == id;
-                pushPress(c, id, l, t, r, b); rr(c, l, t, r, b, 22, !en ? 0xFF0E0E0E : down ? TONAL_DOWN : TONAL, 0);
+                pushPress(c, id, l, t, r, b); if (en) raised(c, l, t, r, b, 22, down); else rr(c, l, t, r, b, 22, 0xFF0E0E0E, 0);
                 String a = i == 0 ? "Screenshot" : "Save clip", sb = i == 0 ? (both ? "Both screens" : "Top screen") : !rp ? "Turn on instant replay first" : sPkg == null ? "Only while a game runs" : "The last 20-40 s";
                 tx(c, a, (l + r) / 2 - tw(a, 30, R7) / 2, t + 62 * s, 30, en ? WHITE : MUTE, R7); tx(c, sb, (l + r) / 2 - tw(sb, 19, R4) / 2, t + 100 * s, 19, DIM, R4);
                 c.restore(); if (en) reg(l, t, r, b, id);
@@ -5086,7 +5237,7 @@ public class ThorGov {
             List<String> g = galFiles; String v = galView;
             if (v != null) { // viewer
                 android.graphics.Bitmap b = galBig; float t = 196 * s, bt = 770 * s;
-                rr(c, L, t, R, bt, 18, 0xFF050505, LINE);
+                rr(c, L, t, R, bt, 18, WELL, 0);
                 if (b != null && v.equals(galBigFor)) { float sc = Math.min((R - L - 16 * s) / b.getWidth(), (bt - t - 16 * s) / b.getHeight()), w = b.getWidth() * sc, h = b.getHeight() * sc, l = (L + R - w) / 2, tp = (t + bt - h) / 2;
                     c.save(); path.reset(); path.addRoundRect(l, tp, l + w, tp + h, 12 * s, 12 * s, android.graphics.Path.Direction.CW); c.clipPath(path); c.drawBitmap(b, null, new android.graphics.RectF(l, tp, l + w, tp + h), p); c.restore(); }
                 else { String m = "Loading"; tx(c, m, (L + R) / 2 - tw(m, 24, R6) / 2, (t + bt) / 2, 24, MUTE, R6); }
@@ -5094,7 +5245,7 @@ public class ThorGov {
                 tx(c, fit((i + 1) + " of " + g.size() + "  \u00b7  " + nm, 19, R4, R - L), L + 4 * s, 806 * s, 19, DIM, R4);
                 float bw = (R - L - 24 * s) / 3, y0 = 820 * s, y1 = 866 * s;
                 String[] lb = {"\u2039 Previous", "Back to gallery", "Next \u203a"};
-                for (int k = 0; k < 3; k++) { float l = L + k * (bw + 12 * s); boolean dn = pressed == 268 + k; rr(c, l, y0, l + bw, y1, 14, dn ? 0xFF1A1A1A : CARD, LINE); tx(c, lb[k], l + bw / 2 - tw(lb[k], 20, R7) / 2, (y0 + y1) / 2 + 7 * s, 20, WHITE, R7); reg(l, y0, l + bw, y1, 268 + k); }
+                for (int k = 0; k < 3; k++) { float l = L + k * (bw + 12 * s); boolean dn = pressed == 268 + k; rr(c, l, y0, l + bw, y1, 14, dn ? TONAL_DOWN : TONAL, 0); tx(c, lb[k], l + bw / 2 - tw(lb[k], 20, R7) / 2, (y0 + y1) / 2 + 7 * s, 20, WHITE, R7); reg(l, y0, l + bw, y1, 268 + k); }
                 return;
             }
             int shots = 0, clips = 0; for (String f : g) if (f.endsWith(".mp4")) clips++; else shots++;
@@ -5104,7 +5255,7 @@ public class ThorGov {
             float gw = (R - L - 3 * 14 * s) / 4, gh = gw * 9 / 16;
             for (int k = 0; k < Math.min(8, g.size()); k++) {
                 String f = g.get(k); float l = L + k % 4 * (gw + 14 * s), t = 240 * s + k / 4 * (gh + 60 * s), r = l + gw, b = t + gh; boolean dn = pressed == 260 + k;
-                rr(c, l, t, r, b, 14, 0xFF0B0B0B, LINE);
+                rr(c, l, t, r, b, 14, S1, 0);
                 android.graphics.Bitmap th = galThumbs.get(f);
                 if (th != null) { c.save(); path.reset(); path.addRoundRect(l, t, r, b, 14 * s, 14 * s, android.graphics.Path.Direction.CW); c.clipPath(path); c.drawBitmap(th, cropTop(th, r - l, b - t), new android.graphics.RectF(l, t, r, b), p); c.restore(); }
                 if (dn) { p.setColor(0x55FFFFFF); c.drawRoundRect(l, t, r, b, 14 * s, 14 * s, p); }
@@ -5117,8 +5268,8 @@ public class ThorGov {
                 float bw = (R - L - 36 * s) / 4, y0 = 812 * s, y1 = 862 * s; boolean arm = System.currentTimeMillis() - galDelArm < 3000;
                 String[] lb = {"Share", "Open in Gallery", "Set as\u2026", arm ? "Tap again to delete" : "Delete"};
                 for (int k = 0; k < 4; k++) { float l = L + k * (bw + 12 * s); boolean dn = pressed == 272 + k, red = k == 3 && arm;
-                    rr(c, l, y0, l + bw, y1, 14, red ? 0xFF3A0E0C : dn ? 0xFF1A1A1A : CARD, red ? 0xFFFF453A : LINE); String t = fit(lb[k], 19, R7, bw - 12 * s);
-                    tx(c, t, l + bw / 2 - tw(t, 19, R7) / 2, (y0 + y1) / 2 + 7 * s, 19, red ? 0xFFFF453A : WHITE, R7); reg(l, y0, l + bw, y1, 272 + k); }
+                    rr(c, l, y0, l + bw, y1, 14, red ? 0xFF3A1512 : dn ? TONAL_DOWN : TONAL, 0); String t = fit(lb[k], 19, R7, bw - 12 * s);
+                    tx(c, t, l + bw / 2 - tw(t, 19, R7) / 2, (y0 + y1) / 2 + 7 * s, 19, red ? HOT : WHITE, R7); reg(l, y0, l + bw, y1, 272 + k); }
                 if (arm) kick(); }
             else if (g.size() > 8) { String m = "+" + (g.size() - 8) + " more in the Thor Tuner app's Gallery"; tx(c, m, L + 4 * s, 806 * s, 19, MUTE, R4); }
         }
@@ -5130,7 +5281,7 @@ public class ThorGov {
                 new String[]{"Nintendo for its emulators", "Bottom button confirms", "As printed"}, one(3, Math.max(0, Arrays.asList(PADV).indexOf(pv))), 170);
             rowNote(c, L, R, 190 * s, "Which face button confirms. Auto uses Nintendo layout in Nintendo emulators. Recommended: Auto");
             String tb = gget(pkg, "turbo", ""); boolean[] ton = new boolean[6]; for (int i = 0; i < 6; i++) ton[i] = ("," + tb + ",").contains("," + TB_N[i] + ",");
-            choiceRow(c, L, R, 358 * s, "Turbo", tb.isEmpty() ? "Hold a picked button to repeat it" : "Hold to repeat, about 12 presses a second", OK, TB_N, null, ton, 173);
+            choiceRow(c, L, R, 358 * s, "Turbo", tb.isEmpty() ? "Hold a picked button to repeat it" : "Hold to repeat, about 12 presses a second", DIM, TB_N, null, ton, 173);
             rowNote(c, L, R, 358 * s, "Only for games that need button mashing. Recommended: none");
             String g = gget(pkg, "gyro", "off"); boolean l2 = "1".equals(gget(pkg, "gyrol2", "0")); float gy = 526 * s;
             choiceRow(c, L, R, gy, "Gyro aim", "", OK, new String[]{"Off", "Low", "Medium", "High"}, new String[]{"", "Tilt to aim", "Tilt to aim", "Tilt to aim"}, one(4, Math.max(0, Arrays.asList(GYV).indexOf(g))), 180);
@@ -5138,7 +5289,7 @@ public class ThorGov {
             { toggle(c, R, gy - 14 * s, gy + 28 * s, "Only while L2 is held", l2, 184); // filled toggle in the row header, same as the other pills
               tx(c, "Experimental", L + 4 * s + tw("Gyro aim   ", 26, R7), gy + 24 * s, 18, MUTE, R4); }
             String x = gget(pkg, "xhair", "off");
-            choiceRow(c, L, R, 694 * s, "Crosshair", "Centre of the top screen", OK, new String[]{"Off", "Dot", "Cross", "Circle"}, null, one(4, Math.max(0, Arrays.asList(XHV).indexOf(x))), 186);
+            choiceRow(c, L, R, 694 * s, "Crosshair", "Centre of the top screen", DIM, new String[]{"Off", "Dot", "Cross", "Circle"}, null, one(4, Math.max(0, Arrays.asList(XHV).indexOf(x))), 186);
         }
         // a full-width slider card that drags anywhere (relative); auto = knob drawn hollow (showing the live value, not a setting)
         void slCard(android.graphics.Canvas c, float L, float R, float y, int id, String lab, String note, int v, int mx, String val, boolean auto) { slCard(c, L, R, y, id, lab, note, v, mx, val, auto, 0, null, false, 184); }
@@ -5149,9 +5300,9 @@ public class ThorGov {
         int pill2Id; String pill2; boolean pill2On; String lab2; float lab2K; String cap; // cap: what the slider sets, on a second line with the value (Display page)
         void slCard(android.graphics.Canvas c, float L, float R, float y, int id, String lab, String note, int v, int mx, String val, boolean auto, int pillId, String pill, boolean pillOn, float hh) {
             String p2 = pill2, l2 = lab2, cp = cap; float l2k = lab2K; pill2 = null; lab2 = null; lab2K = 0; cap = null;
-            float x = L + 30 * s, w = R - L - 60 * s, ty0 = y + (hh - 46) * s; slL = x; slW = w;
+            float x = L + 30 * s, w = R - L - 60 * s, ty0 = y + (hh - 46) * s; slW = w;
             float f = v < 0 || mx <= 0 ? 0 : Math.min(1, v / (float) mx), ka = spring(60000 + id, drag == id ? 1000 : 0) / 1000f;
-            rr(c, L, y, R, y + hh * s, 26, mix(TRACK, 0xFF1F1F1F, ka), 0); // the card lifts a shade while dragged
+            panel(c, L, y, R, y + hh * s, 26); if (ka > 0.01f) rr(c, L, y, R, y + hh * s, 26, alpha(WHITE, 0.05f * ka), 0); // the card lifts a shade while dragged
             float pr = R - 26 * s, pt = y + 20 * s, pb = y + 68 * s;
             if (pill != null) pr = toggle(c, pr, pt, pb, pill, pillOn, pillId) - 12 * s;
             if (p2 != null) pr = toggle(c, pr, pt, pb, p2, pill2On, pill2Id) - 12 * s;
@@ -5181,8 +5332,8 @@ public class ThorGov {
         float row(android.graphics.Canvas c, String k, String v, float l, float r, float y, int vc) { tx(c, k, l, y, 17, DIM, R4); return txR(c, v, r, y, 19, vc, MONOB); }
         // a horizontal meter: track, optional cap tick (green), fill
         void bar(android.graphics.Canvas c, float l, float r, float y, float fill, float cap, int col) {
-            float h = 10 * s; p.setColor(0xFF1E1E1E); c.drawRoundRect(l, y, r, y + h, h / 2, h / 2, p);
-            if (cap >= 0) { p.setColor(0xFF3A3A3A); c.drawRoundRect(l, y, l + (r - l) * cap, y + h, h / 2, h / 2, p); }
+            float h = 8 * s; p.setColor(S3); c.drawRoundRect(l, y, r, y + h, h / 2, h / 2, p);
+            if (cap >= 0) { p.setColor(0xFF3C3C41); c.drawRoundRect(l, y, l + (r - l) * cap, y + h, h / 2, h / 2, p); }
             if (fill > 0.005f) { p.setColor(col); c.drawRoundRect(l, y, l + Math.max(h, (r - l) * Math.min(1, fill)), y + h, h / 2, h / 2, p); }
             if (cap >= 0) { p.setColor(OK); float cx = Math.min(r - 1.5f * s, l + (r - l) * cap); c.drawRect(cx - 1.5f * s, y - 4 * s, cx + 1.5f * s, y + h + 4 * s, p); } // the tick is always shown, also at the top clock
         }
@@ -5214,40 +5365,42 @@ public class ThorGov {
             if (have && la != null) for (int i = Math.max(0, la.length - k); i < la.length; i++) { double v = la[i] / 1e6; if (v > 0 && v < 500) lv[ln++] = v; }
             double p99 = 0, lat = 0;
             if (have) { Arrays.sort(fs2, 0, k); p99 = fs2[(int) Math.floor(0.99 * (k - 1))]; if (ln > 0) { Arrays.sort(lv, 0, ln); lat = lv[ln / 2]; } }
-            float bx = 18 * s, by = tT + 122 * s, r1 = tT + 172 * s, r2 = tT + 206 * s;
-            card(c, a1, tT, a1 + w3, tB, "FPS");
-            if (have && elGen > 1 && sPkg.equals(elPkg)) txR(c, "game " + Math.round((double) fps / elGen) + " fps, x" + elGen + " frame gen", a1 + w3 - 18 * s, tT + 33 * s, 17, DIM, R4);
+            float bx = 20 * s, by = tT + 124 * s, r1 = tT + 172 * s, r2 = tT + 206 * s;
+            boolean slow = have && fps < target - 3 && !still(ms); card(c, a1, tT, a1 + w3, tB, "Frame rate"); if (have) pool(c, a1, tT, a1 + w3, tB, 24, slow ? HOT : OK, 0x24);
+            if (have && elGen > 1 && sPkg.equals(elPkg)) txR(c, "game " + Math.round((double) fps / elGen) + " x" + elGen, a1 + w3 - 20 * s, tT + 35 * s, 17, DIM, R4);
             boolean stl = have && still(System.currentTimeMillis());
             if (stl) { tx(c, "still", a1 + bx, by, 80, OK, MONOB); tx(c, "picture not moving", a1 + bx, r1, 21, DIM, R4); }
             else if (have) {
-                float w = tx(c, String.valueOf(fps), a1 + bx, by, 80, fps >= target - 3 ? OK : HOT, MONOB); tx(c, "/ " + target, a1 + bx + w + 12 * s, by, 28, DIM, R4);
+                float w = big(c, String.valueOf(fps), a1 + bx, by, 80, fps >= target - 3 ? OK : HOT); tx(c, "/ " + target, a1 + bx + w + 12 * s, by, 28, DIM, R4);
                 kv(c, a1 + bx, r1, "1% low", Math.round(Math.min(target, 1000 / p99)) + " fps", 1000 / p99 >= target * 0.9 ? WHITE : HOT);
                 kv(c, a1 + bx, r2, "Latency", ln > 0 ? String.format("%.0f ms", lat) : "-", WHITE);
-            } else { tx(c, "-", a1 + bx, by, 80, MUTE, MONOB); tx(c, run ? "waiting for frames" : "no game running", a1 + bx, r1, 21, MUTE, R4); }
+            } else { tx(c, "-", a1 + bx, by, 80, MUTE, MONOB); tx(c, run ? "waiting for frames" : "shows while a game runs", a1 + bx, r1, 21, MUTE, R4); }
             ring(c, -10, a1 + w3 - 62 * s, tT + 118 * s, 38 * s, stl ? 1 : have ? fps / (float) Math.max(1, target) : 0, stl || have && fps >= target - 3 ? ACC : HOT);
-            card(c, a2, tT, a2 + w3, tB, "TEMPERATURE");
+            card(c, a2, tT, a2 + w3, tB, "Temperature"); pool(c, a2, tT, a2 + w3, tB, 24, heat(tt / 3 * 3), 0x24);
             if (hot) warn(c, a2 + w3 - 34 * s, tT + 28 * s, 30 * s);
-            { float w = tx(c, String.valueOf(tt), a2 + bx, by, 80, heat(tt), MONOB); tx(c, "\u00b0C", a2 + bx + w + 6 * s, by, 28, heat(tt), MONOB);
-              if (!hot) txR(c, "limit " + lim + "\u00b0C", a2 + w3 - 18 * s, tT + 33 * s, 18, MUTE, R4);
+            { float w = big(c, String.valueOf(tt), a2 + bx, by, 80, heat(tt)); tx(c, "\u00b0C", a2 + bx + w + 6 * s, by, 28, DIM, R4);
+              if (!hot) txR(c, "limit " + lim + "\u00b0C", a2 + w3 - 20 * s, tT + 35 * s, 18, MUTE, R4);
               ring(c, -12, a2 + w3 - 62 * s, tT + 118 * s, 38 * s, (tt - 30f) / Math.max(1, lim - 30), heat(tt)); // temperature from 30 C to the limit
               float xx = kv(c, a2 + bx, r1, "CPU", cpuT + "\u00b0", heat(cpuT)); kv(c, xx, r1, "GPU", gpuT + "\u00b0", heat(gpuT));
               long fr = rpm(); xx = kv(c, a2 + bx, r2, "Battery", btemp + "\u00b0", grad(btemp, 36, 41, 45)); kv(c, xx, r2, "Fan", fr < 0 ? "Odin" : fr == 0 ? "off" : (fr + 50) / 100 / 10.0 + "k", WHITE); }
-            card(c, a3, tT, R, tB, "RAM");
+            card(c, a3, tT, R, tB, "RAM used");
             { int rc = grad(ramUse, 50, 70, 88); String[] rp = ram.split("/"); String used = rp[0], tot = rp.length > 1 ? "/ " + rp[1] : "";
               float rs = Math.min(80, 80 * (R - 132 * s - a3 - bx - 12 * s - tw(tot, 28, R4)) / Math.max(1, tw(used, 80, MONOB))); // "10.4 / 16 GB" ran into the ring
-              float w = tx(c, used, a3 + bx, by, rs, rc, MONOB); tx(c, tot, a3 + bx + w + 12 * s, by, 28, DIM, R4);
-              txR(c, Math.round(ramUse) + "% used", R - 18 * s, tT + 33 * s, 18, rc, R6); ring(c, -11, R - 62 * s, tT + 118 * s, 38 * s, (float) ramUse / 100, rc);
+              float w = big(c, used, a3 + bx, by, rs, rc); tx(c, tot, a3 + bx + w + 12 * s, by, 28, DIM, R4);
+              txR(c, Math.round(ramUse) + "% used", R - 20 * s, tT + 35 * s, 18, rc, R6); ring(c, -11, R - 62 * s, tT + 118 * s, 38 * s, (float) ramUse / 100, rc);
               kv(c, a3 + bx, r1, "Game", run && gameRss > 0 ? String.format("%.1f GB", gameRss / 1048576.0) : "-", WHITE);
               kv(c, a3 + bx, r2, "Memory bus", ddr, WHITE); }
 
             // FRAME TIME graph, full width: dashed = the target, red = late frames
-            float pt = 354 * s, pb = 494 * s; card(c, L, pt, R, pb, "FRAME TIME");
-            if (have) { float w = txR(c, stl ? "still picture" : hitch + " late", R - 18 * s, pt + 33 * s, 19, hitch > 0 && !stl ? HOT : OK, R6); // idle gaps of a still menu are not late frames
-                txR(c, String.format("avg %.1f ms   worst %.1f ms   ", sum / k, mx), R - 18 * s - w, pt + 33 * s, 19, DIM, R4); }
-            else txR(c, "no game rendering", R - 18 * s, pt + 33 * s, 19, MUTE, R4);
-            float gl = L + 18 * s, gr = R - 110 * s, gT = pt + 48 * s, gB = pb - 14 * s; double hi = tgt * 2.5;
-            p.setColor(0xFF1E1E1E); c.drawRect(gl, gB, gr, gB + 2 * s, p);
-            float y2 = gB - (float) (tgt * 2 / hi) * (gB - gT); p.setColor(0xFF161616); c.drawRect(gl, y2, gr, y2 + 1.5f * s, p);
+            float pt = 354 * s, pb = 494 * s; card(c, L, pt, R, pb, "Frame time");
+            if (have) { float w = txR(c, stl ? "still picture" : hitch + " late", R - 20 * s, pt + 35 * s, 19, hitch > 0 && !stl ? HOT : OK, R6); // idle gaps of a still menu are not late frames
+                txR(c, String.format("avg %.1f ms   worst %.1f ms   ", sum / k, mx), R - 20 * s - w, pt + 35 * s, 19, DIM, R4); }
+            else if (run) txR(c, "waiting for frames", R - 20 * s, pt + 35 * s, 19, MUTE, R4);
+            if (!run || target <= 0) { String e0 = "Every frame's time, live, while a game runs"; tx(c, e0, (L + R) / 2 - tw(e0, 21, R4) / 2, pt + 92 * s, 21, MUTE, R4); }
+            else {
+            float gl = L + 20 * s, gr = R - 110 * s, gT = pt + 48 * s, gB = pb - 14 * s; double hi = tgt * 2.5;
+            p.setColor(S3); c.drawRect(gl, gB, gr, gB + 1.5f * s, p);
+            float y2 = gB - (float) (tgt * 2 / hi) * (gB - gT); p.setColor(S2); c.drawRect(gl, y2, gr, y2 + 1.5f * s, p);
             tx(c, String.format("%.0f ms", tgt * 2), gr + 14 * s, y2 + 7 * s, 18, MUTE, MONO);
             float y1 = gB - (float) (tgt / hi) * (gB - gT);
             for (float dx = gl; dx < gr; dx += 16 * s) { p.setColor(0xFF6E6E6E); c.drawRect(dx, y1, Math.min(gr, dx + 8 * s), y1 + 2 * s, p); }
@@ -5256,35 +5409,39 @@ public class ThorGov {
                 float step = (gr - gl) / 126;
                 path.reset();
                 for (int i = 0; i < k; i++) { float px = gr - (k - 1 - i) * step, py = gB - (float) (Math.min(fv[i], hi) / hi) * (gB - gT); if (i == 0) path.moveTo(px, py); else path.lineTo(px, py); }
-                st.setColor(WHITE); st.setStrokeWidth(3 * s); st.setStrokeJoin(android.graphics.Paint.Join.ROUND); c.drawPath(path, st);
+                st.setColor(ACC); st.setStrokeWidth(3 * s); st.setStrokeJoin(android.graphics.Paint.Join.ROUND); c.drawPath(path, st);
+                path.lineTo(gr, gB); path.lineTo(gr - (k - 1) * step, gB); path.close(); long fk = 1L << 61 | ACC & 0xFFFFFFL; android.graphics.Shader fs = cardSh.get(fk); // filled below the line, as the app's charts
+                if (fs == null) cardSh.put(fk, fs = new android.graphics.LinearGradient(0, gT, 0, gB, 0x40000000 | ACC & 0xFFFFFF, ACC & 0xFFFFFF, android.graphics.Shader.TileMode.CLAMP));
+                p.setColor(0xFF000000); p.setShader(fs); c.drawPath(path, p); p.setShader(null);
                 for (int i = 0; i < k; i++) if (fv[i] > bad) { float px = gr - (k - 1 - i) * step, py = gB - (float) (Math.min(fv[i], hi) / hi) * (gB - gT); p.setColor(HOT); c.drawCircle(px, py, 6 * s, p); }
+            }
             }
 
             // CLOCKS: the four domains side by side, then what the governor did last
-            float ct = 506 * s, cb = 700 * s; card(c, L, ct, R, cb, "CLOCKS");
-            String[] lbl = {"Little CPU", "Mid CPU", "Big CPU", "GPU"}; float cw = (R - L - 36 * s) / 4;
+            float ct = 506 * s, cb = 700 * s; card(c, L, ct, R, cb, "Clocks");
+            String[] lbl = {"Little cores", "Mid cores", "Big cores", "GPU"}; float cg = 36 * s, cw = (R - L - 40 * s - 3 * cg) / 4;
             for (int i = 0; i < 4 && i < doms.size(); i++) {
-                Dom d = doms.get(i); float top = d.f[d.top] / (d.gpu ? 1e6f : 1e3f), l = L + 18 * s + i * cw, r = l + cw - 30 * s;
+                Dom d = doms.get(i); float top = d.f[d.top] / (d.gpu ? 1e6f : 1e3f), l = L + 20 * s + i * (cw + cg), r = l + cw;
                 barA[i] = Math.min(1, cur[i] / top); capA[i] = Math.min(1, capK[i] / top);
                 tx(c, lbl[i], l, ct + 66 * s, 20, DIM, R6);
-                if (d.parkEff() > 0) txR(c, d.parkEff() + " core" + (d.parkEff() > 1 ? "s" : "") + " off", r, ct + 66 * s, 18, ORANGE, R6);
+                if (d.parkEff() > 0) txR(c, d.parkEff() + " off", r, ct + 66 * s, 18, ORANGE, R6);
                 float w = tx(c, String.valueOf(cur[i]), l, ct + 112 * s, 38, WHITE, MONOB); tx(c, "MHz", l + w + 8 * s, ct + 112 * s, 17, MUTE, R4);
-                bar(c, l, r, ct + 128 * s, barA[i], capA[i], WHITE);
-                tx(c, Math.round(d.util * 100) + "% load", l, ct + 172 * s, 19, d.util >= 0.85 ? WHITE : DIM, R4);
-                txR(c, "max " + capK[i], r, ct + 172 * s, 19, clocksOwned && d.refused() ? HOT : OK, MONO); // the limit the kernel enforces now (read back); red = it refused the governor's cap
+                bar(c, l, r, ct + 128 * s, barA[i], capA[i], ACC);
+                tx(c, Math.round(d.util * 100) + "% busy", l, ct + 172 * s, 19, d.util >= 0.85 ? WHITE : DIM, R4);
+                txR(c, "limit " + capK[i], r, ct + 172 * s, 19, clocksOwned && d.refused() ? HOT : DIM, MONO); // the limit the kernel enforces now (read back); red = it refused the governor's cap
             }
             // WHAT IT'S DOING: the last 3 actions in plain words, newest on top and brightest, coloured badge per kind
-            float at = 714 * s, ab = 862 * s; card(c, L, at, R, ab, "WHAT IT'S DOING");
-            if (actN == 0) tx(c, fit(learning(), 24, R6, R - L - 36 * s), L + 18 * s, at + 80 * s, 24, DIM, R6);
+            float at = 714 * s, ab = 862 * s; card(c, L, at, R, ab, "What it's doing");
+            if (actN == 0) tx(c, fit(learning(), 24, R6, R - L - 36 * s), L + 20 * s, at + 86 * s, 23, DIM, R4);
             if (actN != actSeen) { if (actSeen >= 0 && !dim) actAnimAt = ms; actSeen = actN; } // a new action: the list moves down one row, the new one fades in on top
             float ak = Math.min(1, (ms - actAnimAt) / 380f), ae = 1 - (1 - ak) * (1 - ak) * (1 - ak); if (ak < 1) animUntil = Math.max(animUntil, ms + 40);
-            c.save(); c.clipRect(L, at + 42 * s, R, ab - 2 * s);
+            c.save(); c.clipRect(L, at + 47 * s, R, ab - 2 * s);
             for (int n = 0; n < 4 && n < actN; n++) { if (n == 3 && ak >= 1) break; // the 4th row only while it slides out
                 int j = Math.floorMod(actN - 1 - n, actMsg.length); float ly = at + 68 * s + n * 33 * s - (1 - ae) * 33 * s, fa = n == 0 ? ae : n == 3 ? 1 - ae : 1;
                 boolean fresh = n == 0 && ms - actAt < 10000; int col = kindCol(actKind[j]);
-                badge(c, L + 32 * s, ly - 9 * s, n == 0 ? 13 * s : 10 * s, actKind[j], alpha(n == 0 ? col | 0xFF000000 : (col & 0x00FFFFFF) | 0x88000000, fa));
+                badge(c, L + 34 * s, ly - 9 * s, n == 0 ? 13 * s : 10 * s, actKind[j], alpha(n == 0 ? col | 0xFF000000 : (col & 0x00FFFFFF) | 0x88000000, fa));
                 float tw0 = txR(c, actTime[j], R - 18 * s, ly, 18, alpha(MUTE, fa), MONO);
-                tx(c, fit(actMsg[j], n == 0 ? 25 : 21, n == 0 ? R6 : R4, R - L - 90 * s - tw0), L + 56 * s, ly, n == 0 ? 25 : 21, alpha(fresh ? WHITE : n == 0 ? 0xFFD0D0D0 : DIM, fa), n == 0 ? R6 : R4);
+                tx(c, fit(actMsg[j], n == 0 ? 25 : 21, n == 0 ? R6 : R4, R - L - 90 * s - tw0), L + 58 * s, ly, n == 0 ? 25 : 21, alpha(fresh ? WHITE : n == 0 ? 0xFFD0D0D0 : DIM, fa), n == 0 ? R6 : R4);
             }
             c.restore();
         }
@@ -5313,18 +5470,22 @@ public class ThorGov {
             if (vDirty) vApply();
             if (animUntil > ms + 20 && nextRunAt > ms + 40 && (ms - touchAt < 5000 || vOn && ms - vCtlAt < 6000)) { ui.removeCallbacks(this); ui.postDelayed(this, 16); nextRunAt = ms + 16; } // a spring started in this frame: 60 fps now, not at the next 1 s tick (it crept one step a second)
         }
-        long nextRunAt;
+        long nextRunAt; android.graphics.Shader amb; int ambC, ambW;
         void manager(android.graphics.Canvas c, long ms) {
             float L = 36 * s, R = getWidth() - 36 * s, mid = getWidth() / 2f;
             c.drawColor(0xFF000000);
+            if (!dim) { int lc = sPkg != null && Math.max(cpuT, gpuT) >= tempLimit() - 2 ? ORANGE : ACC; // the app's one soft light over the page; amber while the Thor holds itself under the heat limit
+                if (amb == null || ambC != lc || ambW != getWidth()) { ambC = lc; ambW = getWidth(); amb = new android.graphics.RadialGradient(ambW * 0.24f, -120 * s, 760 * s, new int[]{(lc == ORANGE ? 0x34000000 : 0x1E000000) | lc & 0xFFFFFF, lc & 0xFFFFFF}, null, android.graphics.Shader.TileMode.CLAMP); }
+                p.setColor(0xFF000000); p.setShader(amb); c.drawRect(0, 0, ambW, 700 * s, p); p.setShader(null); }
             float rise = Math.max(0, 1 - (ms - openAt) / 450f); rise = rise * rise * rise; c.save(); c.translate(0, rise * 48 * s);
             // header: the game on the left, battery / power / time on the right
             String pkg = sPkg != null ? sPkg : vis[0]; boolean game = pkg != null && !isHome(pkg);
-            float x = chip(c, R, 50 * s, "", clockText(new Date()), WHITE, 22);
-            x = chip(c, x - 10 * s, 50 * s, "", watt, WHITE, 22);
-            x = chip(c, x - 10 * s, 50 * s, "Battery", batt, WHITE, 22);
-            if (replayWanted()) x = chip(c, x - 10 * s, 50 * s, "", ((ms / 1000) % 2 == 0 ? "\u25CF" : "\u25CB") + " Live", HOT, 22); // instant replay recording (blinks with the 1 s redraw)
-            tx(c, fit(game ? gameTitle(pkg) : "No game open", 36, R7, x - L - 24 * s), L, 54 * s, 36, WHITE, R7);
+            float x = chip(c, R, 50 * s, "", clockText(now()), WHITE, 21);
+            x = chip(c, x - 8 * s, 50 * s, "", watt, WHITE, 21);
+            x = chip(c, x - 8 * s, 50 * s, "Battery", batt, WHITE, 21);
+            if (replayWanted()) x = chip(c, x - 8 * s, 50 * s, "", ((ms / 1000) % 2 == 0 ? "\u25CF" : "\u25CB") + " Live", HOT, 21); // instant replay recording (blinks with the 1 s redraw)
+            float mk = dim ? 0 : Math.max(0, 1 - (ms - openAt) / 900f); if (mk > 0) animUntil = Math.max(animUntil, ms + 40); mark(c, L, 14 * s, 50 * s, mk * mk * mk);
+            { String gt = fit(game ? gameTitle(pkg) : "Thor Manager", 34, R7, x - L - 88 * s); tx(c, gt, L + 66 * s, 53 * s, 34, 0xFF5C5C62, R7); tx(c, gt, L + 66 * s, 51 * s, 34, WHITE, R7); } // the title stands a hair off the black
             if (tab != lastTab || sub != lastSub) { if (lastTab != -9) { pageAt = ms; pageDir = tab != lastTab ? (tab == 1 ? 1 : -1) : sub > lastSub ? 1 : -1; animUntil = ms + 300; } lastTab = tab; lastSub = sub; }
             float pk = dim ? 1 : Math.min(1, (ms - pageAt) / 280f), pe = 1 - (1 - pk) * (1 - pk) * (1 - pk); boolean anim = pk < 1; // v5.0: pages slide 40 px and fade in
             if (anim) { c.saveLayerAlpha(0, 70 * s, getWidth(), 870 * s, (int) (255 * pe)); c.translate(pageDir * (1 - pe) * 40 * s, 0); }
@@ -5340,7 +5501,7 @@ public class ThorGov {
                 boolean rpOn = "on".equals(user.getProperty("replay", "off"));
                 String[] tl = {wantPause != paused || pauseBusy ? (wantPause ? "Pausing" : "Resuming") : paused ? "Resume" : "Pause", "Screenshot", rpOn ? "Save clip" : "Replay off", "Views"};
                 for (int i = 0; i < 4; i++) { float l = L + gw + 10 * s + i * (tw1 + 10 * s), r = l + tw1; int id = 4 + i; boolean en = i == 3 || game && (i != 0 || sPkg != null), lit = i == 0 && paused, down = pressed == id;
-                    pushPress(c, id, l, sT, r, sB); rr(c, l, sT, r, sB, 20, lit ? ACC : down ? TONAL_DOWN : en ? TONAL : 0xFF0E0E0E, 0);
+                    pushPress(c, id, l, sT, r, sB); if (lit) sheen(c, l, sT, r, sB, 20); else if (en) raised(c, l, sT, r, sB, 20, down); else rr(c, l, sT, r, sB, 20, S1, 0);
                     int col = lit ? INK : !en ? MUTE : i == 2 && rpOn ? ORANGE : WHITE; float iw = 24 * s;
                     String t = fit(tl[i], 22, R7, tw1 - iw - 24 * s); float x0 = (l + r) / 2 - (iw + 10 * s + tw(t, 22, R7)) / 2, icy = sy - 8 * s;
                     tool(c, i == 0 ? (paused ? 'r' : 'p') : i == 1 ? 'c' : i == 3 ? 'v' : 'o', x0 + iw / 2, icy, iw, col, i == 2 && rpOn && en);
@@ -5350,12 +5511,12 @@ public class ThorGov {
             float bt = 960 * s, bb = getHeight() - 30 * s, cy = (bt + bb) / 2 + 11 * s;
             if (tab == 1) { // Restart applies the game settings
                 String rl2 = game ? fit("Restart " + appName(pkg), 30, R7, mid - L - 60 * s) : "No game";
-                pushPress(c, 3, L, bt, mid - 8 * s, bb); rr(c, L, bt, mid - 8 * s, bb, 22, pressed == 3 ? TONAL_DOWN : TONAL, 0);
+                pushPress(c, 3, L, bt, mid - 8 * s, bb); raised(c, L, bt, mid - 8 * s, bb, 22, pressed == 3);
                 tx(c, rl2, (L + mid - 8 * s) / 2 - tw(rl2, 30, R7) / 2, cy, 30, game ? WHITE : MUTE, R7); c.restore(); if (game) reg(L, bt, mid - 8 * s, bb, 3);
             } else {
                 String cl = game ? fit("Close " + appName(pkg), 30, R7, mid - L - 60 * s) : "No game";
-                pushPress(c, 0, L, bt, mid - 8 * s, bb); rr(c, L, bt, mid - 8 * s, bb, 22, !game ? TONAL : pressed == 0 ? 0xFF3A1210 : 0xFF2A0F0D, 0); // red tint, not an outline
-                tx(c, cl, (L + mid - 8 * s) / 2 - tw(cl, 30, R7) / 2, cy, 30, game ? 0xFFFF6B61 : MUTE, R7); c.restore(); if (game) reg(L, bt, mid - 8 * s, bb, 0);
+                pushPress(c, 0, L, bt, mid - 8 * s, bb); rr(c, L, bt, mid - 8 * s, bb, 22, !game ? S1 : pressed == 0 ? 0xFF3A1512 : 0xFF260F0D, 0); if (game) lit(c, L, bt, mid - 8 * s, bb, 22); // red tint, not an outline
+                tx(c, cl, (L + mid - 8 * s) / 2 - tw(cl, 30, R7) / 2, cy, 30, game ? 0xFFFF7A70 : MUTE, R7); c.restore(); if (game) reg(L, bt, mid - 8 * s, bb, 0);
             }
             pushPress(c, 1, mid + 8 * s, bt, R, bb); rr(c, mid + 8 * s, bt, R, bb, 22, ACC, 0); reg(mid + 8 * s, bt, R, bb, 1);
             tx(c, "Hide", (mid + 8 * s + R) / 2 - tw("Hide", 30, R7) / 2, cy, 30, INK, R7); c.restore();
@@ -5365,7 +5526,7 @@ public class ThorGov {
                 float in = Math.min(1, ta / 260f) - 1, sc = 1 + in * in * (2.4f * in + 1.4f), out = Math.min(1, (3000 - ta) / 260f);
                 String t = fit(ts, 24, R6, R - L - 80 * s); float w = tw(t, 24, R6) + 64 * s, l = (L + R) / 2 - w / 2, t0 = 792 * s, b0 = 856 * s;
                 c.saveLayerAlpha(l - 20 * s, t0 - 20 * s, l + w + 20 * s, b0 + 20 * s, (int) (255 * Math.min(1, Math.max(0, out)))); c.scale(sc, sc, (L + R) / 2, (t0 + b0) / 2);
-                rr(c, l, t0, l + w, b0, 32, WHITE, 0); tx(c, t, l + 32 * s, (t0 + b0) / 2 + 8 * s, 24, 0xFF000000, R6); c.restore();
+                rr(c, l, t0, l + w, b0, 32, ACC, 0); tx(c, t, l + 32 * s, (t0 + b0) / 2 + 8 * s, 24, INK, R6); c.restore();
             }
             c.restore();
         }
@@ -5518,7 +5679,7 @@ public class ThorGov {
             float k = spring(80002, vMode == 0 ? 1000 : 0) / 1000f; if (k <= 0.01f) return;
             String hs = vSel >= 0 ? "Drag to move. Drag a corner or pinch to resize." : "Tap a view to move or resize it"; float hw = tw(hs, 21, R6) + 44 * s;
             c.saveLayerAlpha(0, 0, W, H, Math.round(255 * Math.min(1, k)));
-            rr(c, W / 2 - hw / 2, 18 * s, W / 2 + hw / 2, 70 * s, 26, 0xE6161616, 0xFF2C2C2C); tx(c, hs, W / 2 - hw / 2 + 22 * s, 51 * s, 21, WHITE, R6); c.restore();
+            rr(c, W / 2 - hw / 2, 18 * s, W / 2 + hw / 2, 70 * s, 26, 0xF2161617, 0); lit(c, W / 2 - hw / 2, 18 * s, W / 2 + hw / 2, 70 * s, 26); tx(c, hs, W / 2 - hw / 2 + 22 * s, 51 * s, 21, WHITE, R6); c.restore();
             bar(c, W, H, new String[]{"Auto layout", "Cancel", "Done"}, new int[]{340, 341, 342}, 2, k, k > 0.6f); }
         void vGeom(float W, float H) { // the picker's picture of the top screen, and where each view goes on the bottom screen
             if (W <= 0) return; topSize(); eL = 24 * s; eR = W - 24 * s; eT = 24 * s; eB = eT + (eR - eL) * topH / topW;
@@ -5550,7 +5711,7 @@ public class ThorGov {
             c.saveLayerAlpha(0, H - 230 * s, W, H, Math.round(255 * Math.min(1, k)));
             if (vShade == null || vShadeH != H) { vShadeH = H; vShade = new android.graphics.LinearGradient(0, H - 230 * s, 0, H, new int[]{0x00000000, 0xB0000000}, null, android.graphics.Shader.TileMode.CLAMP); }
             p.setShader(vShade); c.drawRect(0, H - 230 * s, W, H, p); p.setShader(null); // keeps the buttons readable over a bright game
-            rr(c, l, t, l + tot, b, h / 2 / s, 0xF2161616, 0xFF2C2C2C);
+            rr(c, l, t, l + tot, b, h / 2 / s, 0xF2161617, 0); lit(c, l, t, l + tot, b, h / 2 / s);
             float x = l + 6 * s;
             for (int i = 0; i < n; i++) { int id = ids[i]; float sl = x, sr = x + w[i]; pushPress(c, id, sl, t + 6 * s, sr, b - 6 * s);
                 if (i == accI || pressed == id) rr(c, sl, t + 6 * s, sr, b - 6 * s, (h - 12 * s) / 2 / s, i == accI ? ACC : TONAL_DOWN, 0);
@@ -5558,7 +5719,7 @@ public class ThorGov {
                 if (live) reg(sl, t, sr, b, id); x = sr + gap; }
             c.restore(); return t; }
         void vBtn(android.graphics.Canvas c, float l, float t, float r, float b, String txt, boolean en, int id) {
-            pushPress(c, id, l, t, r, b); rr(c, l, t, r, b, 20, en ? (pressed == id ? TONAL_DOWN : TONAL) : 0xFF0E0E0E, 0);
+            pushPress(c, id, l, t, r, b); if (en) raised(c, l, t, r, b, 20, pressed == id); else rr(c, l, t, r, b, 20, 0xFF0E0E0E, 0);
             tx(c, txt, (l + r) / 2 - tw(txt, 24, R7) / 2, (t + b) / 2 + 8 * s, 24, en ? WHITE : MUTE, R7); c.restore(); if (en) reg(l, t, r, b, id); }
         void editor(android.graphics.Canvas c, float W, float H) { // the whole top screen, live; views are drawn on it with a finger
             float ew = eR - eL, eh = eB - eT, rad = 18 * s; android.graphics.Path.Direction cw = android.graphics.Path.Direction.CW;
@@ -5647,7 +5808,7 @@ public class ThorGov {
         if (ticks % 20 == 11) { if (colourSet && !androidTint()) fltColour(colourNow()); else colourApply(); } // Android rewrites the same matrix: ours again, or ours steps aside
         String[] rh = reqHdr; if (rh != null) { reqHdr = null; user.setProperty(rh[0] + ".hdr", rh[1]); save(user, D + "/gov_user.prop"); log(rh[0] + " hdr " + rh[1]); osd(appName(rh[0]) + ": Adaptive HDR " + HDRUL[Math.max(0, Arrays.asList(HDRU).indexOf(rh[1]))] + " (saved for this game)"); if (rh[0].equals(sPkg)) hdrOn = rh[1]; }
         fltSync(); // Android's colour settings (night light) rewrite the same matrix
-        if (ticks % 20 == 7 && ci("bottom_keys", 1) == 1) keysGuard(); // ~5 s in a game, ~20 s idle
+        if (System.currentTimeMillis() - keysAt >= 2000 && ci("bottom_keys", 1) == 1) { keysAt = System.currentTimeMillis(); keysGuard(); } // one settings read; at 20 s, closing the app left the top-screen keyboard in use
         if (sPkg != null && !sPkg.equals(apiFor) && ms - sStart > 15000 && ticks % 4 == 2) {
             String a = detectApi(sPkg); apiFor = sPkg;
             if (a != null && !a.equals(learn.getProperty(sPkg + ".api")) && !("Vulkan".equals(a) && "OpenGL ES".equals(learn.getProperty(sPkg + ".api")) && viaAngle(sPkg))) { learn.setProperty(sPkg + ".api", a); save(learn, D + "/gov_learn.prop"); log(sPkg + " renders with " + a); } // ANGLE's Vulkan isn't the game's own API
@@ -5703,8 +5864,9 @@ public class ThorGov {
             if (slow && new File("/dev/tt_hzlock").exists()) { float r = (float) num(String.valueOf(read("/dev/tt_hzlock")).trim(), 0); new File("/dev/tt_hzlock").delete(); hzLock(r); } // tests: `echo 120 > /dev/tt_hzlock`, 0 = off
             if (slow && new File("/dev/tt_pause").delete()) requestPause(!wantPause, "tt_pause"); // `touch /dev/tt_pause` = Pause/Resume (mappable)
             if (slow && new File("/dev/tt_dashtab").exists()) { String v = String.valueOf(read("/dev/tt_dashtab")).trim(); new File("/dev/tt_dashtab").delete(); Dash d = dash; // `echo "1 3" > /dev/tt_dashtab` = Thor Manager page (tab, sub): screenshots/tests (injected taps don't reach it)
-                if (d != null) { String[] a = v.split(" "); d.tab = (int) num(a[0], 0); if (a.length > 1) d.sub = (int) num(a[1], 0); d.kick(); } }
+                if (d != null) { String[] a = v.split(" "); d.tab = (int) num(a[0], 0); if (a.length > 1) d.sub = (int) num(a[1], 0); d.touchAt = System.currentTimeMillis(); d.kick(); } } // touchAt: like a real tap, or the page's slide waits for the 1 s redraw
             if (slow && new File("/dev/tt_views").exists()) { String v = String.valueOf(read("/dev/tt_views")).trim(); new File("/dev/tt_views").delete(); Dash d = dash; if (d != null) ui.post(() -> d.vCmd(v)); } // tests: `echo on|off|edit|done|cancel|ctl > /dev/tt_views`, `echo "set x,y,w,h;..." >` = Top screen views
+            if (slow) demo = new File("/dev/tt_demo").exists();
             if (slow && new File("/dev/tt_dash").delete()) new Thread(() -> toggleDash(null)).start(); // `touch /dev/tt_dash` = the AYN button's Thor Manager toggle
             String top = vis[0], bot = vis[1];
             if (govOn) boostTick(ms, top, limit);
@@ -6112,7 +6274,7 @@ public class ThorGov {
           } finally { user = u0; sPkg = p0; topGame = g0; } } // v5.6 sound fix: only playing threads count
         // clock read-back: applied / kernel thermal holds it lower (min clamps to that max) / our cap not in force / someone's floor / unreadable
         if (!cpuOk(1785600, 499200, 1785600, 499200) || !cpuOk(1228800, 1228800, 1785600, 1785600) || cpuOk(2803200, 499200, 1785600, 499200)
-            || cpuOk(1785600, 1536000, 1785600, 499200) || cpuOk(-1, -1, 1785600, 499200)) throw new AssertionError("clock read-back");
+            || cpuOk(1785600, 1536000, 1785600, 499200) || cpuOk(-1, -1, 1785600, 499200) || !capOk(1785600, 1785600) || capOk(2803200, 1785600) || capOk(-1, 1785600)) throw new AssertionError("clock read-back");
         long s = 1_000_000_000L; long[] t = new long[61];
         for (int i = 0; i < 61; i++) t[i] = 10 * s + i * 16_666_667L; // 60 fps
         int[] w = window(t, 10 * s + 60 * 16_666_667L, 60);
@@ -6432,6 +6594,8 @@ public class ThorGov {
                     && Math.abs(maskA(1, 1, 2.2) - (1 - Math.pow(1 / 2.2, 1 / MG))) < 1e-9 && maskA(2.2, 1, 2.2) == 0 && maskA(1, 1, 1) == 0 // normal areas back to your level, highlights unmasked
                     && hdrGain(1, 1, 3, 1, 1, 0.6) == 3 && Math.abs(hdrGain(0, 0.05, 3, 1, 1, 0.6) - 0.6) < 1e-9 && hdrGain(0, 0.6, 3, 1, 1, 0.6) == 1 && hdrGain(1, 1, 1.5, 1.5, 0.3, 1) == 1.5 /* bright area held at your level under ABL */ && blurOk() && mmOk() && shiftOk() /* white text on dark: no boost, no darkening */ && hiliteW(0.6) == 0 && hiliteW(0.95) == 1 && hiliteW(0.8) > 0.3 && hiliteW(0.8) < 0.8 && hdrMat(0, 1) == null && Math.abs(hdrMat(0.04, 1)[0] + hdrMat(0.04, 1)[3] - 1) < 1e-6;
                   if (!ok) throw new RuntimeException("hdr"); System.out.println("hdr ok"); }
+                { String gap = "FocusedDisplayId: 4\n  FocusedWindows:\n    displayId=0, name='a game'\n  FocusRequests:\n    displayId=4, name='ThorTunerFocus' result='NOT_VISIBLE'\n", held = gap.replace("  FocusRequests", "    displayId=4, name='b ThorTunerFocus'\n  FocusRequests");
+                  if (hasFocusWindow(gap, 4) || !hasFocusWindow(gap, 0) || guardFocused(gap) || !hasFocusWindow(held, 4) || !guardFocused(held) || guardFocused("")) throw new RuntimeException("focus guard"); System.out.println("focus guard ok"); }
                 { double[] dark = hdrScene(new double[]{0.15, 0.04, 0.5, 0.2}, 2), bright = hdrScene(new double[]{0.8, 0.2, 0.02, 0.2}, 2), flat = hdrScene(new double[]{0.4, 0, 0.1, 0.6}, 2);
                   float[] mt = hdrMat(0.05, 1.0); double p0 = hdrPivot(1.45, 0.12);
                   boolean ok = Math.abs(dark[0] - 1.45) < 1e-6 && bright[0] < 0.95 && Math.abs(flat[0] - 1) < 0.02 /* dark+highlights up, bright scene ABL, nothing to lift = reference */
@@ -6456,6 +6620,8 @@ public class ThorGov {
             if (v[0] != null) System.out.println("uses bottom: " + usesOtherDisplay(v[0]));
             return;
         }
+        // test of the restart watch without restarting Android: `ThorGov syswatch storaged`, then kill that service: exit code 5
+        if (a.length == 2 && a[0].equals("syswatch")) { watchSystem(a[1]); System.out.println("watching " + a[1]); Thread.sleep(20000); System.exit(1); }
         // one daemon only: two (an old no-Magisk autostart left after moving to Magisk, an orphan whose restart loop was killed) fight over
         // every clock, Hz and panel. The kernel drops the lock when the process dies, so a crash never blocks the next start. Exit 3 = tt.sh's loop stops
         try { instLock = new RandomAccessFile("/dev/tt_gov.lock", "rw").getChannel().tryLock(); if (instLock == null) { System.err.println("ThorGov: another daemon holds /dev/tt_gov.lock, exiting"); System.exit(3); } }
@@ -6467,6 +6633,7 @@ public class ThorGov {
         Field f = at.getDeclaredField("sCurrentActivityThread"); f.setAccessible(true); f.set(null, thread);
         ctx = at.getMethod("getSystemContext").invoke(thread);
         ui = new Handler(Looper.getMainLooper());
+        watchSystem("activity");
         try { init(); } catch (Unsupported u) { log("unsupported hardware, governor stopped: " + u.getMessage()); System.err.println("ThorGov: " + u.getMessage()); System.exit(4); } // tt.sh _gov stops on 4
         log("start: " + capStr() + " baseHz=" + baseHz); wifiLow(false);
         watchHome();

@@ -1,5 +1,6 @@
 # Recommended settings: the author's own Thor Tuner setup (global settings only, no per-game settings).
 # Applied by the app's "Recommended settings" button (tt.sh recommended). Only keys that differ are changed.
+launch_boost=1
 led_ambient=1
 speaker=1
 wifi_lowlatency=1

@@ -37,21 +37,40 @@ public class MainActivity extends Activity {
         Thread.setDefaultUncaughtExceptionHandler((th, e) -> {
             try (FileOutputStream o = new FileOutputStream(new File(filesDir, "crash.txt"), true)) { java.io.StringWriter w = new java.io.StringWriter(); e.printStackTrace(new java.io.PrintWriter(w)); o.write(("app crash in thread " + th.getName() + "\n" + w + "\n").getBytes("UTF-8")); } catch (Throwable t) { }
             if (prev != null) prev.uncaughtException(th, e); });
-        web = new WebView(this);
-        web.setBackgroundColor(0xFF000000);
-        WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        // Only the bundled page may run: it has a root bridge, so never navigate anywhere else.
-        web.setWebViewClient(new WebViewClient() {
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView v, String url) { return true; }
-        });
-        web.addJavascriptInterface(new Bridge(web), "Root");
-        setContentView(web);
+        web = page(""); setContentView(web);
         new Thread(this::initRoot, "init-root").start();
-        web.loadUrl("file:///android_asset/index.html");
     }
+
+    // one WebView with the bundled page. Only that page may run: it has a root bridge, so never navigate anywhere else.
+    WebView page(String hash) {
+        WebView v = new WebView(this); v.setBackgroundColor(0xFF000000);
+        WebSettings s = v.getSettings(); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
+        v.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView w, String url) { return true; }
+            @Override public boolean onRenderProcessGone(WebView w, android.webkit.RenderProcessGoneDetail d) { pageGone(w); return true; } // not handled = Android closes the whole app
+        });
+        v.addJavascriptInterface(new Bridge(v), "Root"); v.loadUrl("file:///android_asset/index.html" + hash); return v;
+    }
+    // Android ended the page's process (memory needed by a game, or it crashed): a fresh page, opened where it was. 3 times in a minute = give up
+    static void immersive(WebView v) { v.setSystemUiVisibility(0x1000 | 0x4 | 0x2 | 0x400 | 0x200 | 0x100); } // fullscreen, no bars
+    volatile String at = "dash"; volatile boolean shown; long goneAt; int goneN;
+    void pageGone(WebView v) {
+        if (v == bweb) { hideBottom(); if (shown) showBottom(); return; }
+        if (v != web) { destroyWeb(v); return; }
+        long now = System.currentTimeMillis(); goneN = now - goneAt < 60000 ? goneN + 1 : 1; if (goneN == 1) goneAt = now;
+        web = null; if (goneN > 3) { destroyWeb(v); finish(); return; }
+        web = page("#p=" + at); setContentView(web); immersive(web); destroyWeb(v); dual(pres != null);
+    }
+    // every call into a page from another thread: the page may be gone by then (the app was closed while root was still answering)
+    static void js(final WebView v, final String s) { if (v != null) v.post(() -> { try { v.evaluateJavascript(s, null); } catch (Throwable t) { } }); }
+    void ui(Runnable r) { WebView v = web; if (v != null) v.post(r); }
+    // Back (gesture, or B on the pad): closes what is open over the page, then goes Home, then leaves the app
+    boolean backAsked;
+    @Override public void onBackPressed() {
+        final WebView v = web; if (v == null || backAsked) { leave(); return; } // a second Back while the first got no answer: leave
+        backAsked = true; v.evaluateJavascript("window.goBack?goBack():0", r -> { backAsked = false; if (!"1".equals(r)) leave(); });
+    }
+    void leave() { backAsked = false; super.onBackPressed(); }
 
     // Pick the root channel, find (or install) the module, then release the bridge.
     void initRoot() {
@@ -151,11 +170,11 @@ public class MainActivity extends Activity {
             String out = rootExec(ttCmd + "fgdll set " + f.getAbsolutePath(), null); f.delete(); pickDone(out.trim());
         }, "pick-dll").start();
     }
-    void pickDone(String r) { final WebView w = pickWeb; final int id = pickId; if (w == null || id < 0) return; pickId = -1; w.post(() -> w.evaluateJavascript("done(" + id + "," + quote(r) + ")", null)); }
+    void pickDone(String r) { final WebView w = pickWeb; final int id = pickId; if (w == null || id < 0) return; pickId = -1; js(w, "done(" + id + "," + quote(r) + ")"); }
 
     // the page polls tt.sh status (a root shell) every 1-4 s: stop its timers whenever the app isn't on screen
-    @Override protected void onPause() { super.onPause(); hideBottom(); if (web != null) { web.onPause(); web.pauseTimers(); } }
-    @Override protected void onResume() { super.onResume(); if (web != null) { web.resumeTimers(); web.onResume(); web.evaluateJavascript("window.openPage&&openPage()", null); } showBottom(); } // v5.6: a banner tap asked for a page
+    @Override protected void onPause() { super.onPause(); shown = false; hideBottom(); if (web != null) { web.onPause(); web.pauseTimers(); } }
+    @Override protected void onResume() { super.onResume(); shown = true; if (web != null) { web.resumeTimers(); web.onResume(); web.evaluateJavascript("window.openPage&&openPage()", null); } showBottom(); } // v5.6: a banner tap asked for a page
 
     // ---- bottom screen (v5.0, user 2026-12-11 "make the app dual screen"): the same page in its #bottom layout, in a Presentation
     // on the second display while the app is open: live status, big page buttons that drive the top screen, recent captures.
@@ -166,30 +185,25 @@ public class MainActivity extends Activity {
             Object dm = getClass().getMethod("getSystemService", String.class).invoke(this, "display");
             Object[] ds = (Object[]) dm.getClass().getMethod("getDisplays", String.class).invoke(dm, "android.hardware.display.category.PRESENTATION");
             if (ds == null || ds.length == 0) return;
-            android.app.Presentation p = new android.app.Presentation(this, (android.view.Display) ds[0]);
-            bweb = new WebView(this); bweb.setBackgroundColor(0xFF000000);
-            WebSettings s = bweb.getSettings(); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
-            bweb.setWebViewClient(new WebViewClient() { @Override public boolean shouldOverrideUrlLoading(WebView v, String url) { return true; } });
-            bweb.addJavascriptInterface(new Bridge(bweb), "Root");
-            bweb.loadUrl("file:///android_asset/index.html#bottom");
-            p.setContentView(bweb); p.show(); pres = p; dual(true);
-        } catch (Throwable t) { pres = null; bweb = null; }
+            android.app.Presentation p = new android.app.Presentation(this, (android.view.Display) ds[0]) { @Override public void onBackPressed() { MainActivity.this.onBackPressed(); } }; // keys go to the screen touched last: its own Back closed the remote and left the page above as it was
+            bweb = page("#bottom"); p.setContentView(bweb); p.show(); pres = p; dual(true);
+        } catch (Throwable t) { pres = null; WebView b = bweb; bweb = null; destroyWeb(b); }
     }
     void hideBottom() { try { if (pres != null) ((android.app.Presentation) pres).dismiss(); } catch (Throwable t) { } pres = null; WebView b = bweb; bweb = null; destroyWeb(b); dual(false); }
     // v5.6 audit: a dismissed Presentation left its WebView (renderer, JS timers, bridge) alive until GC; every onPause made a new one
     static void destroyWeb(WebView b) { if (b == null) return; try { b.stopLoading(); b.removeJavascriptInterface("Root"); b.loadUrl("about:blank"); b.destroy(); } catch (Throwable t) { } }
     @Override protected void onDestroy() { hideBottom(); WebView m = web; web = null; destroyWeb(m); super.onDestroy(); }
-    void dual(boolean on) { if (web != null) web.post(() -> web.evaluateJavascript("window.setDual&&setDual(" + on + ")", null)); } // top page: no sidebar while the bottom screen is its remote
+    void dual(boolean on) { js(web, "window.setDual&&setDual(" + on + ")"); } // top page: no sidebar while the bottom screen is its remote
 
     class Bridge {
         final WebView w; // the page that called: results go back to it
         Bridge(WebView w) { this.w = w; }
         // bottom screen -> top screen: open a page (or start the tour) up there
         @JavascriptInterface
-        public void nav(final String page) { if (page.matches("[a-z]+")) web.post(() -> web.evaluateJavascript("go(" + quote(page) + ")", null)); }
+        public void nav(final String page) { if (page.matches("[a-z]+")) js(web, "go(" + quote(page) + ")"); }
         // top screen -> bottom screen: highlight the page now open
         @JavascriptInterface
-        public void cur(final String page) { final WebView b = bweb; if (b != null && page.matches("[a-z]+")) b.post(() -> b.evaluateJavascript("window.sel&&sel(" + quote(page) + ")", null)); }
+        public void cur(final String page) { if (!page.matches("[a-z]+")) return; at = page; js(bweb, "window.sel&&sel(" + quote(page) + ")"); }
         @JavascriptInterface
         public boolean dual() { return pres != null; }
         // Runs "tt.sh <args>" as root on a worker thread, then calls window.done(id, output) in the page.
@@ -197,11 +211,11 @@ public class MainActivity extends Activity {
         public void tt(final int id, final String args, final String stdin) {
             // v5.6 audit: args become part of a root shell command line. Only plain words, numbers, package names and gallery paths
             // pass (no quotes, ; & | $ ` < > ( ) \ or newlines): a crafted file or app name shown in the page can't run a command as root
-            if (args == null || !args.matches("[A-Za-z0-9 _.,:/#@+=%-]*")) { w.post(() -> w.evaluateJavascript("done(" + id + "," + quote("ERROR bad request") + ")", null)); return; }
+            if (args == null || !args.matches("[A-Za-z0-9 _.,:/#@+=%-]*")) { js(w, "done(" + id + "," + quote("ERROR bad request") + ")"); return; }
             new Thread(() -> {
                 try { ready.await(); } catch (InterruptedException e) { return; }
                 String out = rootExec(ttCmd + args, stdin);
-                w.post(() -> w.evaluateJavascript("done(" + id + "," + quote(out) + ")", null));
+                js(w, "done(" + id + "," + quote(out) + ")");
             }).start();
         }
         // ---- updates (user 2026-12-11): the page shows a banner when GitHub has a newer release; one tap downloads and installs it.
@@ -213,7 +227,7 @@ public class MainActivity extends Activity {
                 String rel = httpGet(REPO_API + "/releases/latest");
                 String ver = rootExec("sed -n 's/^version=//p' " + modDir + "/module.prop", null).trim();
                 String out = "{\"mode\":\"" + (usePserver ? "nomagisk" : "magisk") + "\",\"ver\":" + quote(ver) + ",\"rel\":" + (rel == null || !rel.trim().startsWith("{") ? "null" : rel) + "}";
-                web.post(() -> web.evaluateJavascript("done(" + id + "," + quote(out) + ")", null));
+                js(w, "done(" + id + "," + quote(out) + ")");
             }).start();
         }
         // Download one release asset and install it: Magisk = magisk --install-module (reboot to finish); no Magisk = the APK through
@@ -223,7 +237,7 @@ public class MainActivity extends Activity {
             new Thread(() -> {
                 String res;
                 try { ready.await(); res = install(url, size); } catch (Throwable t) { res = "ERROR " + t.getMessage(); }
-                final String r = res; web.post(() -> web.evaluateJavascript("done(" + id + "," + quote(r) + ")", null));
+                js(w, "done(" + id + "," + quote(res) + ")");
             }).start();
         }
         // Lossless.dll for frame generation (user 2026-12-12: "set it in the Thor app"): the system file picker; the file is copied into
@@ -231,20 +245,20 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void pickDll(final int id) {
             pickId = id; pickWeb = w;
-            web.post(() -> { try { android.content.Intent i = new android.content.Intent("android.intent.action.OPEN_DOCUMENT"); i.addCategory("android.intent.category.OPENABLE"); i.setType("*/*"); startActivityForResult(i, 41); }
+            ui(() -> { try { android.content.Intent i = new android.content.Intent("android.intent.action.OPEN_DOCUMENT"); i.addCategory("android.intent.category.OPENABLE"); i.setType("*/*"); startActivityForResult(i, 41); }
                 catch (Throwable t) { pickDone("no file picker"); } });
         }
         // v5.6: links in the page (GitHub issues for error reports, Ko-fi in About) open in the browser; only these two places
         @JavascriptInterface
         public boolean open(final String u) {
             if (u == null || !(u.startsWith("https://github.com/CamdenDk/thor-tuner/") || u.equals("https://ko-fi.com/camdendk") || u.equals("https://buymeacoffee.com/camdendk"))) return false;
-            web.post(() -> { try { startActivity(new android.content.Intent("android.intent.action.VIEW", android.net.Uri.parse(u)).addFlags(0x10000000)); } catch (Throwable t) { } });
+            ui(() -> { try { startActivity(new android.content.Intent("android.intent.action.VIEW", android.net.Uri.parse(u)).addFlags(0x10000000)); } catch (Throwable t) { } });
             return true;
         }
         // About > Share Thor Tuner: Android share sheet with a fixed text + the repo link (no page-supplied text)
         @JavascriptInterface
         public boolean shareApp() {
-            web.post(() -> { try { startActivity(android.content.Intent.createChooser(new android.content.Intent("android.intent.action.SEND").setType("text/plain").putExtra("android.intent.extra.TEXT", "Thor Tuner: free all-in-one tuning for the AYN Thor, no root needed. https://github.com/CamdenDk/thor-tuner"), "Share Thor Tuner").addFlags(0x10000000)); } catch (Throwable t) { } });
+            ui(() -> { try { startActivity(android.content.Intent.createChooser(new android.content.Intent("android.intent.action.SEND").setType("text/plain").putExtra("android.intent.extra.TEXT", "Thor Tuner: free all-in-one tuning for the AYN Thor, no root needed. https://github.com/CamdenDk/thor-tuner"), "Share Thor Tuner").addFlags(0x10000000)); } catch (Throwable t) { } });
             return true;
         }
         // the crash-log setting is shown only once there is a report inbox to send to
@@ -323,7 +337,7 @@ public class MainActivity extends Activity {
         try (InputStream in = c.getInputStream(); FileOutputStream o = new FileOutputStream(f)) {
             byte[] buf = new byte[65536];
             for (int n; (n = in.read(buf)) > 0; ) { o.write(buf, 0, n); got += n; int pct = size > 0 ? (int) (got * 100 / size) : 0;
-                if (pct != last) { last = pct; final int pp = pct; web.post(() -> web.evaluateJavascript("updProg(" + pp + ")", null)); } }
+                if (pct != last) { last = pct; js(web, "updProg(" + pct + ")"); } }
         }
         if (size > 0 && got != size) { f.delete(); return "ERROR download incomplete, try again"; }
         f.setReadable(true, false);
@@ -450,6 +464,6 @@ public class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) web.setSystemUiVisibility(0x1000 | 0x4 | 0x2 | 0x400 | 0x200 | 0x100); // immersive fullscreen
+        if (hasFocus && web != null) immersive(web);
     }
 }
