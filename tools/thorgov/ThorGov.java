@@ -104,14 +104,15 @@ public class ThorGov {
     }
 
     // ---------------- config (module defaults + user overrides), reloaded when either file changes
-    static final Map<String, String> cfg = new HashMap<>();
-    static long cfgStamp = -1;
+    static final Map<String, String> cfg = new java.util.concurrent.ConcurrentHashMap<>(); // read from other threads (standby, Thor Manager)
+    // config.default then config.prop (prop wins). Compared by content, not mtime: Android's mtime is whole seconds and `tt.sh set` deletes the
+    // line then appends it, so a read between the two (key missing = default) was kept for good (standby came on with standby=0, 2026-12-19).
+    // The new values replace the old without a moment where the default shows through.
     static void loadCfg() {
-        File a = new File(M + "/config.default"), b = new File(D + "/config.prop");
-        long st = a.lastModified() * 31 + b.lastModified();
-        if (st == cfgStamp) return;
-        cfgStamp = st; cfg.clear();
-        for (File f : new File[]{a, b}) for (String l : lines(f.getPath())) { int i = l.indexOf('='); if (i > 0 && !l.startsWith("#")) cfg.put(l.substring(0, i).trim(), l.substring(i + 1).trim()); }
+        Map<String, String> n = new HashMap<>();
+        for (String f : new String[]{M + "/config.default", D + "/config.prop"}) for (String l : lines(f)) { int i = l.indexOf('='); if (i > 0 && !l.startsWith("#")) n.put(l.substring(0, i).trim(), l.substring(i + 1).trim()); }
+        if (n.isEmpty() || n.equals(cfg)) return; // unreadable for a moment: keep what we have
+        cfg.putAll(n); cfg.keySet().retainAll(n.keySet());
     }
     static boolean on(String k) { return "1".equals(cfg.get(k)); }
     static int ci(String k, int def) { return (int) num(cfg.getOrDefault(k, ""), def); }
@@ -755,7 +756,7 @@ public class ThorGov {
         "gyro", "gyrol2", "turbo", "xhair", "pad", "tdp", "cpu", "gpu", "perf", "park", "mem", "fan", "bottom", "views", "vmode"));
     static String gameMap(String k) {
         int d = k.lastIndexOf('.'); if (d <= 0 || !GAME_KEYS.contains(k.substring(d + 1))) return k;
-        String pkg = k.substring(0, d); if (pkg.indexOf('#') >= 0 || !EMU.matcher(pkg).find()) return k;
+        String pkg = k.substring(0, d); if (pkg.indexOf('#') >= 0 || !EMU.matcher(pkg).find() && !launcher(pkg)) return k; // launchers too (user 2026-12-20: views set in Isaac showed in Megabonk, both DroidDeck)
         String bk; String sk = sKey;
         if (pkg.equals(sPkg) && sk != null) { int f = sk.lastIndexOf("#fg"); bk = f > 0 && f == sk.length() - 4 ? sk.substring(0, f) : sk; }
         else { String g = pkg.equals(vis[0]) ? topGame : null; bk = g == null ? pkg : pkg + "#" + g.replace(' ', '_'); }
@@ -780,7 +781,7 @@ public class ThorGov {
         for (String l : lines(D + "/bottom_keep.txt")) { l = l.trim(); if (!l.isEmpty() && !l.startsWith("#")) keepBottom.add(l); }
         for (String l : lines(D + "/gov_hz.txt")) { String[] kv = l.trim().split("\\s*=\\s*"); if (kv.length == 2 && !l.startsWith("#")) forced.put(kv[0], kv[1]); }
         for (String l : lines(D + "/gov_exclude.txt")) { l = l.trim(); if (!l.isEmpty() && !l.startsWith("#")) home.add(l); }
-        learn = props(D + "/gov_learn.prop"); user = new GameProps(props(D + "/gov_user.prop"));
+        learn = props(D + "/gov_learn.prop"); Properties up = props(D + "/gov_user.prop"); if (botMigrate(up)) { save(up, D + "/gov_user.prop"); log("bottom brightness: saved values moved to the panel's own scale"); } user = new GameProps(up);
     }
     // the rate for this game: your Thor Manager game-settings choice, else the Thor Tuner list, else the system rate untouched
     // (never a rate of its own: old learned .hz values and the 60 default switched games the user never set)
@@ -862,17 +863,33 @@ public class ThorGov {
     }
     static int briGet() { return (int) num(getSys("screen_brightness"), -1); }
     static void briSet(int v) { if (!"0".equals(getSys("screen_brightness_mode"))) putSys("screen_brightness_mode", "0"); putSys("screen_brightness", String.valueOf(v)); briC = v; briCAt = System.currentTimeMillis(); }
-    // bottom screen brightness (user 2026-12-12): Android has no setting for it, so the panel is driven directly (panel1 0-4095, the same
-    // linear scale screen_brightness 1-255 maps to). gov_user <pkg>.bbri (in a game) / bbri (no game); brij=1 joins it to the top slider;
+    // bottom screen brightness (user 2026-12-12): Android has no setting for it, so the panel is driven directly (panel1 0-4095, through
+    // the panel's own curve, see BOTX). gov_user <pkg>.bbri (in a game) / bbri (no game); brij=1 joins it to the top slider;
     // bria=1 = Auto: both screens come down gently as the Thor heats up (from limit-14 C to 60% at limit-4), before the hard heat dim.
     // Thor Manager's own dim (BL_LOW) still wins while it is dimmed; it lights back up to this value.
     static volatile int reqBot = -1; static int briC = -1; static long briCAt, botPre = -1;
     static String bset(String k) { String g = sPkg != null ? user.getProperty(sPkg + "." + k) : null; return g != null ? g : user.getProperty(k); }
     static String bkey(String k) { return sPkg != null ? sPkg + "." + k : k; }
     static int briCached() { long n = System.currentTimeMillis(); if (briC < 0 || n - briCAt > 1000) { briC = briGet(); briCAt = n; } return briC; }
-    static long toRaw(int v) { return Math.max(BL_LOW + 1, Math.min(4095, Math.round(v * 4095 / 255.0))); }
-    static long botRaw() { if (testing) return -1; if ("1".equals(bset("brij"))) { int b = briCached(); return b > 0 ? toRaw(b) : -1; } long v = num(bset("bbri"), -1); return v > 0 ? toRaw((int) v) : -1; }
-    static int botLevel() { long r = botRaw(); if (r > 0) return (int) Math.round(r * 255 / 4095.0); long c = num(read(BL1), -1); if (c <= BL_LOW) c = bl1Saved(); return c > BL_LOW ? (int) Math.round(c * 255 / 4095.0) : -1; } // 1-255 for the slider; panel dimmed by Thor Manager = the level it goes back to (showed "-")
+    // The two panels are not equally bright at the same raw value: AYN's firmware (since 1.0.0.266) sends the top panel raw = brightness (linear) but the
+    // bottom one through this curve (read back from panel1 on 1.0.0.377 while setting the display's brightness 0-1). Linear for both made the joined bottom screen
+    // twice as bright as the top at half (GitHub issue 5). Full from ~90% up.
+    static final double[] BOTX = {0, .05, .08, .1, .125, .15, .175, .2, .25, .3, .35, .4, .45, .5, .55, .6, .65, .7, .75, .8, .85, .9, .905, 1};
+    static final int[] BOTY = {18, 18, 25, 34, 50, 71, 97, 129, 212, 319, 453, 613, 804, 1025, 1277, 1562, 1882, 2238, 2631, 3062, 3534, 4046, 4095, 4095};
+    static long toRaw(double v) { // slider 1-255 -> panel1; never exactly BL_LOW, that value means "dimmed by Thor Manager"
+        double x = Math.max(0, Math.min(1, v / 255)); int i = 1; while (i < BOTX.length - 1 && x > BOTX[i]) i++;
+        long r = Math.round(BOTY[i - 1] + (BOTY[i] - BOTY[i - 1]) * (x - BOTX[i - 1]) / (BOTX[i] - BOTX[i - 1])); return r == BL_LOW ? BL_LOW + 1 : r; }
+    static int fromRaw(long r) { // panel1 -> slider 1-255
+        if (r >= 4095) return 255; if (r <= BOTY[1]) return (int) Math.round(BOTX[1] * 255); int i = 2; while (r > BOTY[i]) i++;
+        return (int) Math.round(255 * (BOTX[i - 1] + (BOTX[i] - BOTX[i - 1]) * (r - BOTY[i - 1]) / (double) (BOTY[i] - BOTY[i - 1]))); }
+    static int botV() { if (testing) return -1; int v = "1".equals(bset("brij")) ? briCached() : (int) num(bset("bbri"), -1); return v > 0 ? v : -1; } // the bottom's slider value (joined = the top's), -1 = not set
+    static long botRaw(double gain) { int v = botV(); return v > 0 ? toRaw(v * gain) : -1; } // heat/Auto dim before the curve: both screens lose the same share of light
+    // bottom values saved before 5.9 were linear: the same light on the new scale, once (bbriv=2 = done)
+    static boolean botMigrate(Properties p) {
+        if (p.getProperty("bbriv") != null) return false; boolean any = false;
+        for (String k : p.stringPropertyNames()) if (k.equals("bbri") || k.endsWith(".bbri")) { long v = num(p.getProperty(k), -1); if (v > 0) { p.setProperty(k, String.valueOf(fromRaw(Math.min(4095, Math.max(61, Math.round(v * 4095 / 255.0)))))); any = true; } }
+        if (any) p.setProperty("bbriv", "2"); return any; }
+    static int botLevel() { int v = botV(); if (v > 0) return v; long c = num(read(BL1), -1); if (c <= 0 || c == BL_LOW) c = bl1Saved(); return c > 0 ? fromRaw(c) : -1; } // 1-255 for the slider; panel dimmed by Thor Manager = the level it goes back to (showed "-")
     static int ledPct() { try { return (int) Math.round(Double.parseDouble(String.valueOf(getSys(LED)).trim()) * 100); } catch (Exception e) { return 100; } } // the app's stick brightness, 0-100
     static String lbDefault(String pkg) { return user.getProperty(pkg + ".ledbri") != null ? "off" : String.valueOf(ledPct()); } // Default pill: back to the app's brightness, or start a per-game value from it
     static boolean briAuto() { return !testing && !"0".equals(bset("bria")); } // v5.5 (user): Auto is the default; only a saved 0 turns it off
@@ -2622,16 +2639,16 @@ public class ThorGov {
     static synchronized void dimPanel(int i, String path) { // tick (heat) and the HDR thread (12 Hz)
         String key = i == 0 ? "bl0" : "blh1";
         long cur = num(read(path), -1); if (cur <= 0) return;
-        // bottom at Thor Manager's own dim level (or below): that's its brightness, leave it (it restores bl1 itself)
-        if (i == 1 && (cur <= BL_LOW || dash != null && dash.dim)) return; // our last write is kept: Thor Manager puts that value back, so it still reads as ours
-        long bw = i == 1 ? botRaw() : -1; boolean unforce = i == 1 && bw < 0 && botPre > 0; // bottom slider set (or joined) / just cleared
+        // bottom at Thor Manager's own dim level: that's its brightness, leave it (it restores bl1 itself)
+        if (i == 1 && (cur == BL_LOW || dash != null && dash.dim)) return; // our last write is kept: Thor Manager puts that value back, so it still reads as ours
+        long bw = i == 1 ? botRaw(1) : -1; boolean unforce = i == 1 && bw < 0 && botPre > 0; // bottom slider set (or joined) / just cleared
         if (bw > 0) { if (botPre < 0) botPre = blW[1] < 0 ? cur : blB[1]; blB[1] = bw; } // the bottom slider is the base; the brightness from before is kept for later
         else if (unforce) { blB[1] = botPre; botPre = -1; }
         else if (blW[i] < 0 || cur != blW[i]) blB[i] = cur; // not our value: the brightness you (or auto brightness) set
         double gain = heatDim * autoDim() * (i == 0 ? hdrRho : 1); // top panel: HDR headroom on top of your brightness (HDR ramps out when hot)
         if (Math.abs(gain - 1) > 0.002 || bw > 0) {
             if (blW[i] < 0 && bw < 0) { state.setProperty(key, String.valueOf(blB[i])); save(state, D + "/gov.state"); }
-            long want = Math.min(4095, Math.max(i == 1 ? BL_LOW + 1 : 1, Math.round(blB[i] * gain)));
+            long want = bw > 0 ? botRaw(gain) : Math.min(4095, Math.max(i == 1 ? Math.min(blB[i], BL_LOW + 1) : 1, Math.round(blB[i] * gain)));
             if (cur != want) write(path, want);
             blW[i] = want; if (i == 0) hdrEff = hdrRho != 1 ? want / (blB[i] * heatDim * autoDim()) : 1;
         } else if (blW[i] >= 0 || unforce) { // cooled / boost off / bottom slider cleared: back to the brightness it had
@@ -3179,6 +3196,33 @@ public class ThorGov {
     // screen adds ",bx,by,bw" (its left/top as parts of the bottom screen, its width as a part of the bottom width; the height follows
     // from the view's shape). Each view is float[7]; bw <= 0 = placed by vLayout.
     static float[] vNew(float x, float y, float w, float h) { return new float[]{x, y, w, h, 0, 0, 0}; }
+    // v5.9 views take touches: {dst left, dst top, zoom, crop left, crop top} of view src shown at dst (same rounding as vApply's mirror)
+    static float[] vMap(float[] src, float[] dst, int tw, int th) {
+        int cl = Math.round(src[0] * tw), ct = Math.round(src[1] * th), cr = Math.round((src[0] + src[2]) * tw);
+        return new float[]{dst[0], dst[1], (dst[2] - dst[0]) / Math.max(1, cr - cl), cl, ct}; }
+    static float vTopX(float[] m, float x, int tw) { return Math.max(0, Math.min(tw - 1, m[3] + (x - m[0]) / m[2])); }
+    static float vTopY(float[] m, float y, int th) { return Math.max(0, Math.min(th - 1, m[4] + (y - m[1]) / m[2])); }
+    static float vCover(float[][] d, float W, float H) { int in = 0, n = 0; for (int i = 0; i < 32; i++) for (int j = 0; j < 28; j++) { float x = (i + 0.5f) * W / 32, y = (j + 0.5f) * H / 28; n++; for (float[] r : d) if (x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]) { in++; break; } } return in / (float) n; } // share of the screen under views
+    static Method tObtain, tDisp, tRecycle, tInject; static Object tIm;
+    // the bottom-screen touch replayed on the top screen (display 0) at the matching spot: every pointer, same action and times, so taps, holds, drags and pinches work
+    static void injectTop(android.view.MotionEvent e, float[] m) {
+        try {
+            if (tObtain == null) { if (pcC == null) { pcC = Class.forName("android.view.MotionEvent$PointerCoords"); ppC = Class.forName("android.view.MotionEvent$PointerProperties"); }
+                Class<?> me = Class.forName("android.view.MotionEvent");
+                tObtain = me.getMethod("obtain", long.class, long.class, int.class, int.class, java.lang.reflect.Array.newInstance(ppC, 0).getClass(), java.lang.reflect.Array.newInstance(pcC, 0).getClass(), int.class, int.class, float.class, float.class, int.class, int.class, int.class, int.class);
+                tDisp = me.getMethod("setDisplayId", int.class); tRecycle = me.getMethod("recycle");
+                tIm = Class.forName("android.hardware.input.InputManager").getMethod("getInstance").invoke(null);
+                tInject = tIm.getClass().getMethod("injectInputEvent", Class.forName("android.view.InputEvent"), int.class); }
+            int n = Math.min(10, e.getPointerCount()); Object pa = java.lang.reflect.Array.newInstance(pcC, n), ra = java.lang.reflect.Array.newInstance(ppC, n);
+            for (int i = 0; i < n; i++) { Object pc = pcC.newInstance(), pp = ppC.newInstance();
+                ppC.getField("id").setInt(pp, e.getPointerId(i)); ppC.getField("toolType").setInt(pp, 1); // TOOL_TYPE_FINGER
+                pcC.getField("x").setFloat(pc, vTopX(m, e.getX(i), topW)); pcC.getField("y").setFloat(pc, vTopY(m, e.getY(i), topH));
+                pcC.getField("pressure").setFloat(pc, 1f); pcC.getField("size").setFloat(pc, 1f);
+                java.lang.reflect.Array.set(pa, i, pc); java.lang.reflect.Array.set(ra, i, pp); }
+            Object ev = tObtain.invoke(null, e.getDownTime(), e.getEventTime(), e.getAction(), n, ra, pa, 0, 0, 1f, 1f, 0, 0, 0x1002, 0); // SOURCE_TOUCHSCREEN
+            tDisp.invoke(ev, 0); tInject.invoke(tIm, ev, 0); tRecycle.invoke(ev); // async: the UI thread never waits on the game
+        } catch (Throwable t) { log("views touch: " + (t instanceof InvocationTargetException ? t.getCause() : t)); }
+    }
     static List<float[]> vParse(String v) {
         List<float[]> l = new ArrayList<>(); if (v == null) return l;
         for (String r : v.split(";")) { String[] a = r.split(","); if (a.length != 4 && a.length != 7) continue;
@@ -4471,10 +4515,10 @@ public class ThorGov {
     static void backlight(boolean low) {
         long cur = num(read(BL), -1); if (cur < 0) return;
         // only a real brightness is saved: a panel read as 0 (off) once saved bl1=0 and every restore turned the bottom black
-        if (low) { if (cur > BL_LOW) { state.setProperty("bl1", String.valueOf(cur)); save(state, D + "/gov.state"); } write(BL, BL_LOW); }
+        if (low) { if (cur > BL_LOW) { state.setProperty("bl1", String.valueOf(cur)); save(state, D + "/gov.state"); write(BL, BL_LOW); } } // already darker than the dim level: leave it (it got brighter)
         else { if (cur == BL_LOW) write(BL, bl1Saved()); if (state.remove("bl1") != null) save(state, D + "/gov.state"); }
     }
-    static long bl1Saved() { long r = botRaw(); if (r > 0) return Math.round(r * heatDim * autoDim()); long b = num(state.getProperty("bl1"), 4095); return b > BL_LOW ? b : 4095; } // bottom slider set: Thor Manager lights up to it
+    static long bl1Saved() { long r = botRaw(heatDim * autoDim()); if (r > 0) return r; long b = num(state.getProperty("bl1"), 4095); return b > BL_LOW ? b : 4095; } // bottom slider set: Thor Manager lights up to it
     // Thor Tuner's look: OLED black, #0a0a0a cards with #1c1c1c lines, Roboto, mono terminal header with a blinking bar
     static class Dash extends View implements Runnable {
         // OLED: pure black, white elements, grey outlines; green = good (cool, on time, steady), red = bad (hot, late, short)
@@ -4670,7 +4714,7 @@ public class ThorGov {
             float want = dashOn ? 1 : 0;
             boolean d = dashOn && !vOn && ms - touchAt > 15000; // untouched 15 s: dim (OLED burn-in, heat); a tap brings it back. Never over Top screen views: they're there to be watched
             if (d != dim) { dim = d; backlight(d); }
-            else if (dim && num(read(BL), BL_LOW) != BL_LOW) backlight(true); // Android re-applied the brightness: dim again
+            else if (dim && num(read(BL), BL_LOW) > BL_LOW) backlight(true); // Android re-applied the brightness: dim again
             if (open != want) { if (open == 0 && want == 1) openAt = ms; open = want > open ? Math.min(1, open + 0.12f) : Math.max(0, open - 0.16f); setAlpha(1 - (1 - open) * (1 - open)); fast = true; }
             if (!dashOn && open <= 0) { gone(); return; }
             float vt = vOn ? 1 : 0; // Thor Manager <-> Top screen views: a 180 ms cross-fade
@@ -5331,6 +5375,7 @@ public class ThorGov {
         final List<float[]> vReg = new ArrayList<>(); List<float[]> vBak = new ArrayList<>(); float[][] vDst = new float[0][]; float[] vOrig;
         final Object[] vm = new Object[5]; final List<Object> vOld = new ArrayList<>(); int vSel = -1, vMode, vCorner; android.graphics.Shader vShade; float vShadeH;
         boolean vArr; float vGx = -1, vGy = -1, vD0, vMX0, vMY0; final android.graphics.Path vHoles = new android.graphics.Path(); // v5.8.1 vArr = moving/resizing views on the bottom screen; guides; pinch start
+        int vFwd = -1; float[] vFwdM; boolean vFwdLogged, vTight; // v5.9 the view a finger is playing on (-1 none) and its mapping; vTight = views leave no black space to tap
         static Method vriGet, vriSc;
         static final float VMIN = 0.05f; // the smallest view: 5% of the top screen each way (~96 x 54 px)
         static final float[][] VPRE = {{0, 0, .26f, .32f}, {.74f, 0, .26f, .32f}, {0, .68f, .26f, .32f}, {.74f, .68f, .26f, .32f}, {.3f, .3f, .4f, .4f}, {0, 0, 1, 1}};
@@ -5340,19 +5385,21 @@ public class ThorGov {
         static List<float[]> vCopy(List<float[]> l) { List<float[]> o = new ArrayList<>(); for (float[] r : l) o.add(r.clone()); return o; }
         static boolean vSame(float[][] a, float[][] b) { if (a.length != b.length) return false; for (int i = 0; i < a.length; i++) for (int j = 0; j < 4; j++) if (Math.abs(a[i][j] - b[i][j]) > 0.5f) return false; return true; }
         String vPkg() { String pk = sPkg != null ? sPkg : vis[0]; return pk != null && !isHome(pk) ? pk : null; } // no game: one set for everything else
-        void vLoad() { // views and the last choice (views / Thor Manager) of the game in front; emulators per game (GAME_KEYS)
+        void vLoad() { // views and the last choice (views / Thor Manager) of the game in front; emulators + launchers per game (GAME_KEYS)
             String pk = vPkg(), id = gameMap(pk == null ? "views" : pk + ".views"); if (id.equals(vFor)) return; boolean first = vFor == null; vFor = id;
             vReg.clear(); vReg.addAll(vParse(user.getProperty(pk == null ? "views" : pk + ".views")));
             boolean on = !vReg.isEmpty() && "views".equals(user.getProperty(pk == null ? "vmode" : pk + ".vmode"));
-            vEdit = false; vArr = false; vSel = -1; vMode = 0;
+            vEdit = false; vArr = false; vSel = -1; vMode = 0; vFwd = -1;
             if (on && first) vMixV = 1; // opened straight onto the views: Thor Manager's own fade-in is enough
             if (on != vOn) { vOn = on; vCtlAt = on ? System.currentTimeMillis() : 0; vHint = on; }
             vCoverAt = on ? System.currentTimeMillis() : 0; vDirty = true; kick(); }
         void vSave() { String pk = vPkg(); reqQ.add(new String[]{pk, "views", vReg.isEmpty() ? "off" : vFormat(vReg)}); reqQ.add(new String[]{pk, "vmode", vOn && !vReg.isEmpty() ? "views" : "off"}); }
         // 7 Views (Thor Manager), 320-322 the views' buttons (323 Move & resize), 330-335 presets, 336 remove, 337 clear, 338 cancel, 339 done,
-        // 340-342 Move & resize: Auto layout, Cancel, Done
+        // 340-342 Move & resize: Auto layout, Cancel, Done; 324 the handle (views cover the screen)
         void vPress(int b) {
             long now = System.currentTimeMillis();
+            vFwd = -1;
+            if (b == 324) { vCtlAt = now; kick(); return; } // the handle (views cover the whole screen): show the buttons
             if (b == 7) { vBak = vCopy(vReg); vOn = true; vHint = true; vCtlAt = now; if (vReg.isEmpty()) { vEdit = true; vSel = -1; } else vSave(); }
             else if (b == 320) { vOn = false; vEdit = false; vArr = false; vCtlAt = 0; vSave(); } // Thor Manager again (remembered for this game)
             else if (b == 321) { vBak = vCopy(vReg); vEdit = true; vArr = false; vSel = -1; }
@@ -5376,9 +5423,15 @@ public class ThorGov {
         boolean vTouch(android.view.MotionEvent e, int a, int b) {
             long now = System.currentTimeMillis(); float x = e.getX(), y = e.getY();
             if (vArr) return vArrTouch(e, a, b, x, y);
-            if (!vEdit) { // the views: a tap anywhere shows or hides the buttons; the buttons themselves work as usual
+            if (!vEdit) { // v5.9: a finger on a view plays the game there (top screen, same spot); the black space shows or hides the buttons
+                if (vFwd >= 0) { if (vFwdM != null) injectTop(e, vFwdM); if (a == 1 || a == 3) vFwd = -1; return true; } // until it lifts, everything the finger does goes to the top screen
                 if (b >= 0) { vCtlAt = now; return false; }
-                if (a == 0) { boolean shown = now - vCtlAt < 4000; vCtlAt = shown ? 0 : now; if (shown) vHint = false; kick(); }
+                if (a == 0) { int n = Math.min(vReg.size(), vDst.length), at = -1;
+                    for (int i = n - 1; i >= 0; i--) { float[] d = vDst[i]; if (x >= d[0] && x <= d[2] && y >= d[1] && y <= d[3]) { at = i; break; } } // top-most first (later views lie over earlier)
+                    if (at >= 0) { topSize(); vFwd = at; vFwdM = vMap(vReg.get(at), vDst[at], topW, topH); injectTop(e, vFwdM);
+                        if (!vFwdLogged) { vFwdLogged = true; log("views: touch on view " + (at + 1) + " -> top " + Math.round(vTopX(vFwdM, x, topW)) + "," + Math.round(vTopY(vFwdM, y, topH))); }
+                        if (now - vCtlAt < 4000) { vCtlAt = 0; vHint = false; kick(); } return true; } // playing: the buttons get out of the way
+                    boolean shown = now - vCtlAt < 4000; vCtlAt = shown ? 0 : now; if (shown) vHint = false; kick(); }
                 return true; }
             float ew = eR - eL, eh = eB - eT;
             if (a == 0) { vMode = 0; if (b >= 0 || ew <= 0) return false; vAX = x; vAY = y; vMoved = false;
@@ -5469,7 +5522,7 @@ public class ThorGov {
             bar(c, W, H, new String[]{"Auto layout", "Cancel", "Done"}, new int[]{340, 341, 342}, 2, k, k > 0.6f); }
         void vGeom(float W, float H) { // the picker's picture of the top screen, and where each view goes on the bottom screen
             if (W <= 0) return; topSize(); eL = 24 * s; eR = W - 24 * s; eT = 24 * s; eB = eT + (eR - eL) * topH / topW;
-            if (!vEdit) { float m = 14 * s; float[][] d = vPlace(vReg, topW, topH, W, H, m, 12 * s); if (!vSame(d, vDst)) { vDst = d; vDirty = true; } } }
+            if (!vEdit) { float m = 14 * s; float[][] d = vPlace(vReg, topW, topH, W, H, m, 12 * s); if (!vSame(d, vDst)) { vDst = d; vDirty = true; vTight = vCover(d, W, H) > 0.92f; } } }
         void viewsBg(android.graphics.Canvas c, float W, float H, long ms) { // black with round holes; the mirrors lie under them
             vGeom(W, H); float rad = 18 * s; android.graphics.Path.Direction cw = android.graphics.Path.Direction.CW;
             vHoles.reset(); vHoles.setFillType(android.graphics.Path.FillType.WINDING); // holes as one union: EVEN_ODD filled the overlap of two views black
@@ -5484,9 +5537,12 @@ public class ThorGov {
             if (vEdit) editor(c, W, H); else if (vArr) arrange(c, W, H, ms); else pill(c, W, H, ms);
             if (lay) c.restore(); }
         void pill(android.graphics.Canvas c, float W, float H, long ms) { // the views' buttons: a tap shows them, they go after 4 s
-            boolean show = vOn && ms - vCtlAt < 4000; float k = spring(80001, show ? 1000 : 0) / 1000f; if (k <= 0.01f) return;
+            boolean show = vOn && ms - vCtlAt < 4000; float k = spring(80001, show ? 1000 : 0) / 1000f;
+            if (vOn && vTight && k < 0.5f) { float gw = 70 * s, gy = H - 18 * s; p.setColor(0x99000000); c.drawRoundRect(W / 2 - gw - 4 * s, gy - 9 * s, W / 2 + gw + 4 * s, gy + 9 * s, 9 * s, 9 * s, p); // a handle: the only way to the buttons when no black space is left
+                p.setColor(alpha(WHITE, 0.7f * (1 - k * 2))); c.drawRoundRect(W / 2 - gw, gy - 5 * s, W / 2 + gw, gy + 5 * s, 5 * s, 5 * s, p); reg(W / 2 - 130 * s, H - 70 * s, W / 2 + 130 * s, H, 324); }
+            if (k <= 0.01f) return;
             float t = bar(c, W, H, new String[]{"Thor Manager", "Edit views", "Move & resize", "Hide"}, new int[]{320, 321, 323, 322}, 0, k, vOn && k > 0.6f);
-            if (vHint) { String hs = "Tap the screen to show or hide these buttons"; c.saveLayerAlpha(0, 0, W, H, Math.round(255 * Math.min(1, k))); tx(c, hs, W / 2 - tw(hs, 20, R4) / 2, t - 22 * s, 20, 0xFFBDBDBD, R4); c.restore(); } }
+            if (vHint) { String hs = vTight ? "Touch a view to play there. Tap the handle at the bottom for these buttons" : "Touch a view to play there. Tap the black space to show or hide these buttons"; c.saveLayerAlpha(0, 0, W, H, Math.round(255 * Math.min(1, k))); tx(c, hs, W / 2 - tw(hs, 20, R4) / 2, t - 22 * s, 20, 0xFFBDBDBD, R4); c.restore(); } }
         float bar(android.graphics.Canvas c, float W, float H, String[] lb, int[] ids, int accI, float k, boolean live) { // a row of pill buttons at the bottom over a shade; returns its top
             int n = lb.length; float fs = 24, pad = 30 * s, h = 82 * s, gap = 6 * s, tot = 12 * s + (n - 1) * gap; float[] w = new float[n];
             for (int i = 0; i < n; i++) { w[i] = tw(lb[i], fs, R7) + pad * 2; tot += w[i]; }
@@ -5586,7 +5642,7 @@ public class ThorGov {
                 if (modeCh) { log((sPkg != null ? sPkg : "all") + " fan " + (rfn < 0 ? "automatic" : "manual")); note(rfn < 0 ? "Fan: Automatic" + (sPkg != null ? " (saved for this game)" : "") : "Fan: manual" + (sPkg != null ? " (saved for this game)" : "")); } } }
         int[] rq = {reqBri, reqVol, reqSat}; reqBri = reqVol = reqSat = -1;
         for (int i = 0; i < 3; i++) if (rq[i] >= 0) try { slApply(i, rq[i]); slKeep(i, rq[i]); } catch (Throwable t) { log(SLK[i] + " slider: " + t); }
-        int rbt = reqBot; if (rbt > 0) { reqBot = -1; user.setProperty(bkey("bbri"), String.valueOf(rbt)); save(user, D + "/gov_user.prop"); dimPanel(1, BL1); } // bottom slider: applied now, not on the next heat pass
+        int rbt = reqBot; if (rbt > 0) { reqBot = -1; user.setProperty(bkey("bbri"), String.valueOf(rbt)); user.setProperty("bbriv", "2"); save(user, D + "/gov_user.prop"); dimPanel(1, BL1); } // bottom slider: applied now, not on the next heat pass
         String[] rf = reqFlt; if (rf != null) { reqFlt = null; String fk = fltKey(rf[0]); user.setProperty(fk + ".flt", rf[1]); save(user, D + "/gov_user.prop"); log(fk + " filter " + rf[1]); osd(appName(rf[0]) + ": " + FL[Arrays.asList(FN).indexOf(rf[1])] + " filter (saved for this game)"); if (rf[0].equals(sPkg)) fltSet(rf[1]); }
         if (ticks % 20 == 11) { if (colourSet && !androidTint()) fltColour(colourNow()); else colourApply(); } // Android rewrites the same matrix: ours again, or ours steps aside
         String[] rh = reqHdr; if (rh != null) { reqHdr = null; user.setProperty(rh[0] + ".hdr", rh[1]); save(user, D + "/gov_user.prop"); log(rh[0] + " hdr " + rh[1]); osd(appName(rh[0]) + ": Adaptive HDR " + HDRUL[Math.max(0, Arrays.asList(HDRU).indexOf(rh[1]))] + " (saved for this game)"); if (rh[0].equals(sPkg)) hdrOn = rh[1]; }
@@ -5696,6 +5752,7 @@ public class ThorGov {
     // background ($D/drain.tsv: time pkg cpu_s window_s). Per-uid CPU time comes from /proc/uid_cputime (one read per 10 min / per sleep).
     // An app using >= 20% of a core in the background for 10 min, or most of the CPU during a sleep that drained > 2%/h, gets a banner.
     static boolean btScr = true; static long btOffAt, btWinAt; static int btOffPct; static boolean btOffChg; static Map<Integer, Long> btOffCpu, btWinCpu;
+    static final Set<String> btFg = new HashSet<>(); // every app on screen during the current 10 min window: its CPU then was foreground use, not background drain
     static final Map<String, Long> drainWarned = new HashMap<>();
     static Map<Integer, Long> uidCpu() { Map<Integer, Long> m = new HashMap<>(); String s = readSys("/proc/uid_cputime/show_uid_stat"); if (s == null) return m;
         for (String l : s.split("\n")) { int c = l.indexOf(':'); if (c <= 0) continue; String[] p = l.substring(c + 1).trim().split("\\s+"); if (p.length < 2) continue;
@@ -5725,10 +5782,11 @@ public class ThorGov {
                     drainWarn(p, String.format(Locale.US, "Busy for %d min while the Thor slept (%.1f%% an hour)", top.get(0)[1] / 60000, rate)); } }
             return; }
         if (!screen) return;
-        if (btWinAt == 0 || ms < btWinAt) { btWinAt = ms; btWinCpu = uidCpu(); return; }
+        if (btWinAt == 0 || ms < btWinAt) { btWinAt = ms; btWinCpu = uidCpu(); btFg.clear(); }
+        for (String p : new String[]{vis[0], vis[1], sPkg, lookPkg}) if (p != null) btFg.add(p); // seen on screen at any point of the window (was: only at its end, so a game closed mid-window read as background drain)
         if (ms - btWinAt < 600000) return;
         Map<Integer, Long> now = uidCpu(); long win = ms - btWinAt; Set<Integer> skip = new HashSet<>();
-        for (String p : new String[]{vis[0], vis[1], sPkg, lookPkg}) { int u = uidOfPkg(p); if (u > 0) skip.add(u); } // what is on screen may use the CPU
+        for (String p : btFg) { int u = uidOfPkg(p); if (u > 0) skip.add(u); } btFg.clear(); // what was on screen may use the CPU
         List<long[]> top = cpuTop(btWinCpu, now, skip); btWinAt = ms; btWinCpu = now;
         for (long[] t : top) { if (t[1] < win / 5) break; String p = pkgOfUid((int) t[0]); if (p == null || isHome(p)) continue;
             appendTsv("drain.tsv", (System.currentTimeMillis() / 1000) + "\t" + p + "\t" + (t[1] / 1000) + "\t" + (win / 1000), 400);
@@ -6033,6 +6091,9 @@ public class ThorGov {
           List<float[]> fl = vParse("0,0,.26,.32,0,0,0.5;0,.68,.26,.32,0,0.6,0.4;.3,.3,.4,.4"); vFill(fl, 1920, 1080, 1240, 1080, 14); float[][] df = vPlace(fl, 1920, 1080, 1240, 1080, 14, 14); // a new view beside two moved ones
           if (fl.get(2)[6] <= 0 || df[2][2] - df[2][0] < 300) throw new AssertionError("views fill " + Arrays.toString(df[2]));
           for (int i = 0; i < 2; i++) if (df[i][0] < df[2][2] && df[2][0] < df[i][2] && df[i][1] < df[2][3] && df[2][1] < df[i][3]) throw new AssertionError("views fill overlap " + i);
+          float[] mp = vMap(new float[]{.74f, 0, .26f, .32f}, new float[]{100, 50, 600, 50 + 500 * .32f * 1080 / (.26f * 1920)}, 1920, 1080); // v5.9 touches: a view's centre lands on its part's centre on the top screen
+          if (Math.abs(vTopX(mp, 350, 1920) - (.74f + .13f) * 1920) > 1.5f || Math.abs(vTopY(mp, 50 + 250 * .32f * 1080 / (.26f * 1920), 1080) - .16f * 1080) > 1.5f || vTopX(mp, -5000, 1920) != 0) throw new AssertionError("views touch map");
+          if (vCover(new float[][]{{0, 0, 1240, 1080}}, 1240, 1080) < 0.99f || vCover(new float[][]{{0, 0, 620, 1080}}, 1240, 1080) > 0.51f) throw new AssertionError("views cover");
           System.out.println("views layout ok"); }
         { int[] h = new int[251]; h[16] = 990; h[33] = 9; h[100] = 1; if (ftPct(h, 0.99) != 16 || ftPct(h, 0.999) != 33 || ftPct(new int[251], 0.99) != 0) throw new AssertionError("frame time percentiles"); System.out.println("history ok"); } // v5.6 1% / 0.1% lows
         { Properties u0 = user; String p0 = sPkg, g0 = topGame; try { user = new Properties(); user.setProperty("x.emu.flt", "crt"); user.setProperty("x.emu#Game_B.flt", "lcd"); sPkg = "x.emu"; // v5.6 per-game filters
@@ -6045,7 +6106,9 @@ public class ThorGov {
               sKey = E + "#Mario_Kart_64.z64"; String a3 = gget(E, "flt", "off"); sKey = null; sPkg = null; String a4 = gget(E, "flt", "off"), l4 = gget(E, "led", "x"), f4 = gget(E, "fg", "off");
               sKey = sk0; boolean st = "crt".equals(user.getProperty(E + "#Mario_Kart_64.z64.flt")) && "lcd".equals(user.getProperty(E + "#Zelda.z64.flt"));
               if (!"crt".equals(a1) || !"x".equals(l1) || !"crt".equals(fa) || !"off".equals(a2) || !"off".equals(f2) || !"crt".equals(a3) || !"off".equals(a4) || !"dark".equals(l4) || !"2".equals(f4) || !st)
-                  throw new AssertionError("per-game settings " + a1 + l1 + fa + a2 + f2 + a3 + a4 + l4 + f4 + st); System.out.println("settings per game ok"); }
+                  throw new AssertionError("per-game settings " + a1 + l1 + fa + a2 + f2 + a3 + a4 + l4 + f4 + st); System.out.println("settings per game ok");
+              String V = DD, g1 = topGame, v0 = vis[0]; vis[0] = V; topGame = "isaac-ng"; user.setProperty(V + ".views", "a"); topGame = "Megabonk"; String vm = user.getProperty(V + ".views"); topGame = null; String vn = user.getProperty(V + ".views"); vis[0] = v0; topGame = g1; // launcher games: own views
+              if (vm != null || vn != null || !"a".equals(user.getProperty(V + "#isaac-ng.views"))) throw new AssertionError("launcher views per game " + vm + vn); System.out.println("launcher settings per game ok"); }
           } finally { user = u0; sPkg = p0; topGame = g0; } } // v5.6 sound fix: only playing threads count
         // clock read-back: applied / kernel thermal holds it lower (min clamps to that max) / our cap not in force / someone's floor / unreadable
         if (!cpuOk(1785600, 499200, 1785600, 499200) || !cpuOk(1228800, 1228800, 1785600, 1785600) || cpuOk(2803200, 499200, 1785600, 499200)
@@ -6211,6 +6274,10 @@ public class ThorGov {
                     write(BL1, BL_LOW); temp = 77; heatDimAt = 0; for (int i = 0; i < 10; i++) topDim(500000 + i * 300L, true, 80); if (num(read(BL1), 0) != BL_LOW) throw new AssertionError("Thor Manager dim kept " + read(BL1));
                 } finally { BL0 = bl; BL1 = bb; quiet = false; heatDim = 1; blW[0] = blW[1] = blB[0] = blB[1] = -1; heatDimAt = 0; state.remove("bl0"); state.remove("blh1"); save(state, D + "/gov.state"); new File("/data/local/tmp/bl0.test").delete(); new File("/data/local/tmp/bl1.test").delete(); }
                 System.out.println("dim ok");
+                { long pr = 0; for (int bv = 1; bv <= 255; bv++) { long r = toRaw(bv); if (r < pr || r == BL_LOW || r < 1 || r > 4095) throw new AssertionError("bottom curve " + bv + " " + r); pr = r; if (bv >= 21 && bv <= 229 && Math.abs(fromRaw(r) - bv) > 1) throw new AssertionError("bottom curve back " + bv + " " + fromRaw(r)); }
+                  Properties mp = new Properties(); mp.setProperty("a.b.bbri", "128"); mp.setProperty("bbri", "255"); mp.setProperty("a.b.bri", "128"); boolean m1 = botMigrate(mp), m2 = botMigrate(mp);
+                  if (toRaw(255) != 4095 || Math.abs(toRaw(127.5) - 1025) > 2 || Math.abs(toRaw(51) - 129) > 2 || !m1 || m2 || Math.abs(toRaw(num(mp.getProperty("a.b.bbri"), 0)) - 2056) > 25 || !"255".equals(mp.getProperty("bbri")) || !"128".equals(mp.getProperty("a.b.bri"))) throw new AssertionError("bottom curve " + toRaw(127.5) + " " + mp);
+                  System.out.println("bottom brightness curve ok"); } // issue 5
                 if (Dash.grad(60, 60, 70, 78) != Dash.OK || Dash.grad(70, 60, 70, 78) != Dash.ORANGE || Dash.grad(80, 60, 70, 78) != Dash.HOT || Dash.grad(65, 60, 70, 78) == Dash.OK) throw new RuntimeException("grad");
                 Properties u0 = user; user = new Properties(); int b0 = baseHz; baseHz = 120;
                 if (hzOf("x.test", "x.test") != 120) throw new RuntimeException("hz: unset game must keep the system rate");

@@ -416,11 +416,13 @@ dexopt_todo() {  # user apps compiled below mode $1 (default dexopt_mode)
 }
 job_dexopt() {  # $1=sched: stop as soon as the Thor is used again
   lock dexopt || return 1
-  n=0; paused=
+  n=0; paused=; tried=
   for p in $(dexopt_todo); do
     [ "$1" = sched ] && ! idle && { paused=1; log "dexopt: paused, Thor in use"; break; }
-    if cmd package compile -m $dexopt_mode $p >/dev/null 2>&1; then n=$((n + 1)); else log "dexopt: $p failed"; fi
+    if cmd package compile -m $dexopt_mode $p >/dev/null 2>&1; then n=$((n + 1)); tried="$tried $p"; else log "dexopt: $p failed"; fi
   done
+  if [ $n -gt 0 ]; then left=" $(dexopt_todo | tr '\n' ' ') "   # Android says Success for apps it leaves uncompiled (debuggable ones): don't count them
+    for p in $tried; do case "$left" in *" $p "*) n=$((n - 1)); log "dexopt: $p can't be compiled (Android leaves it as it is)";; esac; done; fi
   [ -z "$paused" ] && { rm -f $D/pending; state_set last_dexopt $(now); state_set app_seen $(stat -c %Y /data/app); }
   log "dexopt: $n apps compiled ($dexopt_mode)"
   [ $n -gt 0 ] && notify dexopt "Compiled $n app$([ $n -gt 1 ] && echo s) for speed ($dexopt_mode)$([ -n "$paused" ] && echo ', the rest when the Thor is idle again')."
@@ -440,7 +442,13 @@ on_installed() {
 job_install() {  # quick speed-profile pass right after install (hot code from the app's profile)
   lock install || return 1
   for p in $(dexopt_todo speed-profile); do
-    cmd package compile -m speed-profile $p >/dev/null 2>&1 && log "install: $p speed-profile"
+    [ -s /data/misc/profiles/ref/$p/primary.prof ] || [ -s /data/misc/profiles/cur/0/$p/primary.prof ] || continue   # no profile yet = nothing to compile from (it was redone at every boot); the full pass gets it once idle
+    v="$p $(pm path $p | head -n 1)"; grep -qxF "$v" $D/inst.skip 2>/dev/null && continue   # this version can't be compiled; an update has a new path
+    cmd package compile -m speed-profile $p >/dev/null 2>&1 || continue
+    case " $(dexopt_todo speed-profile | tr '\n' ' ') " in
+      *" $p "*) { grep -v "^$p " $D/inst.skip 2>/dev/null; echo "$v"; } > $D/inst.skip.new; mv $D/inst.skip.new $D/inst.skip; log "install: $p can't be compiled (Android leaves it as it is)" ;;
+      *) log "install: $p speed-profile" ;;
+    esac
   done
   unlock
 }

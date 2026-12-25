@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(thorfg CXX)
 add_compile_definitions(VK_USE_PLATFORM_ANDROID_KHR)
+add_compile_options("-ffile-prefix-map=${LSFG_DIR}=lsfg" "-ffile-prefix-map=${ZEROFG_DIR}=zerofg" "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=thorfg")  # no build machine paths in the libraries
 add_subdirectory(${LSFG_DIR} lsfg)
 add_library(VkLayer_lsfg SHARED layer_shim.cpp)
 target_include_directories(VkLayer_lsfg PRIVATE ${LSFG_DIR}/framegen/include)
