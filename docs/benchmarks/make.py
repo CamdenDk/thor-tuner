@@ -1,84 +1,50 @@
-# Benchmark charts for the README, drawn from measured values (vault notes, 2026-12-06..07). Output: <name>.html per chart.
-import os, sys
-OUT = sys.argv[1]
-SURF, T1, T2, GRID = "#151518", "#f4f4f5", "#a1a1aa", "#2a2a2f" # the app's own colours
-STOCK, AUTO, MAX = "#ff9f43", "#6bd6a0", "#f4f4f5"
-FONT = "Inter, 'Segoe UI', system-ui, -apple-system, Arial, sans-serif"
-W = 760
-
-def page(name, h, body):
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{h}" viewBox="0 0 {W} {h}" font-family="{FONT}">' \
-          f'<defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="#1d1d21"/><stop offset="1" stop-color="#0c0c0e"/></linearGradient><radialGradient id="a" cx=".15" cy="0" r=".7"><stop stop-color="#6bd6a0" stop-opacity=".13"/><stop offset="1" stop-color="#6bd6a0" stop-opacity="0"/></radialGradient></defs>' \
-          f'<rect width="{W}" height="{h}" rx="20" fill="url(#g)"/><rect width="{W}" height="{h}" rx="20" fill="url(#a)"/><rect x=".5" y=".5" width="{W-1}" height="{h-1}" rx="19.5" fill="none" stroke="#fff" stroke-opacity=".1"/>{body}</svg>'
-    open(f"{OUT}/{name}.html", "w", encoding="utf-8").write(f'<!doctype html><html><body style="margin:0;background:transparent">{svg}</body></html>')
-    open(f"{OUT}/{name}.svg", "w", encoding="utf-8").write(svg)
-
-def t(x, y, s, size=13, col=T2, anchor="start", weight=400):
-    return f'<text x="{x}" y="{y}" font-size="{size}" fill="{col}" text-anchor="{anchor}" font-weight="{weight}">{s}</text>'
-
-def legend(x, y, items):
-    o, cx = "", x
-    for lab, col in items:
-        o += f'<circle cx="{cx+5}" cy="{y-4}" r="5" fill="{col}"/>' + t(cx + 16, y, lab, 13, T1)
-        cx += 16 + len(lab) * 7.2 + 22
-    return o
-
-# 1. Warframe: two panels (temperature, hitches), range marks (min-max of the recorded runs)
-rows = [("Stock max clocks", STOCK, (72, 73), (3, 4)), ("Thor Tuner Auto", AUTO, (60, 61), (4, 6)), ("Thor Tuner Max", MAX, (64, 66), (2, 3))]
-def panel(x0, x1, y0, lo, hi, ticks, unit, idx, label_fmt):
-    o = t(x0, y0 - 14, unit, 13, T2, weight=600)
-    sc = lambda v: x0 + (v - lo) / (hi - lo) * (x1 - x0)
-    for tk in ticks:
-        o += f'<line x1="{sc(tk):.1f}" x2="{sc(tk):.1f}" y1="{y0}" y2="{y0+3*46}" stroke="{GRID}" stroke-width="1"/>' + t(sc(tk), y0 + 3 * 46 + 16, tk, 11, T2, "middle")
-    for i, (name, col, *v) in enumerate(rows):
-        a, b = v[idx]; y = y0 + 23 + i * 46
-        o += f'<line x1="{sc(a):.1f}" x2="{sc(b):.1f}" y1="{y}" y2="{y}" stroke="{col}" stroke-width="6" stroke-linecap="round"/>'
-        o += f'<circle cx="{sc(a):.1f}" cy="{y}" r="6" fill="{col}" stroke="{SURF}" stroke-width="2"/><circle cx="{sc(b):.1f}" cy="{y}" r="6" fill="{col}" stroke="{SURF}" stroke-width="2"/>'
-        o += t(sc(b) + 12, y + 4, label_fmt(a, b), 12, T1)
-    return o
-b = t(24, 38, "Warframe (login scene): temperature and stutter by mode", 18, T1, weight=700)
-b += t(24, 60, "Each mark spans the runs recorded for that mode. Lower is better on both.", 13)
-b += legend(24, 88, [(r[0], r[1]) for r in rows])
-for i, r in enumerate(rows): b += t(24, 150 + i * 46 + 4, r[0], 13, T1)
-b += panel(170, 430, 127, 55, 80, [55, 60, 65, 70, 75, 80], "Temperature (°C)", 0, lambda a, c: f"{a}-{c} °C")
-b += panel(500, 700, 127, 0, 8, [0, 2, 4, 6, 8], "Hitches per minute", 1, lambda a, c: f"{a}-{c}")
-b += t(24, 318, "One AYN Thor, 2026-12-06, separate runs of the same scene. Run-to-run noise is up to 4 hitches/min.", 12)
-b += t(24, 336, "Stock max clocks = AYN High mode (all clusters pinned at max). Hitch = a frame over 1.5x the target frame time.", 12)
-page("warframe", 352, b)
-
-# 2. Lid-closed drain: bars from zero
-bars = [("Without sleep saver", STOCK, 300, "~300 mA", "2 s of 180 s asleep"), ("Sleep saver on", AUTO, 35, "35 mA", "3244 of 3256 s asleep")]
-b = t(24, 38, "Battery drain with the lid closed, game left open", 18, T1, weight=700)
-b += t(24, 60, "Average current draw. Lower is better.", 13)
-x0, x1, hi = 200, 610, 300
-sc = lambda v: x0 + v / hi * (x1 - x0)
-for tk in [0, 100, 200, 300]:
-    b += f'<line x1="{sc(tk):.1f}" x2="{sc(tk):.1f}" y1="84" y2="196" stroke="{GRID}"/>' + t(sc(tk), 212, f"{tk} mA", 11, T2, "middle")
-for i, (n, col, v, lab, note) in enumerate(bars):
-    y = 96 + i * 52
-    b += t(24, y + 22, n, 14, T1, weight=600)
-    b += f'<path d="M{x0},{y+4} h{sc(v)-x0-4:.1f} a4,4 0 0 1 4,4 v24 a4,4 0 0 1 -4,4 h-{sc(v)-x0-4:.1f} z" fill="{col}"/>'
-    b += t(sc(v) + 10, y + 18, lab, 14, T1, weight=700) + t(sc(v) + 10, y + 33, note, 11)
-b += t(24, 240, "One AYN Thor with Brawl Stars open. Without: 180 s run. Sleep saver: 54 min run, same game process still open afterwards.", 12)
-b += t(24, 258, "Leaving Wi-Fi on during sleep measured 145 mA, which is why the sleep saver turns it off.", 12)
-page("sleep", 274, b)
-
-# 3. Background load: dumbbells per run + no-load baseline
-runs = [("Run 1", 67, 12), ("Run 2", 31, 11)]
-b = t(24, 38, "Stutter with heavy background load, game priority off vs on", 18, T1, weight=700)
-b += t(24, 60, "Hitches per minute in the same game with 3 busy background processes. Lower is better.", 13)
-b += legend(24, 88, [("Game priority off", STOCK), ("Game priority on", AUTO)])
-x0, x1, hi = 110, 680, 70
-sc = lambda v: x0 + v / hi * (x1 - x0)
-for tk in range(0, 71, 10):
-    b += f'<line x1="{sc(tk):.1f}" x2="{sc(tk):.1f}" y1="108" y2="208" stroke="{GRID}"/>' + t(sc(tk), 224, tk, 11, T2, "middle")
-b += f'<line x1="{sc(12):.1f}" x2="{sc(12):.1f}" y1="104" y2="210" stroke="{T2}" stroke-dasharray="4 4"/>' + t(sc(12) + 6, 112, "no-load baseline: 12", 11, T2)
-for i, (n, off, on) in enumerate(runs):
-    y = 140 + i * 44
-    b += t(24, y + 4, n, 14, T1, weight=600)
-    b += f'<line x1="{sc(on):.1f}" x2="{sc(off):.1f}" y1="{y}" y2="{y}" stroke="#4a4a4a" stroke-width="3"/>'
-    b += f'<circle cx="{sc(off):.1f}" cy="{y}" r="7" fill="{STOCK}" stroke="{SURF}" stroke-width="2"/>' + t(sc(off) + 12, y + 4, off, 13, T1, weight=700)
-    b += f'<circle cx="{sc(on):.1f}" cy="{y}" r="7" fill="{AUTO}" stroke="{SURF}" stroke-width="2"/>' + t(sc(on) - 12, y + 4, on, 13, T1, "end", 700)
-b += t(24, 252, "One AYN Thor. With an idle background both settings measured the same (within noise).", 12)
-page("background", 268, b)
-print("ok")
+# Benchmark pictures for the README, in the app's look, from measured values (2026-12-06 and 07, one AYN Thor).
+# python docs/benchmarks/make.py <work folder>   Needs Chrome and Pillow. Give a changed picture a new name: browsers keep the old one.
+import math, os, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+from PIL import Image
+HERE = os.path.dirname(os.path.abspath(__file__)).replace("\\", "/"); TMP = os.path.abspath(sys.argv[1]).replace("\\", "/")
+CHROME = os.environ.get("CHROME", "C:/Program Files/Google/Chrome/Application/chrome.exe")
+FONT = "file:///" + HERE.replace("docs/benchmarks", "tuner-app/assets/InterVariable.woff2").replace(" ", "%20")
+OFF, ON, MAX = "#ffa94d", "#6bd6a0", "#f4f4f5" # stock / off, Thor Tuner, Thor Tuner Max
+CSS = """@font-face{font-family:Inter;src:url(%s);font-weight:100 900}*{box-sizing:border-box;margin:0}
+body{font-family:Inter;color:#f4f4f5;letter-spacing:-.01em;-webkit-font-smoothing:antialiased}
+.stage{position:relative;width:1000px;border-radius:26px;padding:28px;background:radial-gradient(60%% 90%% at 12%% 0,rgba(107,214,160,.13),transparent 70%%),radial-gradient(60%% 80%% at 92%% 0,rgba(255,255,255,.07),transparent 70%%),linear-gradient(180deg,#17171a,#0a0a0c);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 0 0 1px rgba(255,255,255,.06)}
+.top{display:flex;align-items:center;gap:16px;margin-bottom:22px}.ic{width:54px;height:54px;border-radius:16px;display:grid;place-items:center;background:linear-gradient(180deg,#36363c,#18181b);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 8px 16px -6px #000}.ic svg{width:27px}
+h1{font-size:25px;font-weight:750;letter-spacing:-.03em}.top p{font-size:14.5px;color:#a1a1aa;margin-top:4px}.big{margin-left:auto;text-align:right;font-size:38px;line-height:1;font-weight:760;letter-spacing:-.04em;color:#6bd6a0;text-shadow:0 0 26px rgba(107,214,160,.5)}.big small{display:block;margin-top:6px;font-size:13.5px;letter-spacing:-.01em;font-weight:600;color:#f4f4f5;text-shadow:none}
+.row{display:grid;gap:16px}.card{position:relative;border-radius:22px;padding:20px 22px;background:linear-gradient(180deg,#232327,#111113);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 0 0 1px rgba(255,255,255,.04),0 14px 24px -12px #000}.card.on{background:radial-gradient(100%% 90%% at 0 0,rgba(107,214,160,.17),transparent 70%%),linear-gradient(180deg,#232327,#111113)}
+h2{display:flex;align-items:center;gap:10px;font-size:16.5px;font-weight:680}h2:before{content:"";width:5px;height:17px;border-radius:3px;background:var(--c);box-shadow:0 0 12px var(--c)}h2 em{margin-left:auto;font-style:normal;font-size:12.5px;font-weight:600;color:#a1a1aa}
+.ring{position:relative;width:204px;margin:12px auto 0}.ring svg{display:block}.ring div{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}.ring b{font-size:40px;font-weight:760;letter-spacing:-.045em;color:var(--c);text-shadow:0 0 24px var(--g)}.ring span{font-size:13px;color:#a1a1aa;margin-top:2px}
+.kv{display:flex;justify-content:space-between;align-items:baseline;padding-top:13px;border-top:1px solid rgba(255,255,255,.08);font-size:14px;color:#a1a1aa}.kv b{font-size:20px;font-weight:740;color:#f4f4f5}
+.line{display:grid;grid-template-columns:150px 1fr 118px;gap:18px;align-items:center;padding:15px 0 0}.line>span{font-size:15px;font-weight:600}.line>span small{display:block;font-size:12.5px;font-weight:450;color:#a1a1aa;margin-top:3px}.line>b{font-size:29px;font-weight:760;letter-spacing:-.04em;color:var(--c);text-shadow:0 0 22px var(--g);text-align:right}.line>b small{font-size:14px;font-weight:600;color:#a1a1aa;letter-spacing:0;text-shadow:none}
+.well{position:relative;height:26px;border-radius:13px;background:#060607;box-shadow:inset 0 2px 5px #000,inset 0 -1px 0 rgba(255,255,255,.08)}.well i{position:absolute;left:4px;top:4px;bottom:4px;border-radius:9px;background:linear-gradient(180deg,color-mix(in srgb,var(--c) 80%%,#fff),var(--c));box-shadow:0 0 18px var(--g)}.well u{position:absolute;top:-6px;bottom:-6px;width:2px;border-radius:1px;background:#f4f4f5;opacity:.75}
+.foot{margin-top:18px;font-size:13px;line-height:1.5;color:#8e8e97}
+""" % FONT
+ico = lambda d: f'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{d}</svg>'
+var = lambda c: f"--c:{c};--g:{c}77"
+def head(i, t, s, big, sub): return f'<div class="top"><div class="ic">{ico(i)}</div><div><h1>{t}</h1><p>{s}</p></div><div class="big">{big}<small>{sub}</small></div></div>'
+def ring(frac, c): # the app's gauge: 270 degrees, open at the bottom
+    r, L = 86, 2 * math.pi * 86
+    a = lambda w, col, f, o=1: f'<circle cx="102" cy="102" r="{r}" fill="none" stroke="{col}" stroke-width="{w}" stroke-linecap="round" stroke-opacity="{o}" stroke-dasharray="{L*.75*f:.1f} {L:.1f}" transform="rotate(135 102 102)"/>'
+    return f'<svg width="204" height="184" viewBox="0 0 204 184">{a(13, "#2a2a2f", 1)}{a(22, c, frac, .14)}{a(13, c, frac)}</svg>'
+def temp(name, note, lo, hi, hitch, c, on): # ring = middle of the recorded range on the 85 C limit's scale
+    return f'<div class="card {"on" if on else ""}" style="{var(c)}"><h2>{name}<em>{note}</em></h2><div class="ring">{ring((lo+hi)/2/85, c)}<div><b>{lo}-{hi}°</b><span>limit 85°</span></div></div><div class="kv">Hitches a minute<b>{hitch}</b></div></div>'
+def bar(name, note, v, top, val, unit, c, mark=None):
+    u = f'<u style="left:calc(4px + (100% - 8px)*{mark/top:.4f})"></u>' if mark else ""
+    return f'<div class="line" style="{var(c)}"><span>{name}<small>{note}</small></span><div class="well"><i style="width:calc((100% - 8px)*{v/top:.4f})"></i>{u}</div><b>{val}<small> {unit}</small></b></div>'
+G3 = 'style="grid-template-columns:repeat(3,1fr)"'; G2 = 'style="grid-template-columns:1fr 1fr"'
+PICS = {
+"temperature": head('<path d="M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0z"/>', "Cooler in games", "Warframe, login scene. Lower is better.", "12 °C", "cooler on Auto")
+  + f'<div class="row" {G3}>' + temp("Stock", "max clocks", 72, 73, "3-4", OFF, 0) + temp("Thor Tuner", "Auto", 60, 61, "4-6", ON, 1) + temp("Thor Tuner", "Max", 64, 66, "2-3", MAX, 0)
+  + '</div><p class="foot">Lowest and highest of separate runs, 6 December 2026. Hitches vary by up to 4 a minute between runs. Stock = AYN High mode. Hitch = a frame over 1.5x the target frame time.</p>',
+"lid-closed": head('<path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11z"/>', "Real sleep", "Average draw with the lid closed and a game left open. Lower is better.", "8x", "less drain")
+  + f'<div class="card on" style="{var(ON)};padding-bottom:24px"><h2>Battery draw</h2>' + bar("No sleep saver", "asleep 2 of 180 s", 300, 300, "~300", "mA", OFF) + bar("Sleep saver", "asleep 3244 of 3256 s", 35, 300, "35", "mA", ON)
+  + '</div><p class="foot">Brawl Stars open. No sleep saver: 180 s run. With it: 54 min run, with the same game still open afterwards.</p>',
+"background-load": head('<path d="M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5"/>', "Smooth with busy apps", "Hitches a minute with 3 busy background processes. Lower is better.", "3-5x", "fewer hitches")
+  + f'<div class="row" {G2}>' + "".join(f'<div class="card on" style="{var(ON)};padding-bottom:24px"><h2>Run {n}</h2>' + bar("Off", "game priority", a, 70, a, "", OFF, 12).replace('class="line" style="', 'class="line" style="grid-template-columns:92px 1fr 48px;gap:14px;') + bar("On", "game priority", b, 70, b, "", ON, 12).replace('class="line" style="', 'class="line" style="grid-template-columns:92px 1fr 48px;gap:14px;') + "</div>" for n, a, b in ((1, 67, 12), (2, 31, 11)))
+  + '</div><p class="foot">White line: 12 a minute, the same game with nothing in the background. With an idle background, both settings measured the same.</p>'}
+def draw(kv):
+    n, h = kv; f = f"{TMP}/{n}.html"; open(f, "w", encoding="utf8").write(f'<!doctype html><meta charset=utf8><style>{CSS}</style><body><div class="stage">{h}</div>')
+    subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--allow-file-access-from-files", f"--user-data-dir={TMP}/c_{n}", "--force-device-scale-factor=2", "--hide-scrollbars", "--default-background-color=00000000", "--window-size=1000,800", "--virtual-time-budget=3000", f"--screenshot={TMP}/{n}.png", "file:///" + f], capture_output=True)
+    m = Image.open(f"{TMP}/{n}.png").convert("RGBA"); m = m.crop(m.getbbox()); m.save(f"{HERE}/{n}.png", optimize=True); return n, m.size
+with ThreadPoolExecutor(3) as ex: print(*ex.map(draw, PICS.items()))

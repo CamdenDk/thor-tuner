@@ -120,19 +120,19 @@ Measured on one AYN Thor (Max, 16 GB) during development in December 2026. Resul
 **Auto** runs about **12 °C cooler** than AYN's max-clock mode with a similar hitch rate. **Max** matches the smoothness of max clocks while still running about **7 °C cooler**.
 
 <div align="center">
-<img src="docs/benchmarks/warframe.png" alt="Warframe login scene: stock max clocks 72 to 73 C with 3 to 4 hitches per minute; Thor Tuner Auto 60 to 61 C with 4 to 6; Thor Tuner Max 64 to 66 C with 2 to 3" width="760">
+<img src="docs/benchmarks/temperature.png" alt="Warframe login scene: stock max clocks 72 to 73 C with 3 to 4 hitches per minute; Thor Tuner Auto 60 to 61 C with 4 to 6; Thor Tuner Max 64 to 66 C with 2 to 3" width="1000">
 </div>
 
 With the lid closed the Thor actually goes to sleep: about **8x less drain**, and the game is still open when you lift the lid.
 
 <div align="center">
-<img src="docs/benchmarks/sleep.png" alt="Lid closed with a game open: about 300 mA without the sleep saver, 35 mA with it" width="760">
+<img src="docs/benchmarks/lid-closed.png" alt="Lid closed with a game open: about 300 mA without the sleep saver, 35 mA with it" width="1000">
 </div>
 
 Game priority keeps the game as smooth as with nothing in the background, even when other apps get busy.
 
 <div align="center">
-<img src="docs/benchmarks/background.png" alt="Hitches per minute with heavy background load: 67 and 31 with game priority off, 12 and 11 with it on; no-load baseline 12" width="760">
+<img src="docs/benchmarks/background-load.png" alt="Hitches per minute with heavy background load: 67 and 31 with game priority off, 12 and 11 with it on; no-load baseline 12" width="1000">
 </div>
 
 <details>
