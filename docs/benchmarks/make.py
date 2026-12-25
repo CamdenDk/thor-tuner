@@ -1,15 +1,16 @@
 # Benchmark charts for the README, drawn from measured values (vault notes, 2026-12-06..07). Output: <name>.html per chart.
 import os, sys
 OUT = sys.argv[1]
-SURF, T1, T2, GRID = "#191919", "#efefef", "#9c9c9c", "#2e2e2e"
-STOCK, AUTO, MAX = "#e76624", "#338ced", "#00a888"
+SURF, T1, T2, GRID = "#151518", "#f4f4f5", "#a1a1aa", "#2a2a2f" # the app's own colours
+STOCK, AUTO, MAX = "#ff9f43", "#6bd6a0", "#f4f4f5"
 FONT = "Inter, 'Segoe UI', system-ui, -apple-system, Arial, sans-serif"
 W = 760
 
 def page(name, h, body):
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{h}" viewBox="0 0 {W} {h}" font-family="{FONT}">' \
-          f'<rect width="{W}" height="{h}" rx="14" fill="{SURF}"/>{body}</svg>'
-    open(f"{OUT}/{name}.html", "w", encoding="utf-8").write(f'<!doctype html><html><body style="margin:0;background:#0d1117">{svg}</body></html>')
+          f'<defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="#1d1d21"/><stop offset="1" stop-color="#0c0c0e"/></linearGradient><radialGradient id="a" cx=".15" cy="0" r=".7"><stop stop-color="#6bd6a0" stop-opacity=".13"/><stop offset="1" stop-color="#6bd6a0" stop-opacity="0"/></radialGradient></defs>' \
+          f'<rect width="{W}" height="{h}" rx="20" fill="url(#g)"/><rect width="{W}" height="{h}" rx="20" fill="url(#a)"/><rect x=".5" y=".5" width="{W-1}" height="{h-1}" rx="19.5" fill="none" stroke="#fff" stroke-opacity=".1"/>{body}</svg>'
+    open(f"{OUT}/{name}.html", "w", encoding="utf-8").write(f'<!doctype html><html><body style="margin:0;background:transparent">{svg}</body></html>')
     open(f"{OUT}/{name}.svg", "w", encoding="utf-8").write(svg)
 
 def t(x, y, s, size=13, col=T2, anchor="start", weight=400):
@@ -39,8 +40,8 @@ b = t(24, 38, "Warframe (login scene): temperature and stutter by mode", 18, T1,
 b += t(24, 60, "Each mark spans the runs recorded for that mode. Lower is better on both.", 13)
 b += legend(24, 88, [(r[0], r[1]) for r in rows])
 for i, r in enumerate(rows): b += t(24, 150 + i * 46 + 4, r[0], 13, T1)
-b += panel(170, 430, 127, 55, 80, [55, 60, 65, 70, 75, 80], "Temperature (°C)", 0, lambda a, c: f"{a}–{c} °C")
-b += panel(500, 700, 127, 0, 8, [0, 2, 4, 6, 8], "Hitches per minute", 1, lambda a, c: f"{a}–{c}")
+b += panel(170, 430, 127, 55, 80, [55, 60, 65, 70, 75, 80], "Temperature (°C)", 0, lambda a, c: f"{a}-{c} °C")
+b += panel(500, 700, 127, 0, 8, [0, 2, 4, 6, 8], "Hitches per minute", 1, lambda a, c: f"{a}-{c}")
 b += t(24, 318, "One AYN Thor, 2026-12-06, separate runs of the same scene. Run-to-run noise is up to 4 hitches/min.", 12)
 b += t(24, 336, "Stock max clocks = AYN High mode (all clusters pinned at max). Hitch = a frame over 1.5x the target frame time.", 12)
 page("warframe", 352, b)
