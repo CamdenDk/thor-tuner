@@ -32,6 +32,7 @@ lid_guard=1
 bottom_blank=1
 bottom_pause=1
 bottom_dash=1
+bottom_apps=1
 bottom_delay=2
 ayn_dash=1
 bottom_keys=1

@@ -32,5 +32,7 @@ public class BlankActivity extends Activity {
         return true; // swallow: nothing underneath gets taps
     }
 
-    @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) { return true; } // never closed by a stray back key, and no beeps
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) { // never closed by a stray back key, and no beeps; but the volume keys always work (they were lost here)
+        int k = e.getKeyCode(); return k != 24 && k != 25 && k != 164 || super.dispatchKeyEvent(e);
+    }
 }

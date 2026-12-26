@@ -31,7 +31,7 @@ Settings live in `/data/adb/thor_tuner/config.prop` (only changed keys; defaults
 | `magisk_modules/thor_tuner/` | The Magisk module: `tt.sh` (main script), `service.sh`, `post-fs-data.sh`, `uninstall.sh`, defaults, audio overlays, fonts, bundled Frosty and AynRamScript, prebuilt `thorgov.dex`, `thordsp.dex`, `ThorTuner.apk` and `ThorConnOverlay.apk` |
 | `nomagisk/` | No Magisk install kit: `thor_tuner_root.sh` (manual install), `thor_tuner_uninstall.sh`, README and an offline `selfcheck.sh`. The installer, boot hook and uninstaller themselves (`install_nomagisk.sh`, `boot_nomagisk.sh`, `uninstall_nomagisk.sh`) live in the module folder, which the app bundles as `assets/payload.tar` |
 | `tuner-app/` | Source for the Thor Tuner app (Java + a single `assets/index.html` UI) |
-| `tools/thorgov/` | Source for the Game Governor / Thor Manager / standby / LED daemon (`ThorGov.java`) |
+| `tools/thorgov/` | Source for the Game Governor / Thor Manager / standby / LED daemon (`ThorGov.java`), Apps and Guide (`Deck.java`), and the panel that shows an app over a DS or 3DS game (`ThorPanel.java`) |
 | `tools/thordsp/` | Source for the speaker DSP daemon (`ThorDsp.java`) |
 | `tools/connoverlay/` | Source for the ConnectivityService wakelock overlay |
 

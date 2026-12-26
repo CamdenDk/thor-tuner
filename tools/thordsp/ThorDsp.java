@@ -17,6 +17,16 @@ public class ThorDsp {
     // | night (5 dB quieter in, mids compressed harder, bass -3: loud parts tamed, speech kept)
     static volatile String preset = "std";
     static float inputGain(float v) { return 14 + 13 * v - (preset.equals("night") ? 5 : 0); }  // v = media volume 0..1
+    // Volume 0 = silence from the speakers, whatever plays: Android mutes only media there, and this effect added its +14 dB to everything else (system and
+    // notification sounds, streams with a lowest step above 0). Only an alarm that is ringing still gets through.
+    static final float SILENT = -200; static volatile boolean silent;
+    static boolean silence(int vol, boolean alarm) { return vol == 0 && !alarm; }
+    static boolean alarmOn(AudioManager am) {
+        try { for (Object c : (List<?>) am.getClass().getMethod("getActivePlaybackConfigurations").invoke(am)) { Object a = c.getClass().getMethod("getAudioAttributes").invoke(c);
+                if ((Integer) a.getClass().getMethod("getUsage").invoke(a) == 4) return true; } } // USAGE_ALARM
+        catch (Throwable t) { if (!alarmErr) { alarmErr = true; System.out.println("alarm check: " + t); } return true; } // can't tell: never swallow an alarm
+        return false; }
+    static boolean alarmErr;
     static float bassPost(float v) { return 3 + 4 * (1 - v) + (preset.equals("bass") ? 4 : preset.equals("voice") ? -2 : preset.equals("night") ? -3 : 0); }
     static MbcBand mid() { boolean n = preset.equals("night"); return new MbcBand(true, 4000, 5, 150, n ? 5f : 3f, n ? -24 : -18, 6, -90, 1, 0, preset.equals("voice") ? 6 : 3); } // loudness compensation: more bass at low volume, where ears lose it first
     // Wayfinder speaker correction curve (Hz, dB), interpolated on log frequency.
@@ -60,7 +70,7 @@ public class ThorDsp {
     static MbcBand bass(float v) { return new MbcBand(true, 250, 20, 250, 4f, -20, 6, -90, 1, 0, bassPost(v)); } // firm + slow: bass can't drive the limiter
 
     static void tune(DynamicsProcessing dp, float v) {
-        dp.setInputGainAllChannelsTo(inputGain(v));
+        dp.setInputGainAllChannelsTo(silent ? SILENT : inputGain(v));
         dp.setMbcBandAllChannelsTo(0, bass(v));
         dp.setMbcBandAllChannelsTo(1, mid());
     }
@@ -75,6 +85,7 @@ public class ThorDsp {
             if (Math.abs(gainAt(200) + 4) > 0.01 || Math.abs(gainAt(10) + 32) > 0.01 || Math.abs(gainAt(20000) + 3) > 0.01
                     || gainAt(1000) > -17 || gainAt(1000) < -18.5) throw new AssertionError("curve " + gainAt(1000));
             if (inputGain(0) != 14 || inputGain(1) != 27 || bassPost(0) != 7 || bassPost(1) != 3) throw new AssertionError("volume tracking");
+            if (!silence(0, false) || silence(0, true) || silence(1, false)) throw new AssertionError("silence at 0");
             preset = "bass"; if (bassPost(1) != 7) throw new AssertionError("bass preset");
             preset = "night"; if (inputGain(1) != 22 || bassPost(1) != 0) throw new AssertionError("night preset"); preset = "std";
             if (retryMs(0) != 0 || retryMs(1) != 2000 || retryMs(4) != 16000 || retryMs(50) != 30000) throw new AssertionError("retry backoff");
@@ -122,6 +133,7 @@ public class ThorDsp {
                 System.out.println(System.currentTimeMillis() + " off (external output)");
             }
             int vol = am.getStreamVolume(3); // STREAM_MUSIC
+            boolean si = vol == 0 && silence(vol, alarmOn(am)); if (si != silent) { silent = si; lastVol = -1; System.out.println(si ? "volume 0: speakers silent" : "sound on"); }
             if (dp != null && vol != lastVol) try { tune(dp, vol / (float) am.getStreamMaxVolume(3)); lastVol = vol; System.out.println("vol " + vol); } catch (Throwable t) { System.out.println("tune failed: " + t); lastVol = vol; } // retried at the next volume change or recreate, not every loop
             synchronized (wake) { if (!kicked) wake.wait(volEvents ? 1000 : 300); kicked = false; }
         }

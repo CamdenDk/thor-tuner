@@ -30,8 +30,9 @@ grid = lambda n, items: f'<div class="stage"><div class="g" style="grid-template
 
 shot("app", grid(2, [("app-home.png", "Home", "Live state, gauges and charts"), ("app-performance-2.png", "Performance", "Autopilot, fan and heat"), ("app-theme.png", "System theme", "Ten colour sets for the whole Thor"), ("app-system.png", "System", "Everyday Android settings in one place")]), 1000, 900, "app-2.png")
 shot("more", grid(3, [("app-display.png", "Display", "Bottom screen, stick lights"), ("app-controls.png", "Controls", "Buttons, AYN button, keyboard"), ("app-battery.png", "Battery", "Sleep, doze, screen off"), ("app-network.png", "Network", "Low-latency Wi-Fi"), ("app-storage.png", "Storage", "Speed, cleaning, compiling"), ("app-privacy.png", "Privacy", "Google services")]), 1000, 800, "app-more.png")
-shot("man", grid(3, [("manager-monitor.png", "Monitor", "Live stats and what it is doing"), ("manager-performance.png", "Performance", "Frame rate, clocks, resolution"), ("manager-display.png", "Display", "Brightness, HDR, 20 filters"), ("manager-lights.png", "Lights", "Stick lights for this game"), ("manager-controls.png", "Controls", "Layout, turbo, gyro, crosshair"), ("manager-power.png", "Power", "Fan, power limit, cores")]), 1000, 1000, "manager.png")
+shot("man", grid(3, [("manager-monitor-2.png", "Monitor", "Live stats and what it is doing"), ("manager-performance.png", "Performance", "Frame rate, clocks, resolution"), ("manager-display.png", "Display", "Brightness, HDR, 20 filters"), ("manager-lights.png", "Lights", "Stick lights for this game"), ("manager-controls.png", "Controls", "Layout, turbo, gyro, crosshair"), ("manager-power.png", "Power", "Fan, power limit, cores")]), 1000, 1000, "manager-2.png")
 shot("load", '<div class="stage"><div class="g" style="grid-template-columns:558px 361px;gap:22px 25px">' + fig("app-performance-2.png", "Smart loading", "On by default, under Performance") + fig("manager-loading.png", "While a game loads", "Every limit open, shown in Thor Manager") + "</div></div>", 1000, 480, "loading.png")
+shot("guide", grid(3, [("manager-guide.png", "Written", "Steam guides, StrategyWiki, IGN, GameFAQs"), ("manager-guide-videos.png", "Videos", "Opened in your YouTube app"), ("manager-guide-open.png", "One tap later", "Everything else in your own browser")]), 1000, 460, "guide.png")
 shot("stats", '<div class="stage" style="padding:20px"><div class="stats">' + "".join(f"<div class=st><b>{a}</b><i>{b}</i><p>{c}</p></div>" for a, b, c in [
     ("12 °C", "cooler in games", "Warframe, Auto against AYN's max clocks"), ("8x", "less drain asleep", "35 mA with the lid closed, game still open"),
     ("3-5x", "fewer hitches", "with busy background apps, over two runs"), ("2.9 GB", "free for the GPU", "Dolphin with RAM boost, 136 MB without")]) + "</div></div>", 1000, 400, "stats.png")
@@ -39,8 +40,8 @@ DL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2
 shot("b1", f'<div class="btn pri">{DL}<div><b>Download the app</b><span>Stock Thor, no root. One APK.</span></div></div>', 420, 120, "btn-apk.png")
 shot("b2", f'<div class="btn sec">{DL}<div><b>Magisk module</b><span>For Thors that already use Magisk.</span></div></div>', 420, 120, "btn-magisk.png")
 
-def gif(name, screens, caps, h, dur, fps, clips): # screens: (x, y, w, h) at 1x on a 1000 px stage; clips: (file, start, speed)
-    html = f'<div class="stage" style="height:{h}px">' + "".join(f'<div class="scr" style="position:absolute;left:{x}px;top:{y}px;width:{w}px;height:{q}px"></div><figcaption style="position:absolute;left:{x}px;top:{y+q}px;width:{w}px">{t}<small>{d}</small></figcaption>' for (x, y, w, q), (t, d) in zip(screens, caps)) + "</div>"
+def gif(name, screens, caps, h, dur, fps, clips, extra=""): # screens: (x, y, w, h) at 1x on a 1000 px stage; clips: (file, start, speed)
+    html = f'<div class="stage" style="height:{h}px">' + "".join(f'<div class="scr" style="position:absolute;left:{x}px;top:{y}px;width:{w}px;height:{q}px"></div><figcaption style="position:absolute;left:{x}px;top:{y+q}px;width:{w}px">{t}<small>{d}</small></figcaption>' for (x, y, w, q), (t, d) in zip(screens, caps)) + extra + "</div>"
     m = shot(name, html, 1000, h + 20)
     bg = Image.new("RGBA", m.size, (13, 17, 23, 255)); bg.alpha_composite(m); m = bg; h0 = Image.new("L", m.size, 255); d = ImageDraw.Draw(h0) # opaque (GitHub's dark page behind the corners): with transparency every GIF frame is stored whole, 28 MB
     for x, y, w, q in screens: d.rounded_rectangle((2*x, 2*y, 2*(x+w)-1, 2*(y+q)-1), 26, fill=0)
@@ -53,7 +54,10 @@ def gif(name, screens, caps, h, dur, fps, clips): # screens: (x, y, w, h) at 1x 
     fl += f"[c{n}][{n}:v]overlay=0:0,split[a][b];[a]palettegen=max_colors=128:reserve_transparent=0:stats_mode=full[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle"
     subprocess.run(cmd + ["-filter_complex", fl, "-t", str(dur), f"{ROOT}/docs/design/{name}.gif"], check=True)
 
-if REC:
+if REC and os.path.exists(REC + "/a1.mp4"): # game on top, Guide and Apps below
+    gif("apps", [(30, 131, 478, 269), (530, 30, 440, 370)], [("Your game", "Keeps running and keeps the controls"), ("Guide and Apps", "On the bottom screen, a tap away")], 482, 13.4, 10, [("a1.mp4", 0, 0), ("a2.mp4", 0, 0)],
+        '<div style="position:absolute;left:32px;top:40px;width:470px"><b style="font-size:31px;font-weight:760;letter-spacing:-.03em">Stuck? Keep playing.</b><p style="margin-top:7px;font-size:15px;color:#a1a1aa">Guides and apps open under the game.</p></div>')
+if REC and os.path.exists(REC + "/h1.mp4"):
     gif("hero", [(30, 30, 558, 314), (609, 30, 361, 314)], [("Thor Tuner", "The app, on the top screen"), ("The remote", "The bottom screen follows, always in sync")], 412, 17.5, 10, [("h1.mp4", 1, 0), ("h2.mp4", 1, 0)])
     gif("manager", [(30, 30, 460, 400), (510, 30, 460, 400)], [("Thor Manager", "Live stats and settings for the game you are in"), ("Top screen views", "Parts of the top screen, live and playable")], 498, 15.5, 10, [("tabs.mp4", 0, 0), ("viewsonly.mp4", 0, 2)])
 for f in sorted(os.listdir(ROOT + "/docs/design")): print(os.path.getsize(f"{ROOT}/docs/design/{f}") // 1024, "KB", f)

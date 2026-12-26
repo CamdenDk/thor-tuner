@@ -329,14 +329,15 @@ public class ThorGov {
         try {
             Object comp = c.getField("topActivity").get(t);
             if (!String.valueOf(comp.getClass().getMethod("getClassName").invoke(comp)).endsWith("EmulatorActivity")) { mdPlay = null; mdId = null; mdMt = 0; return null; } // ROM list = the app
+            int tk = c.getField("taskId").getInt(t); if (tk != mdTask) { mdTask = tk; mdPlay = null; mdId = null; mdMt = 0; mdSince = System.currentTimeMillis(); } // started again without its ROM list in between: not the game from before
             File f = new File("/data/data/" + pkg + "/files/rom_data.json"); long mt = f.lastModified();
             if (mt != mdMt) { mdMt = mt; Map<String, Long> now = new HashMap<>(); // visibleTop runs every tick: parse only when the file changes
-                mdId = mdPick(new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8"), mdPlay, now, mdId, System.currentTimeMillis()); mdPlay = now; }
+                mdId = mdPick(new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8"), mdPlay, now, mdId, mdSince + 165000); mdPlay = now; }
             if (mdId != null) idTitle = mdId;
             return mdId;
         } catch (Throwable e) { return null; }
     }
-    static Map<String, Long> mdPlay; static String mdId; static long mdMt;
+    static Map<String, Long> mdPlay; static String mdId; static long mdMt, mdSince; static int mdTask = -1;
     static String mdPick(String json, Map<String, Long> prev, Map<String, Long> out, String cur, long now) { // rom_data.json -> the running game's name
         java.text.SimpleDateFormat df = new java.text.SimpleDateFormat("MMM d, yyyy h:mm:ss a", Locale.US);
         String best = null, grew = null; long bestAt = 0;
@@ -470,6 +471,7 @@ public class ThorGov {
                 Class<?>[] pt = getTasksM.getParameterTypes(); getTasksA = new Object[pt.length];
                 for (int i = 0; i < pt.length; i++) getTasksA[i] = pt[i] == int.class ? (Object) (i == 0 ? 20 : -1) : (Object) false; // (maxNum, .., .., displayId=-1 all)
             }
+            int stray = -1; String pp = null, pc = null;
             for (Object t : (List<?>) getTasksM.invoke(atm, getTasksA)) {
                 Class<?> c = t.getClass();
                 if (!c.getField("isVisible").getBoolean(t)) continue;
@@ -479,13 +481,35 @@ public class ThorGov {
                 String pkg = (String) comp.getClass().getMethod("getPackageName").invoke(comp);
                 String cls = String.valueOf(comp.getClass().getMethod("getClassName").invoke(comp));
                 if (PN.equals(pkg) && cls.endsWith(".GameActivity")) pn = pnPlaying = true; // before gameId below reads it
+                if (disp > 0 && disp == Deck.vd) { if (Deck.panelOn && pp == null) { pp = pkg; pc = cls; } continue; } // the app in Deck's panel: what the bottom screen shows
                 int slot = disp == 0 ? 0 : 1;
+                if (slot == 0 && ownBlank(pkg, cls)) { stray = c.getField("taskId").getInt(t); continue; } // Thor Manager's own black screen on the top display (screens swapped, a launch that went astray): never the app you are using
                 if (r[slot] == null) { r[slot] = pkg; cl[slot] = cls; if (slot == 0) { topTaskId = c.getField("taskId").getInt(t); topGame = isHome(pkg) ? null : gameId(t, c, pkg); topTitle = topGame == null ? null : idTitle; } } // most recent first; home/launcher has no game
             }
-            pnPlaying = pn; visPkg[0] = r[0]; visPkg[1] = r[1]; visCls[0] = cl[0]; visCls[1] = cl[1];
+            if (pp != null) { r[1] = pp; cl[1] = pc; }
+            strayBlank = stray; pnPlaying = pn; visPkg[0] = r[0]; visPkg[1] = r[1]; visCls[0] = cl[0]; visCls[1] = cl[1];
         } catch (Throwable e) { }
         return r;
     }
+
+    // Thor Manager is never the game (v6.2). Its window belongs to this daemon and is no task, but its black activity and the Thor Tuner app are ones.
+    static volatile int strayBlank = -1; static long topMissAt, strayAt;
+    static boolean ownBlank(String pkg, String cls) { return BLANK_PKG.equals(pkg) && cls != null && cls.endsWith(".BlankActivity"); }
+    static boolean ownAppBelow() { return BLANK_PKG.equals(visPkg[1]) && !ownBlank(visPkg[1], visCls[1]); } // the Thor Tuner app opened on the bottom screen: in use, not an empty screen
+    /** No app visible on the top screen for a moment (Android is moving tasks, or our own black screen is over the game) doesn't mean the game was left:
+     *  the last app counts for up to 3 s more. It ended the session, and with it the game's clocks and settings. */
+    static String[] steady(String[] now, String[] was, long ms, boolean gameGone) {
+        if (now[0] != null || was[0] == null || gameGone) { topMissAt = 0; return now; }
+        if (topMissAt == 0) { topMissAt = ms; log("nothing visible on the top screen: " + was[0] + " still counts"); }
+        if (ms - topMissAt < 3000) now[0] = was[0]; return now;
+    }
+    static void dropStray(long ms) { // our black screen belongs on the bottom display only
+        int id = strayBlank; if (id < 0 || ms - strayAt < 2000) return; strayAt = ms; log("Thor Manager's black screen was on the top screen: removed");
+        new Thread(() -> { try { atm.getClass().getMethod("removeTask", int.class).invoke(atm, id); } catch (Throwable t) { log("black screen: " + t); } }, "stray").start();
+    }
+    /** The apps that may get the session: the game on the top screen comes first, one on the bottom screen only counts when the top one shows no game. */
+    static Set<String> candidates(String top, String bot) {
+        Set<String> c = new HashSet<>(); if (!isHome(top) && !hands.contains(top) && gameLike(top)) c.add(top); else if (!isHome(bot) && !hands.contains(bot) && gameLike(bot)) c.add(bot); return c; }
 
     // ---------------- frame timing
     static final Pattern LAYER = Pattern.compile("^(?:SurfaceView\\[)?([a-zA-Z][\\w.]*)/[^#]*?(?:\\]\\(BLAST\\))?#\\d+$");
@@ -825,7 +849,21 @@ public class ThorGov {
     static final int AUTO = 1; // reqHz/userHz value for Auto
     // Thor Manager sliders (game settings tab): top screen brightness (system screen_brightness 0-255, manual mode) and media
     // volume (STREAM_MUSIC). Set from the touch thread, applied in tick() so binder/shell calls never block the UI.
-    static volatile int reqBri = -1, reqVol = -1, reqSat = -1;
+    static volatile int reqBri = -1, reqVol = -1, reqSat = -1; static final Object slLock = new Object(); // a finger's last value written between the loop's read and its reset was lost (slider at 0, sound at 1)
+    static void slReq(int i, int v) { synchronized (slLock) { if (i == 0) reqBri = v; else if (i == 1) reqVol = v; else reqSat = v; } }
+    static int[] slTake() { synchronized (slLock) { int[] r = {reqBri, reqVol, reqSat}; reqBri = reqVol = reqSat = -1; return r; } }
+    // Volume keys that land on one of our own windows (pause screen, the bottom screen's focus holder). Android's default handling needs a media
+    // service this process doesn't have: it threw, and the press was lost while the sound played on (2026-12-26)
+    static final java.util.concurrent.ExecutorService volEx = Deck.pool("volkeys"); static boolean volLogged;
+    static int volDir(int key) { return key == 24 ? 1 : key == 25 ? -1 : key == 164 ? 101 : 0; } // raise, lower, toggle mute
+    static boolean volKey(android.view.KeyEvent e) {
+        int d = volDir(e.getKeyCode()); if (d == 0) return false; if (e.getAction() != 0) return true;
+        volEx.execute(() -> { try { Object am = audioMgr(); am.getClass().getMethod("adjustStreamVolume", int.class, int.class, int.class).invoke(am, 3, d, 1); if (!volLogged) { volLogged = true; log("volume key on Thor Manager's window: volume " + volGet(false)); } } // 1 = show Android's slider
+            catch (Throwable t) { log("volume key: " + (t.getCause() != null ? t.getCause() : t)); int v = volGet(false); if (v >= 0) volSet(d == 101 ? 0 : Math.max(0, Math.min(volGet(true), v + d))); } });
+        return true; }
+    /** Silence stays silence: a volume put back or applied by itself never turns the sound on again after you turned it all the way down.
+     *  now = the volume this moment, saved = the game's own (-1 none), pre = from before the game. -1 = leave it. */
+    static int volAuto(boolean start, int now, long saved, long pre) { if (saved < 0) return -1; if (start) return now == 0 && saved > 0 ? -1 : (int) saved; return pre < 0 || now == 0 && saved > 0 ? -1 : (int) pre; }
     // saturation (both screens, SurfaceFlinger color saturation): % where 100 = neutral; Android starts at persist.sys.sf.color_saturation
     static int satDef() { try { return (int) Math.round(Double.parseDouble(sh("getprop persist.sys.sf.color_saturation")) * 100); } catch (Exception e) { return 100; } }
     static int satCur = -1;
@@ -841,12 +879,12 @@ public class ThorGov {
         // kept in gov.state too: a daemon that dies mid-game puts these back at its next start (memory only = the game's values stayed)
         state.setProperty("slpre", pkg + " " + String.join(" ", preVals) + " " + (preBriMode == null ? "-" : preBriMode)); save(state, D + "/gov.state");
         boolean any = false; for (String k : SLK) any |= user.getProperty(pkg + "." + k) != null; if (!any) return;
-        for (int i = 0; i < 3; i++) { long v = num(user.getProperty(pkg + "." + SLK[i]), -1); if (v >= 0) try { slApply(i, (int) v); } catch (Throwable t) { log(SLK[i] + " restore: " + t); } }
+        for (int i = 0; i < 3; i++) { long v = num(user.getProperty(pkg + "." + SLK[i]), -1); if (i == 1 && v >= 0 && (v = volAuto(true, volGet(false), v, -1)) < 0) log("the sound is all the way down: " + pkg + "'s own volume not applied"); if (v >= 0) try { slApply(i, (int) v); } catch (Throwable t) { log(SLK[i] + " restore: " + t); } }
         log(pkg + " screen/sound: " + user.getProperty(pkg + ".bri", "-") + " bri, " + user.getProperty(pkg + ".vol", "-") + " vol, " + user.getProperty(pkg + ".sat", "-") + "% sat");
     }
     static void slEnd(String pkg) {
         if (preVals == null) return;
-        for (int i = 0; i < 3; i++) { long v = num(preVals[i], -1); if (v >= 0 && user.getProperty(pkg + "." + SLK[i]) != null) try { slApply(i, (int) v); } catch (Throwable t) { log(SLK[i] + " restore: " + t); } }
+        for (int i = 0; i < 3; i++) { long v = num(preVals[i], -1); if (i == 1) v = volAuto(false, volGet(false), num(user.getProperty(pkg + ".vol"), -1), v); if (v >= 0 && user.getProperty(pkg + "." + SLK[i]) != null) try { slApply(i, (int) v); } catch (Throwable t) { log(SLK[i] + " restore: " + t); } }
         if (preBriMode != null && !preBriMode.equals(getSys("screen_brightness_mode")) && user.getProperty(pkg + ".bri") != null) putSys("screen_brightness_mode", preBriMode);
         preVals = null; preBriMode = null; if (state.remove("slpre") != null) save(state, D + "/gov.state");
     }
@@ -2193,7 +2231,7 @@ public class ThorGov {
             System.out.println("hz without settings ok");
             { String k = sKey + "@" + curHz, was = learn.getProperty(k), wb = learn.getProperty(sKey + ".bound"); learn.setProperty(k, "keep"); learn.setProperty(sKey + ".bound", "keep"); stalled = true; saveCaps(); stalled = false;
               if (!"keep".equals(learn.getProperty(k)) || !"keep".equals(learn.getProperty(sKey + ".bound"))) throw new AssertionError("learned from a stall"); if (was == null) learn.remove(k); else learn.setProperty(k, was); if (wb == null) learn.remove(sKey + ".bound"); else learn.setProperty(sKey + ".bound", wb);
-              if (afterStall(100000, 0) || afterStall(100000, 99000) || !afterStall(100000, 90000)) throw new AssertionError("stall"); System.out.println("stall ok"); } }
+              if (afterStall(100000, 0) || afterStall(100000, 99000) || !afterStall(100000, 90000)) throw new AssertionError("stall"); System.out.println("stall ok"); Deck.selfTest(); topTest(); } }
           for (int i = 0; i < bc0.length; i++) doms.get(i).cap = bc0[i]; boostFor = null; lastTopApp = null;
           if (pagedIn("1234") != 2468 || pagedIn(null) != -1 || new File("/proc/vmstat").exists() && pagedIn(grepLine("/proc/vmstat", "pgpgin ")) <= 0) throw new AssertionError("paged in"); }
         cfg.put("core_park", "0"); pr.park = 0; raised.clear();
@@ -2750,15 +2788,26 @@ public class ThorGov {
         for (int k = 0; k < 2; k++) write0(LEDF[k] + "enable", onNow ? (k < en.length ? en[k].trim() : "1") : "0");
         ledsOff = !onNow; if (onNow) { ledDark = false; for (int k = 0; k < 2; k++) { ambW[k] = new int[]{-1, -1, -1}; led2W[k][0] = -1; } } /* light engine re-applies "off" mode and rewrites the colour at once (the enable toggle can reset it) */
     }
+    /** What Android wants on the bottom panel now (its own brightness for that display, through the panel's curve), -1 = unknown. The panel itself can't be asked:
+     *  after a restart during heat it still held our dimmed value, which then passed for your brightness and stayed (24% light, 2026-12-26). */
+    static long botSys = -1, botSysAt, botOffAt;
+    static long botAndroid() {
+        if (testing || quiet || ctx == null) return -1; long n = System.currentTimeMillis(); if (n - botSysAt < 1000 && botSysAt > 0) return botSys; botSysAt = n; botSys = -1;
+        try { int id = bottomDisplay(); if (id < 0) return -1; Object dm = ctx.getClass().getMethod("getSystemService", String.class).invoke(ctx, "display"); float f = Float.NaN;
+            try { Object d = dm.getClass().getMethod("getDisplay", int.class).invoke(dm, id), bi = d.getClass().getMethod("getBrightnessInfo").invoke(d); f = bi.getClass().getField("adjustedBrightness").getFloat(bi); } catch (Throwable t) { } // with Android's own dimming before the screen goes off
+            if (!(f > 0 && f <= 1)) f = (Float) dm.getClass().getMethod("getBrightness", int.class).invoke(dm, id);
+            if (f > 0 && f <= 1) botSys = toRaw(f * 255); } catch (Throwable t) { }
+        return botSys; }
+    static boolean botWrong(long cur, long sys) { return sys > 0 && Math.abs(cur - sys) > 8 + sys * 0.03; }
     static synchronized void dimPanel(int i, String path) { // tick (heat) and the HDR thread (12 Hz)
         String key = i == 0 ? "bl0" : "blh1";
         long cur = num(read(path), -1); if (cur <= 0) return;
         // bottom at Thor Manager's own dim level: that's its brightness, leave it (it restores bl1 itself)
         if (i == 1 && (cur == BL_LOW || dash != null && dash.dim)) return; // our last write is kept: Thor Manager puts that value back, so it still reads as ours
-        long bw = i == 1 ? botRaw(1) : -1; boolean unforce = i == 1 && bw < 0 && botPre > 0; // bottom slider set (or joined) / just cleared
+        long bw = i == 1 ? botRaw(1) : -1, sys = i == 1 && bw < 0 ? botAndroid() : -1; boolean unforce = i == 1 && bw < 0 && botPre > 0; // bottom slider set (or joined) / just cleared
         if (bw > 0) { if (botPre < 0) botPre = blW[1] < 0 ? cur : blB[1]; blB[1] = bw; } // the bottom slider is the base; the brightness from before is kept for later
-        else if (unforce) { blB[1] = botPre; botPre = -1; }
-        else if (blW[i] < 0 || cur != blW[i]) blB[i] = cur; // not our value: the brightness you (or auto brightness) set
+        else if (unforce) { blB[1] = sys > 0 ? sys : botPre; botPre = -1; }
+        else if (blW[i] < 0 || cur != blW[i]) blB[i] = sys > 0 ? sys : cur; // not our value: the brightness you (or auto brightness) set
         double gain = heatDim * autoDim() * (i == 0 ? hdrRho : 1); // top panel: HDR headroom on top of your brightness (HDR ramps out when hot)
         if (Math.abs(gain - 1) > 0.002 || bw > 0) {
             if (blW[i] < 0 && bw < 0) { state.setProperty(key, String.valueOf(blB[i])); save(state, D + "/gov.state"); }
@@ -2768,6 +2817,9 @@ public class ThorGov {
         } else if (blW[i] >= 0 || unforce) { // cooled / boost off / bottom slider cleared: back to the brightness it had
             write(path, blB[i]); blW[i] = -1; state.remove(key); save(state, D + "/gov.state"); if (i == 0) hdrEff = 1;
         } else if (i == 0) hdrEff = 1;
+        else if (!botWrong(cur, sys)) botOffAt = 0; // nothing dimmed: the panel must show Android's brightness
+        else if (botOffAt == 0) botOffAt = System.currentTimeMillis();
+        else if (System.currentTimeMillis() - botOffAt > 3000) { botOffAt = 0; write(path, sys); log("bottom screen was stuck at " + cur + " of 4095: back to your brightness, " + sys); }
     }
 
 
@@ -3081,7 +3133,7 @@ public class ThorGov {
             pt.setTextSize(30 * s); pt.setColor(0xFF8A8A8A); pt.setAlpha((int) (255 * Face.seg(k, 0.6f, 1f) * fo));
             String b = light ? "Resumes when you leave Game settings" : "Press Start, or Resume on the bottom screen"; c.drawText(b, cx - pt.measureText(b) / 2, Hh - 90 * s, pt); pt.setAlpha(255);
         }
-        @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) { if (e.getKeyCode() == 108) { if (e.getAction() == 0) startDown = true; else if (startDown) { startDown = false; requestPause(false, "Start button"); } } return true; } // a Start already held when the pause came doesn't count; no key reaches the frozen game
+        @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) { if (volKey(e)) return true; if (e.getKeyCode() == 108) { if (e.getAction() == 0) startDown = true; else if (startDown) { startDown = false; requestPause(false, "Start button"); } } return true; } // a Start already held when the pause came doesn't count; no key reaches the frozen game
         @Override public boolean onTouchEvent(android.view.MotionEvent e) { return true; } // absorbed
     }
     // ---- Screenshot (top screen) to Pictures/Screenshots, and instant replay: 20 s screen recordings in a ring of two (720p, hardware
@@ -3324,7 +3376,8 @@ public class ThorGov {
     static float vCover(float[][] d, float W, float H) { int in = 0, n = 0; for (int i = 0; i < 32; i++) for (int j = 0; j < 28; j++) { float x = (i + 0.5f) * W / 32, y = (j + 0.5f) * H / 28; n++; for (float[] r : d) if (x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]) { in++; break; } } return in / (float) n; } // share of the screen under views
     static Method tObtain, tDisp, tRecycle, tInject; static Object tIm;
     // the bottom-screen touch replayed on the top screen (display 0) at the matching spot: every pointer, same action and times, so taps, holds, drags and pinches work
-    static void injectTop(android.view.MotionEvent e, float[] m) {
+    static void injectTop(android.view.MotionEvent e, float[] m) { inject(e, m, 0, topW, topH); }
+    static void inject(android.view.MotionEvent e, float[] m, int disp, int tw, int th) {
         try {
             if (tObtain == null) { if (pcC == null) { pcC = Class.forName("android.view.MotionEvent$PointerCoords"); ppC = Class.forName("android.view.MotionEvent$PointerProperties"); }
                 Class<?> me = Class.forName("android.view.MotionEvent");
@@ -3335,11 +3388,11 @@ public class ThorGov {
             int n = Math.min(10, e.getPointerCount()); Object pa = java.lang.reflect.Array.newInstance(pcC, n), ra = java.lang.reflect.Array.newInstance(ppC, n);
             for (int i = 0; i < n; i++) { Object pc = pcC.newInstance(), pp = ppC.newInstance();
                 ppC.getField("id").setInt(pp, e.getPointerId(i)); ppC.getField("toolType").setInt(pp, 1); // TOOL_TYPE_FINGER
-                pcC.getField("x").setFloat(pc, vTopX(m, e.getX(i), topW)); pcC.getField("y").setFloat(pc, vTopY(m, e.getY(i), topH));
+                pcC.getField("x").setFloat(pc, vTopX(m, e.getX(i), tw)); pcC.getField("y").setFloat(pc, vTopY(m, e.getY(i), th));
                 pcC.getField("pressure").setFloat(pc, 1f); pcC.getField("size").setFloat(pc, 1f);
                 java.lang.reflect.Array.set(pa, i, pc); java.lang.reflect.Array.set(ra, i, pp); }
             Object ev = tObtain.invoke(null, e.getDownTime(), e.getEventTime(), e.getAction(), n, ra, pa, 0, 0, 1f, 1f, 0, 0, 0x1002, 0); // SOURCE_TOUCHSCREEN
-            tDisp.invoke(ev, 0); tInject.invoke(tIm, ev, 0); tRecycle.invoke(ev); // async: the UI thread never waits on the game
+            tDisp.invoke(ev, disp); tInject.invoke(tIm, ev, 0); tRecycle.invoke(ev); // async: the UI thread never waits on the game
         } catch (Throwable t) { log("views touch: " + (t instanceof InvocationTargetException ? t.getCause() : t)); }
     }
     static List<float[]> vParse(String v) {
@@ -3538,6 +3591,7 @@ public class ThorGov {
         learn.setProperty(sPkg + ".dis_s", String.valueOf(num(learn.getProperty(sPkg + ".dis_s"), 0) + Math.round(sessDis)));
         save(learn, D + "/gov_learn.prop");
     }
+    static volatile String demoApps = ""; // package names in that file: the Apps page shows only these
     static volatile boolean demo; // `touch /dev/tt_demo` = pictures for the README: no playtime, a neutral clock and date; delete the file to end it
     static Date now() { return demo ? new Date(126, 0, 1, 10, 10) : new Date(); }
     static String played(String pkg) {
@@ -3923,7 +3977,7 @@ public class ThorGov {
     }
     static void kbSet(boolean up) {
         if (up == kbUp) return; kbUp = up; log(up ? "keyboard up: Thor Manager hidden" : "keyboard down");
-        ui.post(() -> { int v = up ? 4 : 0; Dash d = dash; if (d != null) d.setVisibility(v); if (blankView != null) blankView.setVisibility(v); });
+        ui.post(() -> { int v = up ? 4 : 0; Deck.kb(up); Dash d = dash; if (d != null) d.setVisibility(v); if (blankView != null) blankView.setVisibility(v); });
     }
     static volatile String blankFor; static final Set<String> recovered = new HashSet<>();
     static long blankSince; static String bottomState = "on";
@@ -3945,7 +3999,7 @@ public class ThorGov {
     static int bottomDisplay() {
         try {
             Object dm = ctx.getClass().getMethod("getSystemService", String.class).invoke(ctx, "display");
-            for (Object d : (Object[]) dm.getClass().getMethod("getDisplays").invoke(dm)) { int id = (Integer) d.getClass().getMethod("getDisplayId").invoke(d); if (id != 0) return id; }
+            for (Object d : (Object[]) dm.getClass().getMethod("getDisplays").invoke(dm)) { int id = (Integer) d.getClass().getMethod("getDisplayId").invoke(d); if (id != 0 && id != Deck.vd) return id; }
         } catch (Throwable t) { }
         return -1;
     }
@@ -3953,9 +4007,9 @@ public class ThorGov {
     // the bottom display makes that display the focused one before any window there can take focus. A game that turns on mouse capture in
     // that gap (DroidDeck while Megabonk loads) aborts system_server: the whole Thor restarts. So a see-through 1 px window holds the bottom
     // display's focus over every change and there is never a gap. It goes again once focus settled: a game's own bottom window must get keys.
-    static View guardV; static WindowManager guardWm; static volatile long guardUntil; static Object inputSvc;
+    static View guardV; static int guardDisp; static WindowManager guardWm; static volatile long guardUntil; static Object inputSvc;
     static final Runnable guardOff = new Runnable() { public void run() {
-        long left = guardUntil - System.currentTimeMillis(); if (left > 0) { ui.postDelayed(this, left); return; }
+        long left = guardUntil - System.currentTimeMillis(); if (left > 0) { ui.postDelayed(this, Math.min(left, 150)); return; } // in short steps: guardUntil is brought forward once the focus settled (it slept the whole 8 s: no keyboard on the bottom screen that long)
         View v = guardV; guardV = null; if (v != null) try { guardWm.removeView(v); } catch (Throwable t) { }
     } };
     // the display has a window that can take focus (dumpsys input, FocusedWindows section)
@@ -3969,11 +4023,11 @@ public class ThorGov {
         guardUntil = Math.max(guardUntil, System.currentTimeMillis() + ms);
         Runnable add = () -> {
             ui.removeCallbacks(guardOff); ui.postDelayed(guardOff, 50); // it re-posts itself until guardUntil
-            if (guardV != null) return;
+            if (guardV != null) { if (guardDisp == disp) return; try { guardWm.removeView(guardV); } catch (Throwable t) { } guardV = null; } // it holds one display at a time
             try {
-                Object[] bw = displayWin(disp); View v = new View((android.content.Context) bw[0]);
+                Object[] bw = displayWin(disp); View v = new View((android.content.Context) bw[0]) { @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) { volKey(e); return true; } }; // other keys: nothing to do here
                 WindowManager.LayoutParams lp = new WindowManager.LayoutParams(1, 1, 2024, 16 | 32 | 256 | 512 | 0x20000, -3); // focusable, no touches, never a keyboard target
-                lp.gravity = 48 | 3; lp.setTitle("ThorTunerFocus"); guardWm = (WindowManager) bw[1]; guardWm.addView(v, lp); guardV = v;
+                lp.gravity = 48 | 3; lp.setTitle("ThorTunerFocus"); guardWm = (WindowManager) bw[1]; guardWm.addView(v, lp); guardV = v; guardDisp = disp;
             } catch (Throwable t) { log("focus guard failed: " + t); }
         };
         if (Looper.myLooper() == Looper.getMainLooper()) { add.run(); return guardV != null; }
@@ -3992,6 +4046,7 @@ public class ThorGov {
                 for (int i = 0; i < 15; i++) {
                     try { Thread.sleep(200); } catch (InterruptedException e) { return; }
                     if (BLANK_PKG.equals(visibleTop()[1])) {
+                        if (blankFor == null && !dashOn) { removeBlankTask(); log("the black screen came too late: removed"); return; } // the app was left while it started: it stayed on the bottom screen for good
                         blankShownAt = System.currentTimeMillis(); blankIsActivity = true;
                         // starting it made the bottom display the focused one (its window can't take focus): gamepad keys would go nowhere
                         if (refocus) refocusGame(); else try { Thread.sleep(700); } catch (InterruptedException e) { }
@@ -4030,9 +4085,13 @@ public class ThorGov {
     }
     static final Pattern DISP_ID = Pattern.compile("mDisplayId=(\\d+)");
     static boolean usesOtherDisplay(String pkg) { // a Presentation / second window of the app on the bottom screen
-        String all = dump(wms, "windows"), key = "package=" + pkg + " ", sep = "\n  Window #";
+        return drawsBelow(dump(wms, "windows"), pkg); }
+    static boolean drawsBelow(String all, String pkg) {
+        String key = "package=" + pkg + " ", sep = "\n  Window #";
         for (int i = all.indexOf(key); i >= 0; i = all.indexOf(key, i + 1)) { // only the app's own window blocks (split() ran a regex over every window)
-            int a = all.lastIndexOf(sep, i), b = all.indexOf(sep, i); String blk = all.substring(Math.max(0, a), b < 0 ? all.length() : b);
+            int a = all.lastIndexOf(sep, i), b = all.indexOf(sep, i), z = all.indexOf("\n\n", Math.max(0, a)); if (a < 0) continue;
+            if (z >= 0 && z < i) break; // past the window list: "Hiding System Alert Windows" repeats the app on top (Settings, permission pop-ups) and it counted as part of the last window, one on the bottom screen
+            String blk = all.substring(Math.max(0, a), b < 0 ? all.length() : b);
             Matcher m = DISP_ID.matcher(blk);
             if (m.find() && !m.group(1).equals("0") && blk.contains("isVisible=true")) return true;
             if (b < 0) break; i = b;
@@ -4043,12 +4102,18 @@ public class ThorGov {
         // Thor Manager opened by itself for a game (bottom_dash) follows the black screen under it; opened with the AYN
         // button it owns the bottom screen until closed. Screen off closes either (it would keep drawing).
         if (autoDash && !screen) { autoDash = false; dashOn = false; ui.post(ThorGov::removeDash); }
-        if (dashHidden != null && top != null && !isHome(top) && !top.equals(dashHidden)) dashHidden = null;
+        if (dashHidden != null && top != null && (isHome(top) ? !BLANK_PKG.equals(top) && dashHiddenApp : !top.equals(dashHidden) && !passing(top, visCls[0]))) dashHidden = null; // an app opened again shows its Apps page again
         if (dashOn && !autoDash) {
             if (!screen) { dashOn = false; ui.post(ThorGov::removeDash); blankFor = null; blankIsActivity = false; removeBlankTask(); }
             bottomState = "dash"; return;
         }
+        if (Deck.holds(bot, screen, ms)) { bottomState = "app"; return; } // Apps: the user's app has the bottom screen
+        if (screen && passing(top, visCls[0])) { blankSince = 0; return; } // a permission question, a share list: the bottom screen stays as it is
+        boolean app = screen && appTop(top);
+        if (autoDash && dashOn && blankFor == null) { if (++orphan >= 2) { orphan = 0; autoDash = false; dashOn = false; ui.post(ThorGov::removeDash); log("Thor Manager closed: the bottom screen went back to the launcher"); } } else orphan = 0; // nothing under it any more
+        if (blankFor != null && app && autoDash && autoApps && !blankFor.equals(top) && on("bottom_apps") && !learnedBottom(top) && !keepBottom.contains(top)) { log("Apps page stays: " + blankFor + " -> " + top); blankFor = top; } // one app after another: nothing closes and opens again
         if (blankFor != null && !blankFor.equals(top)) { hideBlank("left " + blankFor); }
+        if (screen && blankFor == null && !dashOn && ownBlank(bot, visCls[1])) { if (++strayBelow >= 3) { strayBelow = 0; blankIsActivity = false; removeBlankTask(); log("a black screen nobody needs was left on the bottom screen: removed"); } } else strayBelow = 0;
         // the black screen closed itself: double tap (or HOME sent to the bottom screen) -> bottom stays on for this app
         if (blankFor != null && blankIsActivity && System.currentTimeMillis() - blankShownAt > 2000 && !BLANK_PKG.equals(bot)) {
             recovered.add(blankFor); blankFor = null; blankIsActivity = false; log("bottom on (double tap)");
@@ -4058,40 +4123,61 @@ public class ThorGov {
         // yes -> bottom on now and remembered (pkg.bottom=1); a remembered app that draws nothing there for 60 s is forgotten
         if (screen && top != null && !isHome(top)) {
             // a new app gets the full delay before blanking and is checked at once (the learned flag is only a first guess)
-            if (!top.equals(botTop)) { botUse = "1".equals(learn.getProperty(top + ".bottom")); botTop = top; botSeenAt = ms; blankSince = 0; botChkAt = 0; }
-            if (ms - botChkAt >= (blankFor != null || botUse ? 2000 : 5000)) { // faster while black or in use: a DS game's bottom screen must come back quickly
-                botChkAt = ms; String k = top + ".bottom"; boolean known = "1".equals(learn.getProperty(k));
+            String bk = botKeyOf(top); boolean menu = !bk.equals(top); // an emulator's menu and its game are two things here: DS games use the bottom screen, melonDS's list doesn't
+            if (!bk.equals(botKey)) { botUse = learnedBottom(top); botKey = bk; botTop = top; botSeenAt = botNewAt = ms; botDrew = false; blankSince = 0; botChkAt = 0; }
+            if (ms - botChkAt >= (botUse && !botDrew ? 1000 : blankFor != null || botUse ? 2000 : 5000)) { // faster while black or in use: a DS game's bottom screen must come back quickly
+                botChkAt = ms; String k = bk + ".bottom"; boolean known = "1".equals(learn.getProperty(k));
                 if (usesOtherDisplay(top)) {
-                    botSeenAt = ms; botUse = true;
-                    if (!known) { learn.setProperty(k, "1"); save(learn, D + "/gov_learn.prop"); log("learn " + top + " uses the bottom screen"); osd(appName(top) + " uses the bottom screen: kept on"); }
+                    boolean twice = botDrew; botSeenAt = ms; botUse = botDrew = true;
+                    if (!known && twice) { /* seen at two checks: an app that starts on the bottom screen and moves up at once (DroidDeck) was remembered as a dual-screen one */ learn.setProperty(k, "1"); save(learn, D + "/gov_learn.prop"); log("learn " + bk + " uses the bottom screen"); if (!menu) osd(appName(top) + " uses the bottom screen: kept on"); }
                     if (autoDash) { autoDash = false; dashOn = false; ui.post(ThorGov::removeDash); log("Thor Manager hidden: " + top + " draws on the bottom screen"); } // never over a game's bottom screen
                     if (blankFor != null && !under(top, bot)) hideBlank(top + " draws on the bottom screen");
-                } else {
+                } else if (!botWait(botUse, botDrew, ms - botNewAt)) {
                     if (botUse) log(top + " draws nothing on the bottom screen now");
                     botUse = false; // nothing there now (emulator menu, settings): Thor Manager may show
-                    if (known && ms - botSeenAt > 60000) { learn.remove(k); save(learn, D + "/gov_learn.prop"); log("learn " + top + " no longer uses the bottom screen"); }
+                    if (known && ms - botSeenAt > 60000) { learn.remove(k); save(learn, D + "/gov_learn.prop"); log("learn " + bk + " no longer uses the bottom screen"); }
                 }
             }
         }
-        boolean want = on("bottom_blank") && screen && top != null && !isHome(top) && gameLike(top) && isHome(bot) && !recovered.contains(top) && !usesBottom(top) && !keepBottom.contains(top);
+        else if (screen && top != null) botTop = botKey = null; // home: the next start of the same emulator is a new one
+        boolean want = (app ? on("bottom_apps") && !top.equals(dashHidden) : on("bottom_blank") && screen && top != null && !isHome(top) && gameLike(top)) && isHome(bot) && !ownAppBelow() && !recovered.contains(top) && !usesBottom(top) && !keepBottom.contains(top);
         boolean pause = screen && under(top, bot); // dual-screen game: black activity UNDER its bottom-screen window pauses Cocoon
         if (pause && blankFor == null && System.currentTimeMillis() - blankFailAt > 60000) { blankFor = top; showBlankAsync(true); log("bottom launcher paused under " + top + "'s bottom screen"); }
         if (!want && !pause) { blankSince = 0; if (blankFor != null && screen) hideBlank("needed"); }
         else if (blankFor == null && !kbUp && System.currentTimeMillis() - blankFailAt > 60000) { // typing on the bottom keyboard: nothing new over it
             if (blankSince == 0) blankSince = ms;
-            else if (ms - blankSince >= (known(top) ? 1000L : ci("bottom_delay", 6) * 1000L)) { // a new app: time to show it uses the bottom screen
-                { blankFor = top; showBlankAsync(true); log("bottom blanked for " + top); osd(on("bottom_dash") ? "Thor Manager on the bottom screen" : "Bottom screen off, double tap it to wake"); }
+            else if (ms - blankSince >= (app ? 900L : known(top) ? 1000L : ci("bottom_delay", 6) * 1000L)) { // a new app: time to show it uses the bottom screen
+                { blankFor = top; showBlankAsync(true); log("bottom blanked for " + top + (app ? " (an app)" : "")); if (!app) osd(on("bottom_dash") ? "Thor Manager on the bottom screen" : "Bottom screen off, double tap it to wake"); }
             }
         }
-        if (screen && !kbUp && blankFor != null && blankFor.equals(top) && !dashOn && on("bottom_dash") && !blankFor.equals(dashHidden) && !usesBottom(top)) {
-            dashOn = autoDash = true; ui.post(ThorGov::showDash); log("Thor Manager on the bottom screen for " + top);
+        if (autoDash && usesBottom(top)) { autoDash = false; dashOn = false; ui.post(ThorGov::removeDash); log("Thor Manager hidden: " + top + " uses the bottom screen"); } // a DS game started from its emulator's list
+        if (screen && !kbUp && blankFor != null && blankFor.equals(top) && !dashOn && on(app ? "bottom_apps" : "bottom_dash") && !blankFor.equals(dashHidden) && !usesBottom(top)) {
+            autoShow(app); log((app ? "Apps page" : "Thor Manager") + " on the bottom screen for " + top);
+        } else if (autoDash && dashOn && blankFor != null && blankFor.equals(top) && autoApps != app && !paused && !wantPause) { // same app, but a game started in it or ended (emulators, DroidDeck)
+            Dash d = dash; if (!app && !on("bottom_dash")) { autoDash = false; dashOn = false; ui.post(ThorGov::removeDash); }
+            else if (d != null && pageFlip(app, Deck.page, System.currentTimeMillis() - d.touchAt)) { autoApps = app; int pg = app ? 1 : 0; log(app ? "back in the menus: Apps page" : "a game runs: Thor Manager's own page"); ui.post(() -> { Deck.page = pg; if (pg > 0) Deck.pageOpened(); d.kick(); }); }
+            else if (!app) autoApps = false; // the Guide is open: it stays
         }
         bottomState = dashOn ? "dash" : pause && blankFor != null ? "used" : blankFor != null ? "blank" : recovered.contains(top) ? "recovered" : top != null && (usesBottom(top) || keepBottom.contains(top)) ? "used" : "on";
     }
     // bottom_pause: the game draws its bottom screen in a Presentation window (layer 31000, above activities at 21000), so
     // Cocoon's activity under it stays resumed and keeps rendering (~85% of a core). A black activity between them stops it.
-    static boolean under(String top, String bot) { return on("bottom_pause") && top != null && !isHome(top) && (bot == null || isHome(bot) || BLANK_PKG.equals(bot)) && usesBottom(top) && !recovered.contains(top); }
-    static String botTop; static long botChkAt, botSeenAt;
+    static boolean under(String top, String bot) { return on("bottom_pause") && top != null && !isHome(top) && !ownAppBelow() && (bot == null || isHome(bot) || BLANK_PKG.equals(bot)) && usesBottom(top) && !recovered.contains(top); }
+    // ---- an app that isn't a game on the top screen (user 2026-12-26): Thor Manager opens on its Apps page, so a second app can go to the bottom screen.
+    // Same black activity and same rules as under games; closed by hand it stays closed until the app is opened again.
+    static volatile boolean autoApps, dashHiddenApp; static int orphan, strayBelow;
+    static boolean appTop(String p) { return p != null && !isHome(p) && !p.equals(sPkg) && !passing(p, visCls[0]) && !gameLike(p); }
+    static final Pattern PASSING = Pattern.compile("android|com\\.android\\.(systemui|intentresolver|credentialmanager)|com\\.(google\\.)?android\\.(permissioncontroller|packageinstaller)|com\\.google\\.android\\.gms");
+    /** Android's own questions over an app (permissions, install, share, Magisk's root question): not an app someone opened. */
+    static boolean passing(String p, String cls) { return p != null && (PASSING.matcher(p).matches() || cls != null && cls.endsWith("SuRequestActivity")); }
+    static void autoShow(boolean app) { autoApps = app; Deck.nextPage = app ? 1 : 0; dashOn = autoDash = true; ui.post(ThorGov::showDash); }
+    /** Change the page of a Thor Manager that opened by itself: at once when a game starts, but never away from the Guide, nor from under a finger. */
+    static boolean pageFlip(boolean toApps, int page, long untouched) { return toApps ? page == 0 && untouched > 4000 || page == 1 : page != 2; }
+    static String botKeyOf(String p) { return EMU.matcher(p).find() && onMenu(p) ? p + "~menu" : p; }
+    static boolean learnedBottom(String p) { return "1".equals(learn.getProperty(botKeyOf(p) + ".bottom")); }
+    static String botTop, botKey; static long botChkAt, botSeenAt, botNewAt; static boolean botDrew; // drew there since it came on top
+    /** An app known for its bottom picture has just started: the picture comes some seconds later (melonDS 2-3 s, loading), Thor Manager must not fill the gap. */
+    static boolean botWait(boolean use, boolean drew, long since) { return use && !drew && since < 20000; }
     static boolean known(String p) { // learned anything as a game (emulators: under pkg#game), or has a Thor Manager setting
         if (hands.contains(p) || learn.getProperty(p + ".api") != null || learn.getProperty(p + ".hz") != null || user.getProperty(p + ".hz") != null) return true;
         for (String k : learn.stringPropertyNames()) if (k.startsWith(p + "@") || k.startsWith(p + "#")) return true;
@@ -4215,7 +4301,7 @@ public class ThorGov {
                         int type = (ev[16] & 0xff) | (ev[17] & 0xff) << 8, code = (ev[18] & 0xff) | (ev[19] & 0xff) << 8, value = (ev[20] & 0xff) | (ev[21] & 0xff) << 8 | (ev[22] & 0xff) << 16 | ev[23] << 24;
                         if (type == 1 && code < 0x2ff) { String k = n + ":k" + code; if (value != 0) held.add(k); else held.remove(k); } // a held button (run, accelerate) is playing, not idle
                         if (type == 3 && !touch && code < 64 && ax[code] != null) { String k = n + ":a" + code; if ((long) Math.abs(value - ax[code][2]) * 4 > ax[code][1]) held.add(k); else held.remove(k); } // stick held over: no new events while it stays put
-                        if (type == 1 || type == 2 || type == 3 && (touch || axis(ax, code, value))) input();
+                        if (type == 1 || type == 2 || type == 3 && (touch || axis(ax, code, value))) { if (!touch && type != 2) padAt = System.currentTimeMillis(); input(); }
                     }
                 } catch (Throwable t) { } finally { sbWatched.remove(n); held.removeIf(k -> k.startsWith(n + ":")); } // device gone: the rescan picks it up again
             }, "in-" + n).start();
@@ -4232,6 +4318,7 @@ public class ThorGov {
         x[0] = v; return true;
     }
     static final Set<String> held = java.util.concurrent.ConcurrentHashMap.newKeySet(), sbSkip = new HashSet<>(); // sbSkip: input nodes without keys (sensors)
+    static volatile long padAt; // the gamepad was last used
     static void input() { lastInput = System.currentTimeMillis(); if (standby) { standby = false; sbOffAt = lastInput; ui.post(ThorGov::standbyOff); } }
     static long sbTickAt, bootAt, sbTopAt; static String sbFor, sbTop;
     static void standbyTick(long ms, boolean screen) {
@@ -4272,18 +4359,19 @@ public class ThorGov {
         if (r && !(pkg.equals(grabPkg) && grabRes)) log("standby: " + pkg + " reads the controller itself, idle can't be seen: no standby in it");
         grabPkg = pkg; grabAt = ms; grabRes = r; return r;
     }
+    static final Object appLock = new Object();
+    static void appCtx() throws Exception { synchronized (appLock) { if (appSet) return; // inflating XML (adaptive) icons asks ActivityThread's Application for resources: app_process has none
+        Class<?> at = Class.forName("android.app.ActivityThread"), ac = Class.forName("android.app.Application");
+        Object th = at.getMethod("currentActivityThread").invoke(null), ap = ac.newInstance();
+        Method m = Class.forName("android.content.ContextWrapper").getDeclaredMethod("attachBaseContext", Class.forName("android.content.Context")); m.setAccessible(true); m.invoke(ap, ctx);
+        Field f = at.getDeclaredField("mInitialApplication"); f.setAccessible(true); f.set(th, ap); appSet = true; } }
     static void standbyOn(String app, String name) {
         if (!standby || !sbWins.isEmpty()) return;
         ui.postDelayed(() -> { if (standby) sbPower(true); }, 1300); ledsWant(false);
         Object icon = null;
         try {
             fonts();
-            if (app != null && !appSet) { // inflating XML (adaptive) icons asks ActivityThread's Application for resources: app_process has none
-                Class<?> at = Class.forName("android.app.ActivityThread"), ac = Class.forName("android.app.Application");
-                Object th = at.getMethod("currentActivityThread").invoke(null), ap = ac.newInstance();
-                Method m = Class.forName("android.content.ContextWrapper").getDeclaredMethod("attachBaseContext", Class.forName("android.content.Context")); m.setAccessible(true); m.invoke(ap, ctx);
-                Field f = at.getDeclaredField("mInitialApplication"); f.setAccessible(true); f.set(th, ap); appSet = true;
-            }
+            appCtx();
             if (app != null) { Object pm = ctx.getClass().getMethod("getPackageManager").invoke(ctx); // the system context's own resources can't load drawables here: read the icon from the app's resources
                 Object ai = pm.getClass().getMethod("getApplicationInfo", String.class, int.class).invoke(pm, app, 0), res = pm.getClass().getMethod("getResourcesForApplication", String.class).invoke(pm, app);
                 int id = ai.getClass().getField("icon").getInt(ai);
@@ -4613,7 +4701,7 @@ public class ThorGov {
             for (Object c : (List<?>) am.getClass().getMethod("getActivePlaybackConfigurations").invoke(am)) {
                 Class<?> k = c.getClass(); if ((Integer) k.getMethod("getPlayerState").invoke(c) != 2) continue; // 2 = started
                 String[] ps = (String[]) pm.getClass().getMethod("getPackagesForUid", int.class).invoke(pm, (Integer) k.getMethod("getClientUid").invoke(c));
-                if (ps != null) for (String p : ps) if (isGame(p) && !p.equals(vis[0]) && !p.equals(vis[1]) && !p.equals(sPkg)) now.add(p);
+                if (ps != null) for (String p : ps) if (isGame(p) && !p.equals(Deck.gamePkg) && !p.equals(vis[0]) && !p.equals(vis[1]) && !p.equals(sPkg)) now.add(p);
             }
         } catch (Throwable t) { if (!bgAudioErr) { bgAudioErr = true; log("background audio check: " + (t instanceof InvocationTargetException ? t.getCause() : t)); } return; }
         bgAudio.keySet().retainAll(now);
@@ -4655,24 +4743,27 @@ public class ThorGov {
     static void fonts() throws Exception { synchronized (fontLock) { if (!fontsOk) { Class.forName("android.graphics.Typeface").getMethod("loadPreinstalledSystemFontMap").invoke(null); fontsOk = true; } } }
     static volatile boolean autoDash; static volatile String dashHidden; // dashHidden: hidden by hand, stays black for that game
     static void toggleDash(String dev) {
-        if (autoDash) { autoDash = false; dashHidden = blankFor; }
+        if (autoDash) { autoDash = false; dashHidden = blankFor; dashHiddenApp = autoApps; }
         Dash cur = dash; boolean shown = dashOn && cur != null && !cur.gone; // a stale flag with no view on screen must open, not "close" nothing
         boolean open = dashOn = !shown;
         ui.post(open ? ThorGov::showDash : ThorGov::removeDash);
         if (dev != null) dismissDash(dev); // Odin's own dashboard toggles on the same press (none for the file trigger)
         try { Thread.sleep(300); } catch (InterruptedException e) { return; } // the press's HOME lands on the bottom screen first
+        if (Deck.active()) { Deck.raise(); return; } // an app under Thor Manager stays there
         if (!open) afterDash();
         else if (dashOn) { blankFor = null; blankIsActivity = false; String t = visibleTop()[0]; showBlankAsync(t != null && !isHome(t)); }
     }
     // closed: black again if the app on top still wants that, else Cocoon (and gamepad focus back to the game)
     static void afterDash() {
+        if (Deck.active()) { log("Thor Manager closed: the app is under it"); return; }
         String top = visibleTop()[0]; boolean game = top != null && !isHome(top);
-        if (game && on("bottom_blank") && lastScreen && !recovered.contains(top) && !keepBottom.contains(top) && !usesBottom(top)) {
+        if (game && !appTop(top) && on("bottom_blank") && lastScreen && !recovered.contains(top) && !keepBottom.contains(top) && !usesBottom(top)) {
             blankFor = top; blankIsActivity = false; showBlankAsync(true); log("Thor Manager closed: bottom off for " + top);
         } else { blankFor = null; blankIsActivity = false; removeBlankTask(); if (game) refocusGame(); log("Thor Manager closed"); }
     }
     static void showDash() {
         if (!dashOn) return;
+        Deck.page = Deck.nextPage; Deck.nextPage = 0; if (Deck.page > 0) Deck.pageOpened();  if (Deck.apps.isEmpty()) Deck.loadApps(); // ready before the Apps button is tapped
         if (dash != null) dash.gone(); // reopened while the close animation ran
         try {
             fonts();
@@ -4701,7 +4792,7 @@ public class ThorGov {
     }
     static void removeDash() { dashOn = false; Dash d = dash; if (d != null) d.kick(); } // fades out, then removes itself
     static void dashButton(boolean close) {
-        if (autoDash) { autoDash = false; if (!close) dashHidden = blankFor; }
+        if (autoDash) { autoDash = false; if (!close) { dashHidden = blankFor; dashHiddenApp = autoApps; } }
         dashOn = false; ui.post(ThorGov::removeDash);
         new Thread(() -> {
             if (close) { String top = visibleTop()[0]; int task = topTaskId; if (top != null && !isHome(top)) { closeGame(top, task, true); try { Thread.sleep(500); } catch (InterruptedException e) { } } }
@@ -4747,7 +4838,7 @@ public class ThorGov {
         if (low) { if (cur > BL_LOW) { state.setProperty("bl1", String.valueOf(cur)); save(state, D + "/gov.state"); write(BL, BL_LOW); } } // already darker than the dim level: leave it (it got brighter)
         else { if (cur == BL_LOW) write(BL, bl1Saved()); if (state.remove("bl1") != null) save(state, D + "/gov.state"); }
     }
-    static long bl1Saved() { long r = botRaw(heatDim * autoDim()); if (r > 0) return r; long b = num(state.getProperty("bl1"), 4095); return b > BL_LOW ? b : 4095; } // bottom slider set: Thor Manager lights up to it
+    static long bl1Saved() { long r = botRaw(heatDim * autoDim()); if (r > 0) return r; r = botAndroid(); if (r > 0) return Math.max(BL_LOW + 1, Math.round(r * heatDim * autoDim())); long b = num(state.getProperty("bl1"), 4095); return b > BL_LOW ? b : 4095; } // bottom slider set: Thor Manager lights up to it
     // Thor Manager. Same design system as the Thor Tuner app (6.0, :root in index.html): OLED black, surfaces told apart by tone and one
     // light from above (no outlines), Inter with tabular figures, sentence case, one accent (System theme), green/amber/red only for state
     static class Dash extends View implements Runnable {
@@ -4835,10 +4926,11 @@ public class ThorGov {
                 int a = e.getActionMasked(), b = hit(e.getX(), e.getY());
                 if (a == 0) { touchAt = System.currentTimeMillis(); waking = dim; if (waking) { kick(); return true; } } // run() sees the fresh touch and restores the backlight // a tap on a dim screen only wakes it
                 if (waking) return true;
+                if (Deck.page > 0 && !vOn) return Deck.touch(this, e, a, b);
                 if (vOn) try { if (vTouch(e, a, b)) return true; } catch (Throwable t) { vFail(t); return true; } // Top screen views: drawing/moving views, showing the buttons
                 try { // sliders: follow the finger from touch-down to release
                     if (a == 0 && (b >= 130 && b <= 133 || b == 135 || b == 138 || b == 288)) drag = b;
-                    if (drag >= 0 && (a == 0 || a == 2 || a == 1)) { slide(drag, e.getX(), a == 0); if (a == 1) drag = -1; kick(); return true; }
+                    if (drag >= 0 && (a == 0 || a == 2 || a == 1)) { slide(drag, e.getX(), a == 0); if (a == 1) { if (drag == 131 && Math.abs(e.getX() - dragX0) > 6 * s && volShown >= 0) slReq(1, volShown); drag = -1; } kick(); return true; } // where the finger let go always counts
                     if (a == 3) drag = -1;
                 } catch (Throwable t) { drag = -1; log("slider touch: " + t); }
                 if (a == 0) { pressed = b; kick(); }
@@ -4861,19 +4953,21 @@ public class ThorGov {
             if (id == 138) { boolean jn = "1".equals(bset("brij"));
                 if (down) { int v = jn ? briShown : botShown < 0 ? 255 : botShown; dragX0 = ex; dragF0 = Math.min(1, Math.max(0, v) / 255f); return; }
                 int v = Math.max(1, Math.round(Math.max(0, Math.min(1, dragF0 + (ex - dragX0) / slW)) * 255));
-                if (jn) { if (v != briShown) { briShown = v; reqBri = v; } } else if (v != botShown) { botShown = v; reqBot = v; } return; }
+                if (jn) { if (v != briShown) { briShown = v; slReq(0, v); } } else if (v != botShown) { botShown = v; reqBot = v; } return; }
+            if (down && id == 131) { int rv = volGet(false); if (rv >= 0) volShown = rv; } // the real volume, not the one last drawn: with an old 0 on screen, dragging to 0 looked like no change and the sound stayed on (2026-12-26)
             if (down) { int fm = fanMan(), v = id == 130 ? briShown : id == 131 ? volShown : id == 133 ? (fm >= 0 ? fm : fanPctOf(Math.max(0, fanWritten))) : satShown, mx = id == 130 ? 255 : id == 131 ? volMaxV : id == 133 ? 100 : 200;
                 dragX0 = ex; dragF0 = v < 0 || mx <= 0 ? 0 : Math.min(1, v / (float) mx); if (id == 133) fanShown = v; return; }
             float f = Math.max(0, Math.min(1, dragF0 + (ex - dragX0) / slW));
-            if (id == 130) { int v = Math.max(1, Math.round(f * 255)); if (v != briShown) { briShown = v; reqBri = v; } } // 1: never fully black
-            else if (id == 131) { int v = Math.round(f * volMaxV); if (v != volShown) { volShown = v; reqVol = v; } }
+            if (id == 130) { int v = Math.max(1, Math.round(f * 255)); if (v != briShown) { briShown = v; slReq(0, v); } } // 1: never fully black
+            else if (id == 131) { int v = Math.round(f * volMaxV); if (v != volShown) { volShown = v; slReq(1, v); } }
             else if (id == 133) { int v = Math.round(f * 20) * 5; if (v != fanShown || fanMan() < 0) { fanShown = v; reqFan = v; } } // 0-100 % in 5 % steps
-            else { int v = Math.round(f * 40) * 5; if (v != satShown) { satShown = v; reqSat = v; } } // 0-200 % in 5 % steps
+            else { int v = Math.round(f * 40) * 5; if (v != satShown) { satShown = v; slReq(2, v); } } // 0-200 % in 5 % steps
         }
         // 0 Close, 1 Hide, 2 tab, 3 Restart, 100-104 frame rate, 110-113 resolution, 120-129 frame generation, 240-246 CPU/GPU clocks, 247-250 cores/memory, 4-7 Pause/Screenshot/Clip/Guide, 130-133 brightness/volume/saturation/fan cards (drag), 134 fan Automatic, 135 power limit (drag), 136 power limit Off, 140-143 FPS cap, 170-195 controls + speaker sound, 200-219 screen filters, 150-153 game settings pages, 160-163 Adaptive HDR
         int hit(float x, float y) { for (int i = 0; i < hn; i++) { float[] h = hits[i]; if (x >= h[0] && x <= h[2] && y >= h[1] && y <= h[3]) return (int) h[4]; } return -1; }
         void press(int b) {
             flashId = b; flashAt = System.currentTimeMillis(); animUntil = flashAt + 440; if (ctx != null) tick(ctx);
+            if (b == 350 || b == 351 || b >= 1000) { Deck.press(this, b); return; }
             if (b < 2) { dashButton(b == 0); return; }
             if (b == 2) { tab ^= 1; // Game settings pause the game while open (user 2026-12-11) and resume it when you go back
                 if (tab == 1 && sPkg != null && !wantPause) { autoPause = true; requestPause(true, "Game settings opened"); } else if (tab == 0 && autoPause) requestPause(false, "left Game settings");
@@ -5577,7 +5671,7 @@ public class ThorGov {
             float vk = vMixV; // v5.8: 0 = Thor Manager, 1 = Top screen views, between = cross-fading
             int vsc = c.getSaveCount();
             if (vk > 0) try { viewsBg(c, W, H, ms); } catch (Throwable t) { c.restoreToCount(vsc); vFail(t); vk = 0; }
-            if (vk < 1) { if (vk > 0) c.saveLayerAlpha(0, 0, W, H, Math.round(255 * (1 - vk))); manager(c, ms); if (vk > 0) c.restore(); }
+            if (vk < 1) { if (vk > 0) c.saveLayerAlpha(0, 0, W, H, Math.round(255 * (1 - vk))); if (Deck.page > 0 && !vOn) { ty = 0; Deck.draw(this, c, W, H, ms); } else manager(c, ms); if (vk > 0) c.restore(); }
             if (vOn || vk > 0) { if (vOn) hn = 0; try { viewsTop(c, W, H, ms, vk); } catch (Throwable t) { c.restoreToCount(vsc); vFail(t); } } // once views are picked only their buttons answer
             drawFly(c, ms); drawBack(c, ms); // over everything, in view coordinates (the button rect is stored as a hit rect)
             if (vDirty) vApply();
@@ -5610,15 +5704,14 @@ public class ThorGov {
             float sT = 874 * s, sB = 946 * s, sy = (sT + sB) / 2 + 8 * s;
             if (tab == 1) seg(c, L, sT, R, sB, sy, "Back to monitor", false, 2);
             else { // Game settings, then the game tools (dim without a game)
-                float gw = 330 * s, tw1 = (R - L - gw - 4 * 10 * s) / 4; seg(c, L, sT, L + gw, sB, sy, "Game settings", false, 2); // v5.8: + Views (Top screen views)
+                float gw = 236 * s, tw1 = (R - L - gw - 6 * 8 * s) / 6; seg(c, L, sT, L + gw, sB, sy, "Game settings", false, 2); // v5.8: + Views (Top screen views); + Apps, Guide (Deck)
                 boolean rpOn = "on".equals(user.getProperty("replay", "off"));
-                String[] tl = {wantPause != paused || pauseBusy ? (wantPause ? "Pausing" : "Resuming") : paused ? "Resume" : "Pause", "Screenshot", rpOn ? "Save clip" : "Replay off", "Views"};
-                for (int i = 0; i < 4; i++) { float l = L + gw + 10 * s + i * (tw1 + 10 * s), r = l + tw1; int id = 4 + i; boolean en = i == 3 || game && (i != 0 || sPkg != null), lit = i == 0 && paused, down = pressed == id;
+                String[] tl = {wantPause != paused || pauseBusy ? (wantPause ? "Pausing" : "Resuming") : paused ? "Resume" : "Pause", "Screenshot", rpOn ? "Save clip" : "Replay off", "Views", "Apps", "Guide"};
+                for (int i = 0; i < 6; i++) { float l = L + gw + 8 * s + i * (tw1 + 8 * s), r = l + tw1; int id = i < 4 ? 4 + i : 346 + i; boolean en = i >= 3 || game && (i != 0 || sPkg != null), lit = i == 0 && paused || i == 4 && (Deck.active() || Deck.over != null), down = pressed == id;
                     pushPress(c, id, l, sT, r, sB); if (lit) sheen(c, l, sT, r, sB, 20); else if (en) raised(c, l, sT, r, sB, 20, down); else rr(c, l, sT, r, sB, 20, S1, 0);
-                    int col = lit ? INK : !en ? MUTE : i == 2 && rpOn ? ORANGE : WHITE; float iw = 24 * s;
-                    String t = fit(tl[i], 22, R7, tw1 - iw - 24 * s); float x0 = (l + r) / 2 - (iw + 10 * s + tw(t, 22, R7)) / 2, icy = sy - 8 * s;
-                    tool(c, i == 0 ? (paused ? 'r' : 'p') : i == 1 ? 'c' : i == 3 ? 'v' : 'o', x0 + iw / 2, icy, iw, col, i == 2 && rpOn && en);
-                    tx(c, t, x0 + iw + 10 * s, sy, 22, col, R7);
+                    int col = lit ? INK : !en ? MUTE : i == 2 && rpOn ? ORANGE : WHITE; float iw = 24 * s, cx = (l + r) / 2, icy = sT + 25 * s; String t = fit(tl[i], 19, R7, tw1 - 10 * s);
+                    if (i < 4) tool(c, i == 0 ? (paused ? 'r' : 'p') : i == 1 ? 'c' : i == 3 ? 'v' : 'o', cx, icy, iw, col, i == 2 && rpOn && en); else Deck.icon(c, p, path, i == 4 ? 'a' : 'g', cx, icy, 26 * s, col);
+                    tx(c, t, cx - tw(t, 19, R7) / 2, sT + 60 * s, 19, col, R7);
                     c.restore(); if (en) reg(l, sT, r, sB, id); }
             }
             float bt = 960 * s, bb = getHeight() - 30 * s, cy = (bt + bb) / 2 + 11 * s;
@@ -5633,15 +5726,18 @@ public class ThorGov {
             }
             pushPress(c, 1, mid + 8 * s, bt, R, bb); rr(c, mid + 8 * s, bt, R, bb, 22, ACC, 0); reg(mid + 8 * s, bt, R, bb, 1);
             tx(c, "Hide", (mid + 8 * s + R) / 2 - tw("Hide", 30, R7) / 2, cy, 30, INK, R7); c.restore();
+            toastDraw(c, ms, 792 * s);
+            c.restore();
+        }
+        void toastDraw(android.graphics.Canvas c, long ms, float t0) { final float L = 36 * s, R = getWidth() - 36 * s;
             String ts = toast; long ta = System.currentTimeMillis() - toastAt;
             if (ts != null && ta < 3000) { // confirmation banner over the page, just above the buttons: pops up (slight overshoot), fades out
                 if (ta < 260 || ta > 2740) animUntil = ms + 40;
                 float in = Math.min(1, ta / 260f) - 1, sc = 1 + in * in * (2.4f * in + 1.4f), out = Math.min(1, (3000 - ta) / 260f);
-                String t = fit(ts, 24, R6, R - L - 80 * s); float w = tw(t, 24, R6) + 64 * s, l = (L + R) / 2 - w / 2, t0 = 792 * s, b0 = 856 * s;
+                String t = fit(ts, 24, R6, R - L - 80 * s); float w = tw(t, 24, R6) + 64 * s, l = (L + R) / 2 - w / 2, b0 = t0 + 64 * s;
                 c.saveLayerAlpha(l - 20 * s, t0 - 20 * s, l + w + 20 * s, b0 + 20 * s, (int) (255 * Math.min(1, Math.max(0, out)))); c.scale(sc, sc, (L + R) / 2, (t0 + b0) / 2);
                 rr(c, l, t0, l + w, b0, 32, ACC, 0); tx(c, t, l + 32 * s, (t0 + b0) / 2 + 8 * s, 24, INK, R6); c.restore();
             }
-            c.restore();
         }
 
         // ---------------- Top screen views (v5.8; mirrors: see scInit). vOn = this game shows views in Thor Manager's place, vEdit = the picker
@@ -5897,6 +5993,24 @@ public class ThorGov {
             vOld.clear(); vParN = 0; }
     }
 
+    static void topTest() {
+        String w = "x\n  Window #1 Window{a u0 g}:\n    mDisplayId=4 rootTaskId=1\n    mOwnerUid=1 package=com.game appop=NONE\n    isVisible=true\n  Window #2 Window{b u0 wall}:\n    mDisplayId=4 rootTaskId=1\n    mOwnerUid=1 package=com.ui appop=NONE\n    isVisible=true\n\n  Hiding System Alert Windows:\n  #0 Window{c u0 s}:\n    mDisplayId=0 rootTaskId=1\n    mOwnerUid=1 package=com.android.settings appop=NONE\n    isVisible=true\n\n  mGlobal";
+        if (!drawsBelow(w, "com.game") || drawsBelow(w, "com.android.settings") || drawsBelow(w, "com.none")) throw new AssertionError("bottom screen check");
+        if (!ownBlank(BLANK_PKG, BLANK_PKG + ".BlankActivity") || ownBlank(BLANK_PKG, BLANK_PKG + ".MainActivity") || ownBlank("com.game", "x.BlankActivity") || gameLike(BLANK_PKG) || isGame(BLANK_PKG)) throw new AssertionError("Thor Manager as a game");
+        long m0 = topMissAt; topMissAt = 0; String[] was = {"com.game", null};
+        if (!"com.game".equals(steady(new String[]{null, null}, was, 1000, false)[0]) || !"com.game".equals(steady(new String[]{null, null}, was, 3900, false)[0]) || steady(new String[]{null, null}, was, 4100, false)[0] != null
+            || !"b".equals(steady(new String[]{"b", null}, was, 4200, false)[0]) || steady(new String[]{null, null}, was, 5000, true)[0] != null) throw new AssertionError("top app steady"); topMissAt = m0;
+        String ga = "org.ppsspp.a", gb = "org.ppsspp.b"; if (!candidates(ga, gb).equals(Collections.singleton(ga)) || !candidates("rip.none.x".equals(ga) ? ga : null, gb).equals(Collections.singleton(gb)) || !candidates(BLANK_PKG, BLANK_PKG).isEmpty() || !candidates(BLANK_PKG, gb).equals(Collections.singleton(gb))) throw new AssertionError("session candidates");
+        if (volAuto(true, 0, 8, -1) != -1 || volAuto(true, 5, 8, -1) != 8 || volAuto(true, 5, 0, -1) != 0 || volAuto(true, 5, -1, -1) != -1 || volAuto(false, 0, 8, 5) != -1 || volAuto(false, 8, 8, 5) != 5 || volAuto(false, 0, 0, 5) != 5 || volAuto(false, 3, -1, 5) != -1) throw new AssertionError("silence stays");
+        if (volDir(24) != 1 || volDir(25) != -1 || volDir(164) != 101 || volDir(4) != 0) throw new AssertionError("volume keys");
+        for (String q : new String[]{"android", "com.android.permissioncontroller", "com.google.android.packageinstaller", "com.android.intentresolver"}) if (!passing(q, null)) throw new AssertionError("passing " + q);
+        if (passing("com.android.settings", null) || passing("androidx.app", null) || passing(null, null) || !passing("com.x", "a.SuRequestActivity") || appTop(null) || appTop(BLANK_PKG)) throw new AssertionError("apps page: which app");
+        if (!pageFlip(false, 1, 0) || pageFlip(false, 2, 99999) || pageFlip(true, 0, 500) || !pageFlip(true, 0, 5000) || pageFlip(true, 2, 99999)) throw new AssertionError("apps page: flip");
+        if (!botWait(true, false, 3000) || botWait(true, true, 3000) || botWait(false, false, 3000) || botWait(true, false, 20000)) throw new AssertionError("bottom picture wait");
+        if (!botWrong(983, 4095) || botWrong(4095, 4095) || botWrong(1020, 1025) || botWrong(983, -1)) throw new AssertionError("bottom stuck check");
+        int[] k = {reqBri, reqVol, reqSat}; slReq(1, 0); int[] t = slTake(); if (t[1] != 0 || slTake()[1] != -1) throw new AssertionError("slider 0"); reqBri = k[0]; reqVol = k[1]; reqSat = k[2];
+        System.out.println("top app, silence ok");
+    }
     // ---------------- main loop
     static volatile long lastTick;
     static String[] vis = new String[2];
@@ -5914,7 +6028,7 @@ public class ThorGov {
         int rfn = reqFan; if (rfn != -3) { reqFan = -3; String k = sPkg != null ? sPkg + ".fan" : "fan", nv = rfn < 0 ? "auto" : String.valueOf(rfn);
             if (!nv.equals(user.getProperty(k))) { boolean modeCh = (rfn < 0) != (fanMan() < 0); user.setProperty(k, nv); save(user, D + "/gov_user.prop");
                 if (modeCh) { log((sPkg != null ? sPkg : "all") + " fan " + (rfn < 0 ? "automatic" : "manual")); note(rfn < 0 ? "Fan: Automatic" + (sPkg != null ? " (saved for this game)" : "") : "Fan: manual" + (sPkg != null ? " (saved for this game)" : "")); } } }
-        int[] rq = {reqBri, reqVol, reqSat}; reqBri = reqVol = reqSat = -1;
+        int[] rq = slTake();
         for (int i = 0; i < 3; i++) if (rq[i] >= 0) try { slApply(i, rq[i]); slKeep(i, rq[i]); } catch (Throwable t) { log(SLK[i] + " slider: " + t); }
         int rbt = reqBot; if (rbt > 0) { reqBot = -1; user.setProperty(bkey("bbri"), String.valueOf(rbt)); user.setProperty("bbriv", "2"); save(user, D + "/gov_user.prop"); dimPanel(1, BL1); } // bottom slider: applied now, not on the next heat pass
         String[] rf = reqFlt; if (rf != null) { reqFlt = null; String fk = fltKey(rf[0]); user.setProperty(fk + ".flt", rf[1]); save(user, D + "/gov_user.prop"); log(fk + " filter " + rf[1]); osd(appName(rf[0]) + ": " + FL[Arrays.asList(FN).indexOf(rf[1])] + " filter (saved for this game)"); if (rf[0].equals(sPkg)) fltSet(rf[1]); }
@@ -5964,7 +6078,7 @@ public class ThorGov {
                 if (on("lid_guard") && dump(wms).contains("mLidState=LID_CLOSED")) { sh("input keyevent 223"); log("woke with the lid closed: back to sleep"); status(false); return; }
                 sleepExit();
             }
-            if (slow) { vis = visibleTop(); pad(vis[0]); if (kbObs == null) kbWatch(); standbyTick(ms, true); }
+            if (slow) { String[] vt = visibleTop(); vis = steady(vt, vis, ms, vt[0] == null && sPkg != null && pidsOf(sPkg).isEmpty()); dropStray(ms); Deck.watch(vis[0], ms); pad(vis[0]); if (kbObs == null) kbWatch(); standbyTick(ms, true); }
             if (ms - odinAt > 5000) { odinAt = ms; odinDashSync(); } // follows the ayn_dash setting
             if (slow && (new File("/dev/tt_trim").delete() || sPkg == null && !dashOn && !standby && ms - trimAt > 300000)) trimMem(true); // `touch /dev/tt_trim` = trim now (logs PSS)
             if (slow && sPkg != null) { String tf = read("/dev/tt_flt"); if (tf != null && new File("/dev/tt_flt").delete()) reqFlt = new String[]{sPkg, tf.trim()}; } // `echo crt > /dev/tt_flt` = set this game's filter (tests)
@@ -5979,21 +6093,21 @@ public class ThorGov {
             if (slow && new File("/dev/tt_dashtab").exists()) { String v = String.valueOf(read("/dev/tt_dashtab")).trim(); new File("/dev/tt_dashtab").delete(); Dash d = dash; // `echo "1 3" > /dev/tt_dashtab` = Thor Manager page (tab, sub): screenshots/tests (injected taps don't reach it)
                 if (d != null) { String[] a = v.split(" "); d.tab = (int) num(a[0], 0); if (a.length > 1) d.sub = (int) num(a[1], 0); d.touchAt = System.currentTimeMillis(); d.kick(); } } // touchAt: like a real tap, or the page's slide waits for the 1 s redraw
             if (slow && new File("/dev/tt_views").exists()) { String v = String.valueOf(read("/dev/tt_views")).trim(); new File("/dev/tt_views").delete(); Dash d = dash; if (d != null) ui.post(() -> d.vCmd(v)); } // tests: `echo on|off|edit|done|cancel|ctl > /dev/tt_views`, `echo "set x,y,w,h;..." >` = Top screen views
-            if (slow) demo = new File("/dev/tt_demo").exists();
+            if (slow && new File("/dev/tt_deck").exists()) { String v = String.valueOf(read("/dev/tt_deck")).trim(); new File("/dev/tt_deck").delete(); ui.post(() -> Deck.cmd(v)); }
+            if (slow) { demo = new File("/dev/tt_demo").exists(); demoApps = demo ? String.valueOf(read("/dev/tt_demo")) : ""; }
             if (slow && new File("/dev/tt_dash").delete()) new Thread(() -> toggleDash(null)).start(); // `touch /dev/tt_dash` = the AYN button's Thor Manager toggle
             String top = vis[0], bot = vis[1];
             if (govOn) boostTick(ms, top, limit);
             if (govOn && boosting() && !clocksOwned && !odinHigh) { ownAt = ms; takeClocks(); } // a launch: full clocks now, not a tick later
             if (sPkg != null && !(sPkg.equals(top) || sPkg.equals(bot))) endSession("left");
+            if (slow && sPkg != null && !sPkg.equals(top) && !wantPause && !paused && candidates(top, null).size() > 0) endSession("another game on the top screen");
             if (slow) lookTick(top, bot, true);
             if (slow) { warnTick(ms, limit); if (top != null && !top.equals(banTop)) { boolean first = banTop == null; banTop = top; if (!first && sPkg == null && !isHome(top) && !hands.contains(top) && ms - bootAt > 180000 && gameLike(top) && !top.equals(appliedPkg)) loadBanner(top); else if (isHome(top)) appliedPkg = null; } }
             if (slow && sPkg != null && sPkg.equals(top) && !wantPause && !sKey.equals(keyOf(sPkg))) endSession("game changed");
             if (slow && sPkg != null && !wantPause && !paused && EMU.matcher(sPkg).find() && onMenu(sPkg)) endSession("back in its menus"); // its game list is an app // not while paused: ending resumed the game under Game settings // another game in the same emulator
             if (sPkg == null) {
                 if (govOn) for (Dom d : doms) { int c = standby && ms >= sbReadyAt ? 0 : d.top, k = standby && ms >= sbReadyAt ? d.maxPark : 0; if (d.cap != c || d.park != k) { d.cap = c; d.park = k; markDirty(); } } // standby: lowest clocks
-                Set<String> cand = new HashSet<>();
-                if (!isHome(top) && !hands.contains(top) && gameLike(top)) cand.add(top);
-                if (!isHome(bot) && !hands.contains(bot) && gameLike(bot)) cand.add(bot);
+                Set<String> cand = candidates(top, bot);
                 String best = null; int bf = -1;
                 if (!cand.isEmpty()) for (String l : layersOf(cand)) { int f = window(presents(l), now, 60)[0]; if (f > bf) { bf = f; best = l; } }
                 if (best != null && (bf >= 20 || held(keyOf(pkgOf(best)), pkgOf(best)))) { if (++lowFpsTicks >= 3) { lowFpsTicks = 0; startSession(pkgOf(best), best); } }

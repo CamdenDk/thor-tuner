@@ -10,7 +10,7 @@
 **The AYN Thor, tuned by itself.**<br>
 One app that runs clocks, refresh rate, fan, both screens, sound, sleep and battery for every game you play.
 
-![version](https://img.shields.io/badge/version-6.1.0-34D399?style=flat-square&labelColor=19191B)
+![version](https://img.shields.io/badge/version-6.2.0-34D399?style=flat-square&labelColor=19191B)
 ![device](https://img.shields.io/badge/device-AYN%20Thor-F4F4F5?style=flat-square&labelColor=19191B)
 ![root](https://img.shields.io/badge/root-not%20needed-34D399?style=flat-square&labelColor=19191B)
 ![Magisk](https://img.shields.io/badge/Magisk-optional-F4F4F5?style=flat-square&labelColor=19191B)
@@ -20,7 +20,7 @@ One app that runs clocks, refresh rate, fan, both screens, sound, sleep and batt
 
 <a href="../../releases/latest"><img src="docs/design/btn-apk.png" alt="Download the app: stock Thor, no root, one APK" width="330"></a>&nbsp;&nbsp;<a href="../../releases/latest"><img src="docs/design/btn-magisk.png" alt="Download the Magisk module, for Thors that already use Magisk" width="330"></a>
 
-[Overview](#overview) &nbsp;·&nbsp; [The app](#the-app) &nbsp;·&nbsp; [Thor Manager](#thor-manager) &nbsp;·&nbsp; [Benchmarks](#benchmarks) &nbsp;·&nbsp; [Features](#features) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Credits](#credits)
+[Overview](#overview) &nbsp;·&nbsp; [The app](#the-app) &nbsp;·&nbsp; [Thor Manager](#thor-manager) &nbsp;·&nbsp; [Apps and Guide](#apps-and-guide) &nbsp;·&nbsp; [Benchmarks](#benchmarks) &nbsp;·&nbsp; [Features](#features) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Credits](#credits)
 
 <img src="docs/design/hero.gif" alt="Both screens of the AYN Thor: the Thor Tuner app on the top screen moves through Home, Performance, Display, System theme, System, Storage and Controls while the remote on the bottom screen follows" width="1000">
 
@@ -37,7 +37,7 @@ Thor Tuner replaces the Thor's fixed performance and fan modes, and a pile of se
 - **Cooler and quieter games.** Every game runs on the lowest clocks that keep it smooth, learned per game.
 - **Full speed while loading.** Clocks open up while a game, a level or an app loads, then go back to automatic by themselves.
 - **The right refresh rate.** 60 or 120 Hz picked live and locked, so nothing flickers between the two.
-- **A useful bottom screen.** Live stats, per-game settings, a minimap from the top screen, or simply black.
+- **A useful bottom screen.** Live stats, per-game settings, your apps, a guide for the game, a minimap from the top screen, or simply black.
 - **Real sleep.** About 35 mA with the lid closed, and your game is still there when you open it.
 
 | | **Thor Tuner** | **Thor Manager** |
@@ -104,13 +104,45 @@ Press the **AYN button** in a game and the bottom screen shows how it runs and w
 
 <div align="center">
 
-<img src="docs/design/manager.png" alt="Six Thor Manager pages: Monitor, Performance, Display, Lights, Controls and Power" width="1000">
+<img src="docs/design/manager-2.png" alt="Six Thor Manager pages: Monitor, Performance, Display, Lights, Controls and Power" width="1000">
 
 </div>
 
 </details>
 
 **[Everything in Thor Manager](docs/FEATURES.md#screens-controls-and-lights)**
+
+<br>
+
+## Apps and Guide
+
+Open a walkthrough, a video or any app **under your game**. The game keeps running and keeps the gamepad, also in DS and 3DS games.
+
+<div align="center">
+
+<img src="docs/design/apps.gif" alt="A game keeps running on the top screen while the bottom screen goes from Thor Manager to the Guide list, opens a Steam guide, scrolls through it, and then shows the Apps page" width="1000">
+
+</div>
+
+- **Guide:** finds the game you are playing and lists its best Steam guides, StrategyWiki and ready searches. Look up a boss, a level or an item.
+- **The right app for every link:** videos open in your YouTube app, everything else in your own browser.
+- **Apps:** all your apps with search and the ones you used last, one tap from the bottom screen.
+- **The grip on the right edge:** switch between app, guide and Thor Manager, or hand the gamepad to the app.
+
+<details>
+<summary><b>Written guides and videos</b></summary>
+
+<br>
+
+<div align="center">
+
+<img src="docs/design/guide.png" alt="The Guide page with written guides, the same page with videos, and a Steam guide opened from it on the bottom screen" width="1000">
+
+</div>
+
+</details>
+
+**[Everything in Apps and Guide](docs/FEATURES.md#apps-and-guide)**
 
 <br>
 
@@ -167,8 +199,9 @@ Game priority keeps the game as smooth as with nothing in the background, even w
 | **Refresh rate (Hz)** | Adaptive 60/120 Hz, locked so Android and games can't override it: 60 for 60 and 30 fps games (including emulators whose frames land unevenly at 120 Hz, which 60 Hz shows evenly), 120 when the game can go faster, switching live as the game changes; follows a game's own rate setting. Lock 60 or 120 per game. |
 | **Frame generation** | Per game, in any Vulkan or OpenGL ES game: 2x, 3x or 4x the frame rate at 120 Hz with the free built-in ZeroFG engine or your own Lossless Scaling DLL (Magisk with Zygisk). |
 | **Fan and heat** | Its own quiet fan curve (Quiet / Balanced / Cool). Heat guard at 85 C dims the screens and trims clocks gradually instead of throttling hard. |
-| **Speakers** | Louder, cleaner speaker: DSP compressor and limiter on every app, better routing and a smoother volume curve. |
+| **Speakers** | Louder, cleaner speaker: DSP compressor and limiter on every app, better routing and a smoother volume curve. Volume 0 is really silent. |
 | **Bottom screen** | Thor Manager live dashboard while you play, or **Top screen views** (parts of the top screen, live and zoomed, such as a minimap), with per-game **Adaptive HDR** and screen filters (CRT, scanlines, LCD grid, Game Boy, Vivid and more) and brightness (top and bottom screen, joined or separate), volume and saturation sliders, or blanks the screen for games that don't use it (saves most of a CPU core). |
+| **Apps and Guide** | Any app, or a walkthrough for the running game, on the bottom screen while you play. The game keeps the gamepad. Works in DS and 3DS games too. |
 | **AYN button** | Short press opens Thor Manager (closing the game on AYN/Home is opt-in). |
 | **Keyboard** | Thor Keys: an on-screen keyboard on the bottom screen, so typing never covers the game. |
 | **Stick lights** | Ambient (each ring follows its half of the top screen), static, breath, rainbow, cycle or live temperature/battery/fps colours, plus a per-game colour and brightness. |
@@ -292,7 +325,7 @@ You can also support development here:
 
 <a href="https://ko-fi.com/camdendk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a> <a href="https://buymeacoffee.com/camdendk"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="30"></a>
 
-> **Latest version:** 6.1.0. See [what changed](https://github.com/CamdenDk/thor-tuner/releases/latest).
+> **Latest version:** 6.2.0. See [what changed](https://github.com/CamdenDk/thor-tuner/releases/latest).
 >
 > **Found a bug?** [Open a bug report](https://github.com/CamdenDk/thor-tuner/issues/new/choose). **Questions, ideas or feedback?** [Join the Discussions](https://github.com/CamdenDk/thor-tuner/discussions).
 
@@ -301,7 +334,7 @@ You can also support development here:
 Thor Tuner bundles these projects. Their files are included with their original licence and credits:
 
 - **[Frosty](https://github.com/Drsexo/Frosty)** by Drsexo: the full battery-saver suite (GMS freezing, deep doze, log killing, kernel and RAM tweaks), embedded in `frosty/` and controlled from the Thor Tuner app. Licensed under **GPL-3.0** (`frosty/LICENSE`); the changes made for embedding are listed in `frosty/NOTICE`.
-- **[AynRamScript](https://github.com/asa07-salihg/AynRamScript)** by asa07-salihg and AYNRAMSCRIPT contributors: the RAM boost for heavy games, bundled unchanged (v8.7) in `ramboost/` under the MIT licence (`ramboost/LICENSE`).
+- **[AynRamScript](https://github.com/asa07-salihg/AynRamScript)** by asa07-salihg and AYNRAMSCRIPT contributors: the RAM boost for heavy games, bundled unchanged (v9.5) in `ramboost/` under the MIT licence (`ramboost/LICENSE`).
 - **[Inter](https://github.com/rsms/inter)** by The Inter Project Authors and **[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)** by The JetBrains Mono Project Authors: the fonts used by the app, Thor Manager and the standby screen, under the SIL Open Font License 1.1 (`fonts/*-OFL.txt`).
 - **[Magisk](https://github.com/topjohnwu/Magisk)** by topjohnwu: root, plus the standard module installer script in `META-INF/`.
 - **[lsfg-vk](https://github.com/PancakeTAS/lsfg-vk)** by PancakeTAS and contributors, in **[GameNative's Android port](https://github.com/GameNative/lsfg-vk-android)**: the Vulkan layer behind frame generation (`system/lib64/`), MIT (`licenses/lsfg-vk/LICENSE.md`). The Thor changes are in `tools/thorfg/lsfg-thor.patch`.

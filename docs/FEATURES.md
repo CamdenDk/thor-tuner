@@ -5,6 +5,7 @@
 - [The app](#the-app)
 - [Performance](#performance)
 - [Screens, controls and lights](#screens-controls-and-lights)
+- [Apps and Guide](#apps-and-guide)
 - [Sleep, standby and battery](#sleep-standby-and-battery)
 - [Audio, network and memory](#audio-network-and-memory)
 - [Storage, compiling and cleaning](#storage-compiling-and-cleaning)
@@ -121,7 +122,7 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 
 <table>
 <tr>
-<td align="center" width="50%"><img src="screenshots/manager-monitor.png" alt="Thor Manager monitor during Megabonk: 60 of 60 fps, temperature, RAM, a flat frame-time line, clocks below their maximum and the governor's last actions" width="410"><br><sub><b>Monitor</b>: live stats and what the governor is doing</sub></td>
+<td align="center" width="50%"><img src="screenshots/manager-monitor-2.png" alt="Thor Manager monitor during Megabonk: 60 of 60 fps, temperature, RAM, a flat frame-time line, clocks below their maximum and the governor's last actions" width="410"><br><sub><b>Monitor</b>: live stats and what the governor is doing</sub></td>
 <td align="center" width="50%"><img src="screenshots/manager-display.png" alt="Game settings, Display: top and bottom screen brightness, colour, Adaptive HDR and twenty screen filters" width="410"><br><sub><b>Display</b>: brightness, colour, Adaptive HDR, 20 filters</sub></td>
 </tr>
 <tr>
@@ -139,6 +140,34 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 </table>
 
 </div>
+
+## Apps and Guide
+
+<div align="center">
+
+<table>
+<tr>
+<td align="center" width="50%"><img src="screenshots/manager-apps.png" alt="The Apps page: a search field and a grid of apps" width="410"><br><sub><b>Apps</b>: one tap opens an app on the bottom screen</sub></td>
+<td align="center" width="50%"><img src="screenshots/manager-guide.png" alt="The Guide page for Megabonk with written guides" width="410"><br><sub><b>Guide</b>: written guides for the game you are in</sub></td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="screenshots/manager-guide-videos.png" alt="The Guide page for Megabonk with video searches" width="410"><br><sub><b>Videos</b>: opened in your YouTube app</sub></td>
+<td align="center" width="50%"><img src="screenshots/manager-app-open.png" alt="A Steam guide on the bottom screen with the bar open: Manager, Apps, Guide, Back, Pad, Hide and Close" width="410"><br><sub><b>The bar</b>: opens from the grip on the right edge</sub></td>
+</tr>
+</table>
+
+</div>
+
+Both are buttons in Thor Manager (AYN button in a game).
+
+- **Apps.** Every installed app, with search and the ones you used last. A tap opens the app on the bottom screen; an app that is open already moves there with its page. The list updates by itself when you install or remove something.
+- **The game keeps the controls,** also while you touch the app. Tap a text field while the gamepad rests and the keyboard opens for the app. **Pad** in the bar hands the gamepad to the app and back.
+- **The grip on the right edge** opens a bar: Manager, Apps, Guide, Back, Pad, Hide and Close. Drag the grip to move it.
+- **DS and 3DS games** use the bottom screen themselves, so the app opens over their picture. Hide or Close brings the picture back.
+- **Guide.** Finds the running game and lists its top rated Steam guides and its StrategyWiki page, plus ready searches for the best walkthrough, IGN, GameFAQs, a wiki and videos. Search for a boss, a level or an item, or type any other game. **Continue** reopens the last guide of that game.
+- **The right app for every link.** Videos open in your YouTube app (the one Android opens them with, or any other YouTube app you have), everything else in your default browser. If there is no YouTube app or it doesn't start, the browser opens the video. Thor Tuner looks at every tap which apps are installed.
+- **Apps page under apps** (on by default). Open something that isn't a game and the Apps page appears below it. Closed by hand, it stays closed until you open that app again. Switch it off under Display > Bottom screen.
+- **Limits.** Apps made for two screens (PPSSPP Duo, WiiDS, PKForge) move themselves to the top screen; the game waits and the Apps page shows **Back to game**. Some Android games may pause when a video plays. Steam and StrategyWiki don't have a guide for every game.
 
 ## Sleep, standby and battery
 
@@ -173,7 +202,7 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 
 </div>
 
-- **Speaker tuning.** A DynamicsProcessing DSP (EQ, compressor and limiter) on every app, speaker routing through the primary output, and louder low-volume steps via audio policy and volume table overlays.
+- **Speaker tuning.** A DynamicsProcessing DSP (EQ, compressor and limiter) on every app, speaker routing through the primary output, and louder low-volume steps via audio policy and volume table overlays. At volume 0 the speakers are silent, except for a ringing alarm.
 - **Wi-Fi low latency.** Radio power save off only while a game runs (saves about 80 mA the rest of the time).
 - **TCP tuning.** Larger windows, Fast Open and MTU probing.
 - **Anti-bufferbloat.** `fq_codel` queueing on Wi-Fi for low ping and jitter even while something downloads.
