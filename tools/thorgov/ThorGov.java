@@ -144,7 +144,7 @@ public class ThorGov {
     }
     static Object sysDeath; // kept: a collected recipient never fires
     static void systemDied() {
-        log("Android restarted (its system process died): starting again with it");
+        stalled = true; log("Android restarted (its system process died): starting again with it");
         Thread k = new Thread(() -> { try { Thread.sleep(4000); } catch (InterruptedException e) { } Runtime.getRuntime().halt(5); }, "halt"); k.setDaemon(true); k.start(); // the exit hooks talk to dead services: never hang in them
         System.exit(5);
     }
@@ -576,7 +576,7 @@ public class ThorGov {
         int ranIdx() { return obsPrev <= 0 || obsPrev > f[top] * 2 ? top : Math.min(top, idxAtLeast((long) ran()) + 1); } // 1 step over what it really ran at (top until one full window)
         int coolIdx() { if (coolI < 0) { coolI = 0; for (int k = 0; k <= top; k++) if (f[k] <= f[top] * 0.65) coolI = k; } return coolI; } // Cool = at most ~65% of the top clock
         boolean pinned() { return "max".equals(domMode(this)); }
-        int effCap() { return boosting() && !standby ? Math.min(cap, tceil) : Math.min(cap, ceil()); } // loading: full clocks under the heat ceiling only (Cool / power limit apply once loaded)
+        int effCap() { return boosting() && !standby ? Math.max(0, Math.min(cap, tceil) - lbCutOf(this)) : Math.min(cap, ceil()); } // loading: full clocks under the heat ceiling only (Cool / power limit apply once loaded)
         long mhz() { return f[effCap()] / (gpu ? 1000000 : 1000); }
         int idxAtLeast(long hz) { for (int i = 0; i <= top; i++) if (f[i] >= hz) return i; return top; }
         // emulation thread on this cluster: the clock it really used (its share of a core x that core's clock), highest per 30 s window.
@@ -659,7 +659,7 @@ public class ThorGov {
             // minimum clock: Performance: Max pins it at the cap (as Odin's Max mode does: nothing ramps); with gov_floor a domain
             // doing work in a game keeps a floor 2 steps under its cap, so a frame doesn't start from idle (measured: the ramp, not
             // the cap, was Warframe's remaining hitches: max caps with idle minimums 5-7/min vs pinned 2-3/min)
-            int mi = boosting() && !standby ? c : sPkg == null ? 0 : perfMax || d.pinned() ? c : on("gov_floor") && d.util >= 0.3 ? Math.max(0, c - 2) : 0, mlv = d.f.length - 1 - mi;
+            int mi = boosting() && !standby ? (lbPin() ? c : 0) : sPkg == null ? 0 : perfMax || d.pinned() ? c : on("gov_floor") && d.util >= 0.3 ? Math.max(0, c - 2) : 0, mlv = d.f.length - 1 - mi;
             String p = d.gpu ? null : CPUF + d.cpus[0];
             boolean off = kErr(d, c, mi) != null;
             if (!off && d.kErr != null) { if (d.refused()) log(d.name + " " + d.mhz() + " MHz in force again after " + d.vFail + " refused writes"); d.kErr = null; d.vFail = 0; d.vNext = 0; } // fixed itself (or by another writer) between our writes
@@ -695,7 +695,7 @@ public class ThorGov {
             d.kErr = e;
         }
         if (clocksOwned && num(read(DDR), 0) != 547000) write(DDR, 547000); // pservice re-pins it after boot
-        int dl = perfMax && sPkg != null || boosting() && !standby ? DDR_F.length - 1 : ddrLvl; // Performance: Max (and loading) also holds the memory clock at its top
+        int dl = perfMax && sPkg != null || boosting() && !standby && lbPin() ? DDR_F.length - 1 : ddrLvl; // Performance: Max (and loading) also holds the memory clock at its top
         if (clocksOwned && num(read(DDR_BW), 0) != DDR_F[dl]) write(DDR_BW, DDR_F[dl]); // memory clock floor (lag fallback)
     }
     static final String MSM_MIN = "/sys/kernel/msm_performance/parameters/cpu_min_freq";
@@ -1247,7 +1247,7 @@ public class ThorGov {
                 float r = (Float) m.getClass().getMethod("getRefreshRate").invoke(m); int id = (Integer) m.getClass().getMethod("getModeId").invoke(m); if (Math.abs(r - 60) < 2) hzModes[0] = id; else if (Math.abs(r - 120) < 2) hzModes[1] = id; }
         } catch (Throwable t) { } }
     static void hzLock(float rate) {
-        if (rate == hzLockRate || testing) return; hzLockRate = rate;
+        if (rate == hzLockRate || testing) return; hzLockRate = rate; hzLockAt = System.currentTimeMillis();
         ui.post(() -> { try {
             if (rate <= 0) { if (hzV != null) { try { hzWm.removeView(hzV); } catch (Throwable t) { } hzV = null; } log("hz lock: off"); return; }
             hzModesInit();
@@ -1510,23 +1510,42 @@ public class ThorGov {
     }
     // AYN's system_server deadlocks (DisplayModeDirector's refresh-rate settings observer vs a window relayout holding the display
     // SyncRoot: whole UI frozen, watchdog) when the refresh-rate settings change mid window transition. Seen 2x on 2026-12-11, both
-    // on a game closing/restarting. So the write waits until windows settle: 1.5 s after the request, >= 3 s after the last write;
-    // flip-flops collapse into one write. curHz is the wanted rate at once (the control loop's view).
+    // on a game closing/restarting, and again 2026-12-26 on a game starting: Android froze for a minute and restarted. Waiting 1.5 s was not
+    // enough, so v6.1 no longer writes them for a game: the Hz lock alone sets the panel (tested with min/peak 120/120, 60/120 and 60/60: only
+    // 120 under a peak of 60 needs the setting). A write is left for that case, for a panel that provably ignores the lock (6 s), and for
+    // values an older version left behind; never within 3 s of a change of the app on screen. curHz is the wanted rate at once.
     static volatile int hzWant = -1; static int hzSet = -1; static long hzReqAt, hzSetAt;
     static void setHz(int hz) {
         hzLock(sPkg != null && hz > 0 ? hz : 0); // in a game the rate is locked (see hzLock); outside games and 'app' mode (the game picks): no lock
         if (hz == 0) { if (hzSet != 0) { hzWant = 0; hzReqAt = System.currentTimeMillis(); if (testing) hzWant = -1; } if (curHz <= 0) curHz = readHz(); return; } // open range: the game's app picks the rate
         if (hz == curHz && hzSet != 0) return;
-        curHz = hz; hzWant = hz; hzReqAt = System.currentTimeMillis();
+        curHz = hz; hzWant = hz; hzReqAt = System.currentTimeMillis(); if (!testing) hzSetNs = System.nanoTime() + 500_000_000L; // the lock lands within half a second
         if (testing) hzWant = -1; // the self-test never writes the real refresh rate
     }
+    static volatile long topAt, hzLockAt; // the app on screen changed; the lock was set or changed
+    static Object sfSvc;
+    static int panelNow() { // the panel's rate this moment, 0 = unknown
+        try { if (sfSvc == null) sfSvc = svc("SurfaceFlinger"); long p = num(dump(sfSvc, "--latency"), 0); return p <= 0 ? 0 : 1e9 / p > 90 ? 120 : 60; } catch (Throwable t) { return 0; } }
+    /** 0 = the lock does it (or nothing to do), 1 = wait, 2 = the setting has to be written. */
+    static int hzPlan(int hz, boolean game, int peak, int panel, int set, long sinceReq, long sinceTop) {
+        if (game) { boolean low = peak < (hz == 0 ? 120 : hz); // hz 0 = the game picks its rate: the setting must not be in its way
+            if (!low && (hz == 0 || panel == hz)) return 0;
+            if (!low && (panel == 0 || sinceReq < 6000)) return 1; }
+        else if (hz == set) return 0;
+        return sinceReq < 1500 || sinceTop < 3000 ? 1 : 2; }
+    static void hzPut(String k, String v) { if (num(getSys(k).replaceAll("\\..*", ""), -1) != num(v.replaceAll("\\..*", ""), -2)) putSys(k, v); }
     static void applyHz(long ms) { // tick
         int hz = hzWant; if (hz < 0 || ms - hzReqAt < 1500 || ms - hzSetAt < 3000) return;
-        hzWant = -1; if (hz == hzSet) return;
-        if (hz == 0) { putSys("min_refresh_rate", "60.0"); putSys("peak_refresh_rate", "120.0"); hzSet = 0; hzSetAt = ms; return; }
+        String tp = vis[0]; if (sPkg == null && tp != null && !isHome(tp) && !hands.contains(tp) && gameLike(tp)) return; // a game is opening: its session (and lock) comes in a moment
+        int plan = hzPlan(hz, sPkg != null, sPkg != null ? readHz() : 0, panelHz, hzSet, ms - Math.max(hzReqAt, hzLockAt), ms - topAt);
+        if (plan == 1) return;
+        if (plan == 2 && sPkg != null && hz > 0) { int real = panelNow(); if (real > 0) panelHz = real; if (real == hz) plan = 0; } // the last frames' rate can be old: ask the display itself before touching the setting
+        hzWant = -1; if (plan == 0) return;
+        if (sPkg != null) log("hz: the lock alone doesn't give " + (hz == 0 ? "the game's own rate" : hz + " Hz (panel at " + panelHz + ")") + ", writing the setting");
+        if (hz == 0) { hzPut("min_refresh_rate", "60.0"); hzPut("peak_refresh_rate", "120.0"); hzSet = 0; hzSetAt = ms; return; }
         String v = hz + ".0"; int was = hzSet > 0 ? hzSet : readHz();
-        if (hz < was) { putSys("min_refresh_rate", v); putSys("peak_refresh_rate", v); } // never leave min above peak
-        else { putSys("peak_refresh_rate", v); putSys("min_refresh_rate", v); }
+        if (hz < was) { hzPut("min_refresh_rate", v); hzPut("peak_refresh_rate", v); } // never leave min above peak
+        else { hzPut("peak_refresh_rate", v); hzPut("min_refresh_rate", v); }
         hzSet = hz; hzSetAt = ms; hzSetNs = System.nanoTime();
     }
     static int readHz() { try { return (int) Math.round(Double.parseDouble(getSys("peak_refresh_rate"))); } catch (Exception e) { return 120; } }
@@ -1556,13 +1575,14 @@ public class ThorGov {
         if (!pkg.equals(lookPkg)) { lookEnd(); try { slStart(pkg); } catch (Throwable t) { log("screen/sound: " + t); } lookPkg = pkg; } // same game again (key change, loading dip): its look never left
         hdrOn = hdrOf(pkg); if (!fltOf(pkg).equals(fltOn)) fltSet(fltOf(pkg)); audioPreset(pkg);
         bound = num(learn.getProperty(sKey + ".bound"), 0) / 100.0; boundStr = boundName();
-        String[] ok = learn.getProperty(sKey + ".oku", "").split(","), ht = learn.getProperty(sKey + ".heat", "").split(",");
+        String[] ok = learn.getProperty(sKey + ".oku", "").split(","), ht = learn.getProperty(sKey + ".heat", "").split(","); int[] heat = new int[doms.size()];
         for (int i = 0; i < doms.size(); i++) {
             Dom d = doms.get(i);
             d.okU = i < ok.length ? okClamp(num(ok[i], 85) / 100.0) : 0.85;
-            if (ht.length == doms.size()) d.tceil = (int) Math.max(d.top / 3, Math.min(d.top, num(ht[i], d.top) + 1));
+            if (ht.length == doms.size()) heat[i] = (int) Math.max(d.top / 3, Math.min(d.top, num(ht[i], d.top) + 1));
         }
-        if (ht.length == doms.size()) log(sKey + " starts at its learned heat ceilings " + capStr());
+        if (ht.length == doms.size()) { boolean ld = boosting() && pkg.equals(boostFor); if (ld) lbHeat = heat; else for (int i = 0; i < heat.length; i++) doms.get(i).tceil = heat[i]; // what long play learned: after loading, not during it
+            log(sKey + " starts at its learned heat ceilings " + capStr() + (ld ? ", once it has loaded" : "")); }
         sessCap = fpsCapOf(pkg); target = capT(curHz > 0 ? curHz : hz); settle = 8; sessWh = 0; sessDis = 0; // pause state belongs to the pause worker (forcing paused = false here left a frozen game)
         log("session " + sKey + " hz=" + curHz + " (" + hzMode + ") caps=" + capStr() + (searching ? " searching" : " saved"));
         osd(nameOf(pkg) + ": " + curHz + " Hz" + ("default".equals(hzMode) ? " (60/120 in Game settings)" : ""));
@@ -1603,8 +1623,11 @@ public class ThorGov {
         markDirty();
     }
     static long savedAt;
+    static volatile boolean stalled; // Android froze or died under us: what the last moments looked like is not the game (it saved full clocks as learned, 2026-12-26)
+    /** The loop itself stood still (a frozen Android call): the gap in the frames is ours, not lag. */
+    static boolean afterStall(long nowMs, long last) { return last > 0 && nowMs - last > 5000; }
     static void saveCaps() { // also every minute: app_process dies on SIGTERM without shutdown hooks
-        if (sysClocks()) return; // System clocks: caps are just the tops, nothing learned
+        if (stalled || exiting && !testing || sysClocks()) return; // exiting: the clocks were just given back, their tops aren't learned either // System clocks: caps are just the tops, nothing learned
         if (sKey != null) { // written with the caps / at session end
             learn.setProperty(sKey + ".bound", String.valueOf(Math.round(bound * 100)));
             StringBuilder o = new StringBuilder(); for (Dom d : doms) o.append(o.length() > 0 ? "," : "").append(Math.round(d.okU * 100));
@@ -2140,9 +2163,39 @@ public class ThorGov {
           for (Dom d : doms) if (d.cap != d.top || d.effCap() != Math.min(d.top, d.tceil)) throw new AssertionError("boost: " + d.name + " " + d.cap);
           boostEnd("test"); for (Dom d : doms) if (d.cap != 2) throw new AssertionError("boost end: " + d.name + " " + d.cap);
           if (lbCaps != null || boosting()) throw new AssertionError("boost end: still boosting");
+          { int t0 = temp, f0 = fps, tg0 = target, tl0 = tLimit; double bg0 = ldBudget; long q0 = govQuietUntil, tm0 = testMs; tLimit = 85; // heat: eased, not ended; clocks come back when cool; ceilings lowered meanwhile too
+            testMs = 5000000; boostStart(testMs, sPkg, true, false, 90000); lbLow = false; boostCaps(); if (!lbPin()) throw new AssertionError("boost: minimums not held when cool"); boostHeat(testMs + HOLD_MS, tLimit); if (lbPin() || doms.get(0).effCap() != doms.get(0).top) throw new AssertionError("boost: minimums held too long"); lbHold = true;
+            temp = 80; for (int i = 0; i < 12; i++) boostHeat(testMs + i * 1000L, 85);
+            for (Dom d : doms) if (lbCut != CUTS || lbPin() || d.effCap() < d.top * 0.4 || d.effCap() > d.top * 0.6) throw new AssertionError("boost heat: cut " + lbCut + " " + d.name + " " + d.effCap() + "/" + d.top);
+            temp = 77; boostHeat(testMs + 20000, 85); if (lbCut != CUTS) throw new AssertionError("boost heat: given back too early");
+            temp = 70; for (int i = 0; i < 20; i++) boostHeat(testMs + 30000 + i * 1000L, 85); if (lbCut != 0 || doms.get(1).effCap() != doms.get(1).top) throw new AssertionError("boost heat: not given back " + lbCut);
+            doms.get(1).tceil = 3; boostEnd("test"); if (doms.get(1).tceil != doms.get(1).top || doms.get(1).cap != 2) throw new AssertionError("boost end: heat ceiling kept");
+            boostStart(testMs, sPkg, true, false, 90000); boostCaps(); lbHeat = new int[doms.size()]; Arrays.fill(lbHeat, 4); if (doms.get(1).effCap() != doms.get(1).top) throw new AssertionError("learned heat ceiling during loading"); boostEnd("test");
+            for (Dom d : doms) { if (d.tceil != Math.min(4, d.top) || lbHeat != null) throw new AssertionError("learned heat ceiling lost after loading"); d.tceil = d.top; }
+            if (steadyMs(30, 60, 60) != 20000 || steadyMs(60, 60, 60) != 3000 || steadyMs(30, 30, 60) != 3000 || steadyMs(30, 0, 60) != 8000 || steadyMs(58, 0, 60) != 3000 || steadyMs(58, 120, 60) != 3000 || steadyMs(0, 0, 60) != 8000) throw new AssertionError("steady time");
+            // loading in a game: storage + slow picture = boost, caps and floors from before the hitch come back; streaming at full fps isn't loading
+            target = 60; ldFor = sPkg; ldSnap = null; ldBudget = 90; ldCpuN = 0; ldEndAt = ldCpuEndAt = ldCpuBlock = 0; long t = testMs = 6000000; temp = 60;
+            fps = 60; loadLook(t, 85, 150, 0.5, false); if (boosting()) throw new AssertionError("loading: streaming at 60 fps boosted");
+            Dom m = doms.get(1); m.cap = 5; m.floorLvl = 6; fps = 12; loadLook(t + 1000, 85, 60, 0.5, false);
+            if (!boosting() || !boostIn || m.cap != 2) throw new AssertionError("loading: not seen, or hitch clocks kept " + m.cap); boostCaps(); testMs = t + 4000; boostEnd("test");
+            if (m.cap != 2 || m.floorLvl == 6 || ldBudget > 88 || govQuietUntil < testMs) throw new AssertionError("loading end: " + m.cap + " floor " + m.floorLvl + " budget " + ldBudget);
+            loadLook(t + 6000, 85, 60, 0.5, true); if (boosting()) throw new AssertionError("loading: again within 5 s");
+            loadLook(t + 10000, 85, 0, 0.95, false); if (boosting()) throw new AssertionError("loading: one busy second is enough"); // CPU kind: 2 s in a row
+            loadLook(t + 11000, 85, 0, 0.95, false); if (!boosting() || !ldByCpu) throw new AssertionError("loading: unpacking not seen"); testMs = t + 13000; boostEnd("test");
+            loadLook(t + 20000, 85, 0, 0.95, false); loadLook(t + 21000, 85, 0, 0.95, false); if (boosting() || ldCpuBlock < t + 300000) throw new AssertionError("loading: slow scene boosted again");
+            loadLook(t + 22000, 85, 60, 0.95, false); if (!boosting()) throw new AssertionError("loading: storage kind blocked too"); testMs = t + 23000; boostEnd("test");
+            ldBudget = 3; loadLook(t + 40000, 85, 60, 0.5, false); if (boosting()) throw new AssertionError("loading: over budget");
+            if (!sysDialog("android") || !sysDialog("com.google.android.permissioncontroller") || sysDialog("com.android.settings") || sysDialog(null)) throw new AssertionError("system dialogs");
+            temp = t0; fps = f0; target = tg0; tLimit = tl0; testMs = tm0; ldBudget = bg0; govQuietUntil = q0; ldFor = null; ldSnap = null; ldEndAt = ldCpuEndAt = ldCpuBlock = 0; System.out.println("smart loading ok");
+            // refresh rate: no setting is written for a game unless the lock can't do it (writing it can deadlock Android)
+            if (hzPlan(60, true, 120, 60, 120, 9000, 9000) != 0 || hzPlan(120, true, 120, 120, 120, 9000, 9000) != 0 || hzPlan(0, true, 120, 60, 120, 9000, 9000) != 0 || hzPlan(60, true, 120, 0, 120, 99000, 99000) != 1 || hzPlan(60, true, 120, 120, 120, 3000, 9000) != 1
+                || hzPlan(60, true, 120, 120, 120, 7000, 9000) != 2 || hzPlan(120, true, 60, 60, 60, 2000, 1000) != 1 || hzPlan(120, true, 60, 60, 60, 2000, 4000) != 2 || hzPlan(120, false, 0, 0, 120, 9000, 9000) != 0 || hzPlan(120, false, 0, 0, 60, 9000, 1000) != 1 || hzPlan(120, false, 0, 0, 60, 9000, 9000) != 2) throw new AssertionError("hz plan");
+            System.out.println("hz without settings ok");
+            { String k = sKey + "@" + curHz, was = learn.getProperty(k), wb = learn.getProperty(sKey + ".bound"); learn.setProperty(k, "keep"); learn.setProperty(sKey + ".bound", "keep"); stalled = true; saveCaps(); stalled = false;
+              if (!"keep".equals(learn.getProperty(k)) || !"keep".equals(learn.getProperty(sKey + ".bound"))) throw new AssertionError("learned from a stall"); if (was == null) learn.remove(k); else learn.setProperty(k, was); if (wb == null) learn.remove(sKey + ".bound"); else learn.setProperty(sKey + ".bound", wb);
+              if (afterStall(100000, 0) || afterStall(100000, 99000) || !afterStall(100000, 90000)) throw new AssertionError("stall"); System.out.println("stall ok"); } }
           for (int i = 0; i < bc0.length; i++) doms.get(i).cap = bc0[i]; boostFor = null; lastTopApp = null;
-          long ds = diskSectors(" 8 0 sda 48434 12169 6153584 28360 5226\n 8 1 sda1 2 0 40 0 2\n 179 0 mmcblk0 10 0 1000 0 0\n 179 1 mmcblk0p1 10 0 1000 0 0\n 254 5 dm-5 1 0 777 0 0\n 7 0 loop0 1 0 5 0 0");
-          if (ds != 6154584) throw new AssertionError("disk sectors " + ds); }
+          if (pagedIn("1234") != 2468 || pagedIn(null) != -1 || new File("/proc/vmstat").exists() && pagedIn(grepLine("/proc/vmstat", "pgpgin ")) <= 0) throw new AssertionError("paged in"); }
         cfg.put("core_park", "0"); pr.park = 0; raised.clear();
         // light load: a 20% loaded GPU drops more than 2 steps in one go; a lag right after undoes it without a floor
         for (Dom d : doms) { d.cap = d.floorLvl = 2; d.util = 0.5; }
@@ -3383,7 +3436,7 @@ public class ThorGov {
             android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options(); o.inSampleSize = ss; return android.graphics.BitmapFactory.decodeFile(f, o);
         } catch (Throwable t) { return null; }
     }
-    static void galLoad(String f) { new Thread(() -> { android.graphics.Bitmap b = thumbOf(f, 2), old = galBig; galBig = b; galBigFor = f; if (old != null && old != b) old.recycle(); Dash d = dash; if (d != null) d.kick(); }).start(); }
+    static void galLoad(String f) { new Thread(() -> { android.graphics.Bitmap b = thumbOf(f, 2); galBig = b; galBigFor = f; /* the old one is not recycled: a frame being drawn may still use it */ Dash d = dash; if (d != null) d.kick(); }).start(); }
     static void playClip(String f) { // through MediaStore, so any video player can read it; on the bottom screen
         Matcher m = Pattern.compile("_id=(\\d+)").matcher(sh("content query --uri content://media/external/video/media --projection _id --where \"_data='" + f + "'\""));
         int d = bottomDisplay();
@@ -3716,39 +3769,94 @@ public class ThorGov {
     // standby with a game running: lowest step + max park, the game's own caps put back on wake (no learning meanwhile)
     static int[] sbCaps;
     // ---- launch boost (user 2026-12-11; apps again + GPU/memory + real 'loaded' 2026-12-18): an app or game opening runs at full clocks
-    // (CPU min = max = top, GPU min = max = top, memory floor at its top, cores unparked) until it has loaded, then its normal behaviour:
+    // (limits at the top, cores unparked; minimums and the memory floor at the top too for the first moments) until it has loaded, then its normal behaviour:
     // a game gets its own settings (Auto / Max / System / Cool / power limit), any other app goes back to Android's clocks.
     // Launch = a task not seen before on top, a launcher's next game, or the app's process started < 10 s ago (switching back to an
     // app that is already open isn't one). Loaded = storage reads under 8 MB/s and, for a game, its frames steady (>= 20 fps, all within
-    // 10% of each other: the Hz target is no guide, a 60 fps game reads 'short' at 120 Hz) or no CPU core busy, held 3 s (apps: CPU calm
-    // 1.5 s). At most 90 s for a game, 15 s for an app; ends at 4 C under the heat limit.
+    // 10% of each other) or no CPU core busy, held as long as steadyMs() says (apps: CPU calm 1.5 s). At most 90 s for a game, 45 s for a
+    // launcher's front end, 15 s for an app; heat: see boostHeat.
     static long boostUntil, boostAt, boostOkAt; static String boostFor, lastTopApp; static int[] lbCaps; static boolean boostSeen, boostGame;
     static int bfLo, bfHi; static double bMbs, bCu;
     static final LinkedHashSet<Integer> seenTask = new LinkedHashSet<>();
+    // v6.1 heat: near the limit the boost gives clocks back step by step (from limit-6 one cut a second, returned under limit-10) and stops
+    // holding minimums; it used to end for good after 0-6 s (11 of 81 launches in the log). It only ends 1 C under the limit.
+    // Battery at 15% or less and not charging: full clocks allowed, but never held up by a minimum.
+    // Minimums are only held for the first 2.5 s of a launch, after that the clocks are open to the top and Android raises them where there is work.
+    // Measured 2026-12-26: holding them all the way loaded nothing faster (Megabonk, Settings, Dolphin) but drew 0.6 W more, 1-2 C warmer.
+    static final int HOLD_MS = 2500; static boolean lbHold;
+    static final int CUTS = 5; static int lbCut; static long lbCutAt; static boolean lbLow; static int[] lbCeil, lbHeat; // lbHeat: the game's learned heat ceilings, waiting for the end of loading
+    static int lbCutOf(Dom d) { return (d.top * lbCut + 9) / 10; } // a cut = 10% of the clock table, 50% at most
+    static boolean lbPin() { return lbHold && lbCut == 0 && !lbLow; }
+    static void boostHeat(long ms, int limit) {
+        if (lbHold && ms - boostAt >= HOLD_MS) { lbHold = false; markDirty(); }
+        if (temp >= limit - 6) { if (lbCut < CUTS && ms - lbCutAt >= 1000) { lbCut++; lbCutAt = ms; markDirty(); } }
+        else if (lbCut > 0 && temp < limit - 10 && ms - lbCutAt >= 3000) { lbCut--; lbCutAt = ms; markDirty(); }
+    }
+    static void boostStart(long ms, String pkg, boolean game, boolean inGame, long len) {
+        boostGame = game; boostIn = inGame; boostAt = ms; boostUntil = ms + len; boostFor = pkg; lbHold = !inGame; boostOkAt = 0; bfLo = bfHi = 0; lbCut = 0; lbCutAt = 0; if (!inGame) dkSec = -1;
+        String st = read(BAT + "status"); lbLow = st != null && st.trim().startsWith("Discharging") && num(read(BAT + "capacity"), 100) <= 15;
+        if (lbCeil == null) { lbCeil = new int[doms.size()]; for (int i = 0; i < lbCeil.length; i++) lbCeil[i] = doms.get(i).tceil; }
+        markDirty();
+    }
+    // system prompts over an app (permission, install, "open with", the shade) aren't launches, and don't end the one under them
+    static boolean sysDialog(String p) { return p != null && (p.equals("android") || p.equals("com.android.systemui") || p.endsWith(".permissioncontroller") || p.endsWith("packageinstaller") || p.equals("com.android.intentresolver")); }
+    // ---- v6.1 loading inside a running game (levels, saves, fast travel). Looked at once a second. It counts as loading when the picture is
+    // still or under 60% of the frame target while storage reads >= 20 MB/s, or (unpacking, shaders) while a CPU core is >= 85% busy 2 s in a
+    // row under half the target. A slow scene looks the same as the second kind: if that one is back within 20 s of the last, it is off for 5 min
+    // and the normal rules (which raise clocks for lag) handle it. 30 s at most, 5 s apart, and a budget of 90 s that refills 9 s a minute.
+    static boolean boostIn, ldByCpu; static int ldCpuN; static double ldBudget = 90; static long ldAt, ldEndAt, ldCpuEndAt, ldCpuBlock, ldSnapAt; static int[] ldSnap; static String ldFor;
+    static boolean ldDisk(double mbs, int f, int tgt, boolean still) { return mbs >= 20 && (still || f < tgt * 0.6); }
+    static boolean ldCpu(double cu, int f, int tgt, boolean still) { return cu >= 0.85 && (still || f < tgt * 0.5); }
+    static void loadTick(long ms, int limit) {
+        if (!sPkg.equals(ldFor)) { ldFor = sPkg; ldSnap = null; ldCpuN = 0; ldCpuBlock = ldCpuEndAt = 0; ldAt = ms; }
+        if (ms - ldAt < 1000) return;
+        ldBudget = Math.min(90, ldBudget + (ms - ldAt) * 0.00015); ldAt = ms;
+        double cu = 0; for (Dom d : doms) if (!d.gpu) cu = Math.max(cu, d.util);
+        loadLook(ms, limit, testMbs >= 0 ? testMbs : diskTick(ms), cu, still(ms));
+    }
+    static double testMbs = -1;
+    static void loadLook(long ms, int limit, double mbs, double cu, boolean still) {
+        boolean disk = ldDisk(mbs, fps, target, still), cpu = ms >= ldCpuBlock && ldCpu(cu, fps, target, still);
+        ldCpuN = cpu ? ldCpuN + 1 : 0;
+        if (!disk && ldCpuN < 2) { // playing: remember these clocks and floors, a loading hitch that raises them a moment before it is recognised is undone
+            if (!still && fps >= target * 0.8) { if (ldSnap == null) ldSnap = new int[doms.size() * 4]; for (int i = 0; i < doms.size(); i++) { Dom d = doms.get(i); ldSnap[4 * i] = d.cap; ldSnap[4 * i + 1] = d.park; ldSnap[4 * i + 2] = d.floorLvl; ldSnap[4 * i + 3] = d.failLvl; } ldSnapAt = ms; }
+            return; }
+        if (ms - ldEndAt < 5000 || ldBudget < 5 || temp >= limit - 4) return;
+        if (!disk && ldCpuEndAt > 0 && ms - ldCpuEndAt < 20000) { ldCpuBlock = ms + 300000; ldCpuN = 0; log(sPkg + " slow scene, not loading: normal clock rules for 5 min"); return; }
+        ldByCpu = !disk; ldCpuN = 0;
+        if (ldSnap != null && ms - ldSnapAt < 5000) for (int i = 0; i < doms.size(); i++) { Dom d = doms.get(i); d.cap = Math.min(d.top, ldSnap[4 * i]); d.park = ldSnap[4 * i + 1]; d.floorLvl = ldSnap[4 * i + 2]; d.failLvl = ldSnap[4 * i + 3]; }
+        ldSnap = null; boostStart(ms, sPkg, true, true, (long) (Math.min(30, ldBudget) * 1000));
+        log(sPkg + " loading in game: full clocks (storage " + Math.round(mbs) + " MB/s, busiest core " + Math.round(cu * 100) + "%, " + (still ? "still picture" : fps + "/" + target + " fps") + ")");
+    }
     static boolean boosting() { return boostUntil > 0; }
     static void boostTick(long ms, String top, int limit) {
         String tk = top == null ? null : launcher(top) && topGame != null ? top + "#" + topGame : top; // a launcher's game starting = a launch too (DroidDeck: same app, new game)
         boolean first = !boostSeen; boostSeen = true; // daemon (re)start: what is on screen already loaded, no boost
         int task = topTaskId; boolean newTask = tk != null && task >= 0 && seenTask.add(task);
         if (seenTask.size() > 64) { Iterator<Integer> it = seenTask.iterator(); it.next(); it.remove(); }
-        boolean changed = tk != null && !tk.equals(lastTopApp);
-        if (!first && (newTask || changed) && !isHome(top) && !top.equals("dev.claude.thortuner") && !hands.contains(top) && on("launch_boost")
+        boolean dlg = sysDialog(top), changed = tk != null && !tk.equals(lastTopApp);
+        if (!first && !dlg && (newTask || changed) && !isHome(top) && !top.equals("dev.claude.thortuner") && !hands.contains(top) && on("launch_boost")
             && (newTask || launcher(top) && topGame != null || procAge(top) < 10000)) {
             if (lbCaps != null && !top.equals(sPkg)) boostRestore(); // the previous game's session keeps its own caps
-            boostGame = gameLike(top); boostAt = ms; boostUntil = ms + (boostGame ? 90000 : 15000); boostFor = top; boostOkAt = 0; bfLo = bfHi = 0; dkSec = -1; markDirty();
+            boolean gl = gameLike(top); boostStart(ms, top, gl, false, gl ? 90000 : launcher(top) ? 45000 : 15000);
             log("launch boost: " + tk + " loading at full clocks");
         }
-        lastTopApp = tk;
+        if (changed) topAt = ms;
+        if (!dlg) lastTopApp = tk;
         if (!boosting()) return;
+        boostHeat(ms, limit);
         double mbs = diskTick(ms), cu = 0; for (Dom d : doms) if (!d.gpu) cu = Math.max(cu, d.util);
         boolean frames = boostGame && sPkg != null && sPkg.equals(boostFor) && fps >= 20, calm = cu < 0.4; bMbs = mbs; bCu = cu;
         if (frames) { bfLo = bfHi == 0 ? fps : Math.min(bfLo, fps); bfHi = Math.max(bfHi, fps); if (bfLo < bfHi * 0.9) { bfLo = bfHi = fps; boostOkAt = 0; } } // a jump or drop: the steady time starts again
         boolean done = mbs < 8 && (calm || frames); // still reading from storage = still loading, whatever the fps
         if (!done) { boostOkAt = 0; bfLo = bfHi = 0; } else if (boostOkAt == 0) boostOkAt = ms;
-        boolean loaded = boostOkAt > 0 && ms - boostOkAt >= (boostGame ? 3000 : 1500) && ms - boostAt >= (boostGame ? 4000 : 1500);
-        boolean left = !boostFor.equals(top) && !boostFor.equals(vis[1]);
-        if (ms >= boostUntil || loaded || temp >= limit - 4 || standby || left) boostEnd(loaded ? "loaded" : ms >= boostUntil ? "time" : temp >= limit - 4 ? "heat" : standby ? "standby" : "left");
+        boolean loaded = boostOkAt > 0 && ms - boostOkAt >= (boostGame && !boostIn ? steadyMs(fps, sPkg != null && sPkg.equals(boostFor) ? learnedBase(sKey) : 0, target) : 1500) && ms - boostAt >= (boostGame && !boostIn ? 4000 : 1500);
+        boolean left = !boostFor.equals(top) && !boostFor.equals(vis[1]) && !dlg;
+        if (ms >= boostUntil || loaded || temp >= limit - 1 || standby || left) boostEnd(loaded ? "loaded" : ms >= boostUntil ? "time" : temp >= limit - 1 ? "heat" : standby ? "standby" : "left");
     }
+    // how long a starting game must be steady to count as loaded. Many loading screens run at a steady half rate (Megabonk: 30 fps for 28 s, then
+    // 60; it was taken as loaded after 3 s): under the fps this game is known for = 20 s; unknown and under 60% of the target, or no picture yet = 8 s
+    static long steadyMs(int f, int base, int tgt) { return base > 0 ? (f < Math.min(base, tgt) * 0.8 ? 20000 : 3000) : f < tgt * 0.6 ? 8000 : 3000; }
     static long procAge(String pkg) { // ms since the app's main process started (/proc/<pid>/stat starttime, 100 ticks/s); none = just starting
         String ps = pidsOf(pkg); if (ps.isEmpty()) return 0; long st = Long.MAX_VALUE;
         for (String x : ps.split(" ")) { String s = read("/proc/" + x + "/stat"); if (s == null) continue; int r = s.lastIndexOf(')'); if (r < 0) continue;
@@ -3756,20 +3864,16 @@ public class ThorGov {
         String up = read("/proc/uptime"); if (st == Long.MAX_VALUE || up == null) return Long.MAX_VALUE;
         try { return (long) (Double.parseDouble(up.trim().split(" ")[0]) * 1000) - st * 10; } catch (Exception e) { return Long.MAX_VALUE; }
     }
-    // storage reads in MB/s (UFS sdX + SD card mmcblkN whole devices; partitions and dm-* would count the same reads twice), over >= 1 s
+    // storage reads in MB/s over >= 1 s, from the kernel's page-in counter (internal storage and SD card, zram not included). /proc/diskstats was
+    // used until 6.1 and never worked: read() returns one line only, and this kernel has the disks' own counters off (queue/iostats 0)
     static long dkSec = -1, dkAt; static double dkMBs;
     static double diskTick(long ms) {
         if (dkSec >= 0 && ms - dkAt < 1000) return dkMBs;
-        long sec = diskSectors(read("/proc/diskstats")); if (sec < 0) return dkMBs = 0;
+        long sec = pagedIn(grepLine("/proc/vmstat", "pgpgin ")); if (sec < 0) return dkMBs = 0;
         dkMBs = dkSec < 0 ? 99 : (sec - dkSec) * 512.0 / 1e6 / ((ms - dkAt) / 1000.0); // first look: no rate yet, count as reading
         dkSec = sec; dkAt = ms; return dkMBs;
     }
-    static long diskSectors(String s) {
-        if (s == null) return -1; long t = 0;
-        for (String l : s.split("\n")) { String[] f = l.trim().split("\\s+"); if (f.length < 6) continue; String n = f[2];
-            if (n.matches("sd[a-z]+|mmcblk\\d+")) t += num(f[5], 0); }
-        return t;
-    }
+    static long pagedIn(String kb) { long k = kb == null ? -1 : num(kb, -1); return k < 0 ? -1 : k * 2; } // KB to 512 byte sectors
     static void boostCaps() { // in a session: every cap at the top while loading, saved to go back to
         if (lbCaps == null) { lbCaps = new int[doms.size() * 2]; for (int i = 0; i < doms.size(); i++) { Dom d = doms.get(i); lbCaps[2 * i] = d.cap; lbCaps[2 * i + 1] = d.park; } }
         boolean ch = false; for (Dom d : doms) if (d.cap != d.top || d.park != 0) { d.cap = d.top; d.park = 0; ch = true; }
@@ -3781,8 +3885,14 @@ public class ThorGov {
         lbCaps = null; good = 0; holdUntil = System.currentTimeMillis() + 3000; markDirty();
     }
     static void boostEnd(String why) {
-        boolean was = boosting(); boostUntil = 0; boostOkAt = 0; boostRestore(); markDirty();
-        if (was && boostFor != null) log("launch boost off (" + why + ", " + (System.currentTimeMillis() - boostAt) / 1000 + " s; storage " + Math.round(bMbs) + " MB/s, busiest core " + Math.round(bCu * 100) + "%, " + fps + " fps): " + (boostGame ? "game settings" : "Android clocks"));
+        boolean was = boosting(), in = boostIn; int cut = lbCut; long ms = testMs > 0 ? testMs : System.currentTimeMillis(), dur = ms - boostAt;
+        boostUntil = 0; boostOkAt = 0; boostIn = false; lbCut = 0; lbLow = false; boostRestore();
+        if (lbCeil != null) { for (int i = 0; i < lbCeil.length; i++) if (temp < tLimit - 6) doms.get(i).tceil = Math.max(doms.get(i).tceil, lbCeil[i]); lbCeil = null; } // heat ceilings lowered for loading aren't the game's
+        if (lbHeat != null) { if (sPkg != null && sPkg.equals(boostFor)) for (int i = 0; i < lbHeat.length; i++) doms.get(i).tceil = Math.min(doms.get(i).tceil, lbHeat[i]); lbHeat = null; }
+        markDirty();
+        if (was && in) { ldEndAt = ms; if (ldByCpu) ldCpuEndAt = ms; ldBudget = Math.max(0, ldBudget - dur / 1000.0); govQuietUntil = Math.max(govQuietUntil, ms + 1000); } // its last hitches aren't lag
+        if (was && boostGame && why.equals("loaded") && dur >= 3000) osd('d', "Loaded in " + String.format(Locale.US, "%.1f", dur / 1000.0) + " s: automatic clocks again");
+        if (was && boostFor != null) log((in ? boostFor + " in-game loading done (" : "launch boost off (") + why + ", " + String.format(Locale.US, "%.1f", dur / 1000.0) + " s; storage " + Math.round(bMbs) + " MB/s, busiest core " + Math.round(bCu * 100) + "%, " + fps + " fps" + (cut > 0 ? ", eased " + cut * 10 + "% for heat" : "") + "): " + (boostGame ? "game settings" : "Android clocks"));
     }
     static void standbyCaps() {
         if (sbCaps != null) return;
@@ -4188,7 +4298,7 @@ public class ThorGov {
                 v.measure(w | 0x40000000, h | 0x40000000); v.layout(0, 0, w, h);
                 WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, 2024, 8 | 256 | 512, -3); // nav-bar panel: above apps and bars, touchable; NOT_FOCUSABLE: the app keeps focus; translucent for the fade-in
                 lp.gravity = 48 | 3; lp.setTitle("ThorTunerStandby"); hwAccel(lp);
-                v.setAlpha(0); wm.addView(v, lp); sbWins.add(new Object[]{wm, v}); ui.post(v); v.intro(); if (fltView != null) fltView.setVisibility(4); if (fltBot != null) fltBot.setVisibility(4); // no scanlines over the standby face
+                v.setAlpha(0); wm.addView(v, lp); sbWins.add(new Object[]{wm, v}); ui.post(v); v.intro(); if (fltView != null) fltView.setVisibility(4); if (fltBot != null) { fltBot.setVisibility(4); fltBotVis = false; } /* a standby shorter than one check left it hidden */ // no scanlines over the standby face
             } catch (Throwable t) { log("standby window on display " + id + " failed: " + t); }
         }
         if (app != null && app.equals(sPkg) && !wantPause && !paused) ui.postDelayed(() -> { if (standby) new Thread(() -> sbFreeze(app, true), "sbFreeze").start(); }, 2000); // after the fade-in
@@ -4609,6 +4719,7 @@ public class ThorGov {
         return android.graphics.Typeface.create(base, wght > 0 ? wght : f.contains("Bold") ? 700 : 400, false);
     }
     static String learning() {
+        if (boosting() && !standby) return "Loading: " + (lbCut > 0 ? "clocks eased for heat" : "full clocks") + " until it has loaded";
         if (sPkg == null) return "Idle: no game rendering";
         if (hot()) return "Hot: clocks limited, learning paused";
         String r = curHz + " Hz" + ("set".equals(hzMode) ? "" : "auto".equals(hzMode) ? " (auto)" : "app".equals(hzMode) ? " (set by the game)" : "forced".equals(hzMode) ? " (Thor Tuner list)" : " (default; 60/120 in Game settings)");
@@ -5344,6 +5455,8 @@ public class ThorGov {
             // status line: state, refresh rate, button layout, what is making room for the game
             float x = L, y = 96 * s;
             if (hot) { warn(c, x + 14 * s, y - 9 * s, 28 * s); x += 36 * s; x += tx(c, "Too hot, " + (tt >= lim ? "clocks cut" : "cooling down"), x, y, 22, HOT, R6); }
+            else if (on("gov") && boosting() && boostFor != null && boostFor.equals(vis[0])) { float dr = (5 + 2 * (float) wave(ms, 1.2)) * s; p.setColor(ORANGE); c.drawCircle(x + 7 * s, y - 8 * s, dr, p); x += 22 * s; // smart loading: the dot breathes until it has loaded
+                x += tx(c, lbCut > 0 ? "Loading, clocks eased for heat" : "Loading, full clocks", x, y, 22, ORANGE, R6); }
             else if (run) { boolean chg = ms - changedAt < 8000; p.setColor(chg ? WHITE : OK); c.drawCircle(x + 7 * s, y - 8 * s, 7 * s, p); x += 22 * s; x += tx(c, chg ? "Changing clocks" : searching ? "Steady, learning" : "Steady", x, y, 22, chg ? WHITE : OK, R6); }
             StringBuilder sb = new StringBuilder();
             sb.append(curHz).append(" Hz").append(hzWord());
@@ -5891,7 +6004,7 @@ public class ThorGov {
                 if (hzRestoreAt > 0 && ms >= hzRestoreAt) { if (sPkg == null) setHz(idleHz(top)); hzRestoreAt = 0; }
             } else {
                 hzRestoreAt = 0;
-                if (standby && govOn && ms >= sbReadyAt) standbyCaps(); else if (!standby) { if (sbCaps != null) standbyRestore(); if (boosting() && govOn && !sysClocks()) boostCaps(); else if (!paused) control(now); } // paused: clocks stay put; loading: full CPU clocks
+                if (standby && govOn && ms >= sbReadyAt) standbyCaps(); else if (!standby) { if (sbCaps != null) standbyRestore(); if (boosting() && govOn && !sysClocks()) boostCaps(); else if (!paused) { if (afterStall(System.nanoTime() / 1000000, lastTick)) { govQuietUntil = ms + 5000; log("the loop stood still for " + (System.nanoTime() / 1000000 - lastTick) / 1000 + " s: clocks kept"); } control(now); if (govOn && sPkg != null && sPkg.equals(top) && !wantPause && !sysClocks() && !perfMax && on("launch_boost") && ms - sStart > 10000) { loadTick(ms, limit); if (boosting()) boostCaps(); } } } // paused: clocks stay put; loading: full CPU clocks
                 if (sampledAt != now) sample(now);
                 recTick(ms);
                 if (fps < 5 && slow) { String bl = null; int bf2 = 19; for (String l : layersOf(Collections.singleton(sPkg))) { int f = window(presents(l), now, 60)[0]; if (f > bf2) { bf2 = f; bl = l; } } if (bl != null && !bl.equals(sLayer)) { log(sPkg + " frames now in " + bl); sLayer = bl; } } // e.g. menu -> game layer
@@ -5910,6 +6023,17 @@ public class ThorGov {
         if (slow) status(screen);
     }
     static long hzRestoreAt; static volatile boolean lastScreen = true;
+    // Android calls this when the app on screen changes: the loop looks at once (it waited up to 1 s outside games, so an app's first second
+    // loaded at normal clocks). At most every 200 ms, never with the screen off or in a session (that loop runs every 250 ms anyway)
+    static final Object ctlWake = new Object(); static boolean ctlWoken; static long wokenAt; static Object taskL;
+    static void watchTasks() {
+        try {
+            taskL = new android.app.TaskStackListener() { @Override public void onTaskStackChanged() { long t = System.currentTimeMillis();
+                synchronized (ctlWake) { if (sPkg != null || !lastScreen || t - wokenAt < 200 && t >= wokenAt) return; wokenAt = t; ctlWoken = true; ctlWake.notify(); } } };
+            Object a = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
+            for (Method m : a.getClass().getMethods()) if (m.getName().equals("registerTaskStackListener")) { m.invoke(a, taskL); log("app switches watched"); return; }
+        } catch (Throwable t) { log("app switches not watched, looking once a second: " + (t.getCause() != null ? t.getCause() : t)); }
+    }
     // ---------------- v5.6 battery analyser: sleep reports ($D/sleep.tsv: off on pct0 pct1 charged apps) and apps burning CPU in the
     // background ($D/drain.tsv: time pkg cpu_s window_s). Per-uid CPU time comes from /proc/uid_cputime (one read per 10 min / per sleep).
     // An app using >= 20% of a core in the background for 10 min, or most of the CPU during a sleep that drained > 2%/h, gets a banner.
@@ -6651,17 +6775,17 @@ public class ThorGov {
             while (true) {
                 try { tick(); } catch (Throwable e) { log("tick error: " + e + where(e)); }
                 lastTick = System.nanoTime() / 1000000; // monotonic: stops in deep sleep, as the threads do
-                try { Thread.sleep(sPkg != null ? 250 : lastScreen ? 1000 : 2000); } catch (InterruptedException e) { return; }
+                synchronized (ctlWake) { try { if (!ctlWoken) ctlWake.wait(sPkg != null ? 250 : lastScreen ? 1000 : 2000); } catch (InterruptedException e) { return; } ctlWoken = false; }
             }
         }, "ctl");
-        ctl.start();
+        ctl.start(); watchTasks();
         Thread amb = new Thread(ThorGov::ambientLoop, "ambient"); amb.setDaemon(true); amb.setPriority(Thread.MIN_PRIORITY); amb.start();
         Thread hdr = new Thread(ThorGov::hdrLoop, "hdr"); hdr.setDaemon(true); hdr.setPriority(Thread.MIN_PRIORITY); hdr.start();
         Thread rp = new Thread(ThorGov::replayLoop, "replay"); rp.setDaemon(true); rp.setPriority(Thread.MIN_PRIORITY); rp.start();
         Thread tb = new Thread(ThorGov::turboLoop, "turbo"); tb.setDaemon(true); tb.start();
         // watchdog: a stuck binder dump must not freeze the clocks; tt.sh _gov restarts us
         ui.postDelayed(new Runnable() { public void run() {
-            if (lastTick > 0 && System.nanoTime() / 1000000 - lastTick > 30000) { log("watchdog: control loop stuck, exiting"); System.exit(2); }
+            if (lastTick > 0 && System.nanoTime() / 1000000 - lastTick > 30000) { stalled = true; log("watchdog: control loop stuck, exiting"); System.exit(2); }
             ui.postDelayed(this, 5000);
         } }, 5000);
         // an exception in a UI callback (draw, animator) used to kill the whole daemon mid pause (SIGKILL, game left frozen): log it and keep looping

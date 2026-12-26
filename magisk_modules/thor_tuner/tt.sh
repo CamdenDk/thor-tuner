@@ -179,6 +179,12 @@ apply_led_bri() {  # stick light brightness = Odin's own setting (its quick sett
 }
 apply_all() { for k in speaker wifi_lowlatency tcp_tune fq_codel io_sched io_tune art_props; do apply_$k; done; }
 
+# minimum clocks back to their lowest: a governor killed while something loads (kill -9, a crash) can't undo its own full-speed minimums
+gov_unpin() {
+  for p in 0 3 7; do q=/sys/devices/system/cpu/cpufreq/policy$p; [ -f $q/cpuinfo_min_freq ] && cat $q/cpuinfo_min_freq > $q/scaling_min_freq; done
+  k=/sys/class/kgsl/kgsl-3d0; n=$(cat $k/num_pwrlevels 2>/dev/null); [ "${n:-0}" -gt 1 ] && echo $((n - 1)) > $k/min_pwrlevel
+  echo 547000 > /sys/devices/system/cpu/bus_dcvs/DDR/24091000.qcom,bwmon-ddr/min_freq
+} 2>/dev/null
 # ---------- embedded Frosty (GMS freeze, doze, kernel/RAM tweaks, log killing...) ----------
 # Same scripts and settings file as the Frosty module; this ports its WebUI's toggle -> action logic.
 FP=$D/frosty/config/user_prefs
@@ -278,7 +284,9 @@ health() {
   [ "$tcp_tune" = 1 ] && [ "$(cat /proc/sys/net/ipv4/tcp_notsent_lowat)" != 16384 ] && bad="$bad TCP tuning,"
   [ "$fq_codel" = 1 ] && ip link show wlan0 2>/dev/null | grep -q 'state UP' && ! tc qdisc show dev wlan0 2>/dev/null | grep -q fq_codel && bad="$bad Wi-Fi queue,"
   [ "$wifi_lowlatency" = 1 ] && [ "$(settings get global wifi_scan_always_enabled)" = 1 ] && bad="$bad Wi-Fi scanning,"
-  [ -n "$bad" ] && hl kernel fail "System values" "Not in force:${bad%,} (something changed them back)" kernel || hl kernel ok "System values" "Every system value matches your settings" ""
+  if [ -n "$bad" ] && [ "$(cut -d. -f1 /proc/uptime)" -lt 240 ]; then hl kernel warn "System values" "Still being applied after the start:${bad%,}" "" # Wi-Fi comes up after our first pass; _sched sets them again at 2 min
+  elif [ -n "$bad" ]; then hl kernel fail "System values" "Not in force:${bad%,} (something changed them back)" kernel
+  else hl kernel ok "System values" "Every system value matches your settings" ""; fi
   # settings file: unreadable lines, keys twice, a write lock left behind by a killed process
   cb=$(grep -cvE '^([a-z0-9_]+=[a-z0-9-]*)?$' $CFG 2>/dev/null); cd=$(sed -n 's/=.*//p' $CFG 2>/dev/null | sort | uniq -d | grep -c .)
   st=; for l in $D/set.lock $D/fset.lock; do [ -d $l ] && [ $(( $(now) - $(stat -c %Y $l) )) -gt 120 ] && st=1; done
@@ -656,6 +664,7 @@ case "$1" in
       # Android itself may be restarting: the daemon needs its services (without them it would stop as "unsupported" or fail in a loop)
       n=0; while [ $n -lt 90 ]; do service check window 2>/dev/null | grep -q ': found' && pm path android 2>/dev/null | grep -q package: && break; n=$((n+1)); sleep 1; done
       CLASSPATH=$M/thorgov.dex taskset 6 app_process / ThorGov >>$D/gov.out 2>&1; r=$?
+      [ $r = 3 ] || gov_unpin   # 3: the other daemon runs the clocks
       [ $r = 5 ] && { log "gov: Android restarted, starting again with it"; sleep 5; continue; }
       [ $r = 3 ] && { log "gov: another governor daemon is already running, this loop stops"; break; }   # its instance lock (/dev/tt_gov.lock)
       [ $r = 4 ] && { log "gov: unsupported hardware (see gov.log), governor not started"; break; }

@@ -309,7 +309,7 @@ const CATS=[
  {id:"perf",ic:"◎",name:"Performance",sub:"System-wide. Thor Tuner runs clocks, cores, memory and heat by itself: it learns every game and adapts while you play. To take over one game's CPU, GPU, cores or memory, open Thor Manager (AYN button) > Game settings > Performance.",learned:true,cards:[
   ["Autopilot",[
    ["t","gov","Autopilot","Picks the lowest CPU and GPU clocks that keep every frame on time, per game, live. Parks spare cores and puts the game first. Keeps the Thor under the heat limit"],
-   ["t","launch_boost","Fast app launches","Apps and games load at full CPU, GPU and memory speed, then go back to normal once loaded"],
+   ["t","launch_boost","Smart loading","Full speed while an app, a game or a level loads, then back to normal clocks. Eases off when hot"],
    ["t","mem_tune","Memory tuning","Faster page reclaim; closes cached apps if a game runs short of RAM"],
    ["t","ram_boost","RAM boost","Frees cache and GPU-usable RAM for games in the RAM boost list"],
    ["t","core_park","Park spare cores","Cores a game doesn't need are switched off while it runs",null,{parent:"gov"}],
@@ -524,7 +524,7 @@ function control(kind,k,extra){
   return`<input type="checkbox" class="sw" data-kind="${kind}" data-k="${k}">`}
 // v5.6 setting info (the "i" next to a setting): [what it does in plain words, impact]. Now and Recommended come from the live values
 const INFO={gov:["Instead of running the chip flat out, Thor Tuner watches every frame and gives the game just enough speed. Same smoothness, less heat and power.","Cooler, longer battery, same fps"],
- launch_boost:["While an app or game is loading, the CPU, GPU and memory run at full speed. Once it has finished loading (no more reading from storage and the picture is steady), a game goes back to its own Game settings and an app to normal clocks.","Faster loading, tiny battery cost"],
+ launch_boost:["While an app or game opens, and while a game loads a level or a save, the CPU and GPU may run at full speed. Once it has finished loading (no more reading from storage and the picture is steady), a game goes back to its own Game settings and an app to normal clocks. Near the heat limit it eases off, and the clocks still drop by themselves whenever there is nothing to do, to save battery. Loading inside a game is capped at 30 seconds at a time.","No clock limits while loading, tiny battery cost"],
  mem_tune:["Android frees memory sooner and closes apps you left in the background when a game needs room.","Fewer stutters in big games"],
  ram_boost:["Before a listed game starts, memory held by caches is handed back so the game and its graphics get more room.","Fewer stutters and reloads"],
  gov_hz:["Each game gets the refresh rate set for it (60 or 120 Hz). Heat never lowers it behind your back.","120 Hz smoother, 60 Hz saves battery"],

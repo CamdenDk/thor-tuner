@@ -55,7 +55,7 @@ Thor Tuner (`dev.claude.thortuner`) is a lightweight app that talks to the modul
 
 <table>
 <tr>
-<td align="center" width="50%"><img src="screenshots/app-performance.png" alt="Performance page: Autopilot, fast app launches, memory tuning, fan profile and temperature limit" width="410"><br><sub><b>The app</b>: Autopilot, fan and heat</sub></td>
+<td align="center" width="50%"><img src="screenshots/app-performance-2.png" alt="Performance page: Autopilot, smart loading, memory tuning, fan profile and temperature limit" width="410"><br><sub><b>The app</b>: Autopilot, fan and heat</sub></td>
 <td align="center" width="50%"><img src="screenshots/manager-performance.png" alt="Game settings, Performance: frame rate, frame generation with quality and engine, CPU, GPU and render resolution" width="410"><br><sub><b>Thor Manager</b>: frame rate, frame generation, clocks, resolution</sub></td>
 </tr>
 </table>
@@ -66,6 +66,7 @@ The **Game Governor** is a background daemon that reads real frame timing from S
 
 - **Verified clock changes.** Every clock cap is read back from the kernel after it is written. A cap the kernel doesn't take is retried with backoff, logged, and shown in red in the app instead of being reported as applied. The app shows the cap the kernel actually enforces.
 - **Frame-paced CPU/GPU clocks.** Each CPU cluster and the GPU sit at the lowest clock that still hits the game's target fps. Clocks rise immediately on lag or hitches, fall slowly, and any step that causes stutter is undone.
+- **Smart loading.** From the moment a game or app opens until it has really loaded, every clock limit is lifted, then the clocks go back to automatic. Loaded means that the frame rate has settled near what the game normally reaches and the processor and storage have calmed down, so a slow loading screen doesn't count as finished. It also notices long loading screens inside a game. It ends early if the Thor gets hot, if you leave the game or if the screen turns off, and there is a time limit for apps (15 s), game launchers (45 s) and games (90 s). If Thor Tuner's background service is ever stopped, Android gets its normal clock range back within a second.
 - **Learns every game.** Clocks, light and heavy scene levels, CPU vs GPU bottleneck and heat behaviour are saved per game and per refresh rate, so the next session starts already tuned. Emulators are tracked per ROM (Dolphin, Eden, GameNative, GameHub and DroidDeck titles each get their own profile).
 - **Adaptive 60/120 Hz.** Auto runs menus and low-fps scenes at 60 Hz and switches to 120 Hz only when the game can hold it. A game that draws no more than 60 fps at 120 Hz is remembered and gets just one 120 Hz check per session (at launch, or when it resumes after it stopped drawing, e.g. after changing emulator settings) instead of repeated tries, so the screens don't blink from needless switching while you play.
 - **Per-game Autopilot** from Thor Manager: frame rate (Auto / 30 / 40 / 60 / 120), render resolution (applied on next launch), and separate **CPU** and **GPU** rows (Auto = lowest clocks that stay smooth, Cool = capped at 65%, Max = full speed, AYN = Odin's own clocks), **Cores** (Auto parks spare cores, All on) and **Memory** (Auto puts the game first, Off lets apps run freely).

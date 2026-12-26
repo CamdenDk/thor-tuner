@@ -10,7 +10,7 @@
 **The AYN Thor, tuned by itself.**<br>
 One app that runs clocks, refresh rate, fan, both screens, sound, sleep and battery for every game you play.
 
-![version](https://img.shields.io/badge/version-6.0.0-34D399?style=flat-square&labelColor=19191B)
+![version](https://img.shields.io/badge/version-6.1.0-34D399?style=flat-square&labelColor=19191B)
 ![device](https://img.shields.io/badge/device-AYN%20Thor-F4F4F5?style=flat-square&labelColor=19191B)
 ![root](https://img.shields.io/badge/root-not%20needed-34D399?style=flat-square&labelColor=19191B)
 ![Magisk](https://img.shields.io/badge/Magisk-optional-F4F4F5?style=flat-square&labelColor=19191B)
@@ -35,6 +35,7 @@ One app that runs clocks, refresh rate, fan, both screens, sound, sleep and batt
 Thor Tuner replaces the Thor's fixed performance and fan modes, and a pile of separate tweak apps, with **one system that tunes the whole device by itself**. It is on from the start, and every feature can be switched off.
 
 - **Cooler and quieter games.** Every game runs on the lowest clocks that keep it smooth, learned per game.
+- **Full speed while loading.** Clocks open up while a game, a level or an app loads, then go back to automatic by themselves.
 - **The right refresh rate.** 60 or 120 Hz picked live and locked, so nothing flickers between the two.
 - **A useful bottom screen.** Live stats, per-game settings, a minimap from the top screen, or simply black.
 - **Real sleep.** About 35 mA with the lid closed, and your game is still there when you open it.
@@ -55,7 +56,7 @@ Every setting for the whole Thor, in plain words, with a **Recommended** button 
 
 <div align="center">
 
-<img src="docs/design/app.png" alt="Four app pages: Home with the temperature ring and gauges, Performance, System theme and System" width="1000">
+<img src="docs/design/app-2.png" alt="Four app pages: Home with the temperature ring and gauges, Performance, System theme and System" width="1000">
 
 </div>
 
@@ -162,6 +163,7 @@ Game priority keeps the game as smooth as with nothing in the background, even w
 | Area | What Thor Tuner manages |
 |---|---|
 | **CPU and GPU clocks** | Holds every CPU cluster and the GPU at the lowest clock that keeps the game smooth, learned per game. Parks unused cores, raises the memory clock only when needed. Replaces AYN's Normal / Performance / High modes. |
+| **Smart loading** | Detects when a game or app starts loading, and loading screens inside a game. Lifts every clock limit until it has really loaded (storage quiet, frame rate steady at its usual level), then hands back to automatic. Eases off near the heat limit. |
 | **Refresh rate (Hz)** | Adaptive 60/120 Hz, locked so Android and games can't override it: 60 for 60 and 30 fps games (including emulators whose frames land unevenly at 120 Hz, which 60 Hz shows evenly), 120 when the game can go faster, switching live as the game changes; follows a game's own rate setting. Lock 60 or 120 per game. |
 | **Frame generation** | Per game, in any Vulkan or OpenGL ES game: 2x, 3x or 4x the frame rate at 120 Hz with the free built-in ZeroFG engine or your own Lossless Scaling DLL (Magisk with Zygisk). |
 | **Fan and heat** | Its own quiet fan curve (Quiet / Balanced / Cool). Heat guard at 85 C dims the screens and trims clocks gradually instead of throttling hard. |
@@ -290,7 +292,7 @@ You can also support development here:
 
 <a href="https://ko-fi.com/camdendk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a> <a href="https://buymeacoffee.com/camdendk"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="30"></a>
 
-> **Latest version:** 6.0.0. See [what changed](https://github.com/CamdenDk/thor-tuner/releases/latest).
+> **Latest version:** 6.1.0. See [what changed](https://github.com/CamdenDk/thor-tuner/releases/latest).
 >
 > **Found a bug?** [Open a bug report](https://github.com/CamdenDk/thor-tuner/issues/new/choose). **Questions, ideas or feedback?** [Join the Discussions](https://github.com/CamdenDk/thor-tuner/discussions).
 
